@@ -18,8 +18,8 @@ import kotlin.math.abs
  * 复制到 chatimg，却按预览文件自己的 MD5 命名（9.2.50 / 9.3.60 MsgUtil 的 createPicElement）。消息里没有这个 MD5，
  * QQ 显示聊天、看大图、保存、转发时都按消息的 MD5 找文件，之后不会再读它；按 MD5 关联不上，也不和原图算同一张图。
  *
- * 两份文件在同一次发送里先后写入：给还没核对过的 chatimg 配修改时间紧挨着、宽高比一致、由自己发出的原图，排除按关联消息的
- * MD5 命名的（那是 QQ 显示用的），再核对文件名确实是按它自己内容的 MD5 算的。核对结果记在 qq_preview_checks：
+ * 两份文件在同一次发送里先后写入：给自己发出的原图配修改时间紧挨着、宽高比一致、还没核对过也没关联任何消息的 chatimg
+ * （按消息 MD5 命名、QQ 显示用的都关联得上），再核对文件名确实是按它自己内容的 MD5 算的。核对结果记在 qq_preview_checks：
  * 是的沿用原图的消息来源、在图库里并进原图那一家（[mergeFamilies]），「发送图片缓存」列表也按它列出。
  */
 internal class QqSentPreviewLinker(
@@ -36,15 +36,10 @@ internal class QqSentPreviewLinker(
             return 0
         }
         val previews = candidates.distinctBy { it.previewId }
-        // 文件名就是某条关联消息的 MD5 算出来的：QQ 显示这张图时用的就是它
-        val md5s = previews.map { it.previewId }.chunked(SQL_CHUNK).flatMap { dao.linkedMd5s(it) }.groupBy({ it.imageId }, { it.md5 })
-        val referenced = previews.filter { preview ->
-            md5s[preview.previewId].orEmpty().any { preview.previewPath.endsWith("/" + QqCachePaths.relativePaths(it).first()) }
-        }.mapTo(HashSet()) { it.previewId }
         val verified = HashSet<Long>()
         previews.forEachIndexed { index, candidate ->
             currentCoroutineContext().ensureActive()
-            if (candidate.previewId !in referenced && namedByOwnContent(candidate.previewPath)) verified += candidate.previewId
+            if (namedByOwnContent(candidate.previewPath)) verified += candidate.previewId
             onProgress(index + 1, previews.size)
         }
         val raws = rawsOf(candidates.filter { it.previewId in verified })
@@ -54,7 +49,7 @@ internal class QqSentPreviewLinker(
         }
         // 并进原图那一家（改家族键时触发器按家族关联到原图的消息）
         mergeFamilies(db)
-        Timber.i("QQ sent previews: candidates=%d referenced=%d verified=%d", previews.size, referenced.size, verified.size)
+        Timber.i("QQ sent previews: candidates=%d verified=%d", previews.size, verified.size)
         return raws.size
     }
 
@@ -90,7 +85,6 @@ internal class QqSentPreviewLinker(
         const val AFTER_MS = 2_000L
         private const val MAX_BYTES = 32L * 1024 * 1024
         private const val SHAPE_PENALTY_MS = 30_000L
-        private const val SQL_CHUNK = 500
 
         /**
          * 发送图片缓存并进原图那一家（图库里不再多出一张，删整张图时一起处理）。家族键平时由路径算出、扫描时写入，

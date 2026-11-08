@@ -20,6 +20,7 @@ import com.xjw.qalbum.qqOrigin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -149,6 +150,60 @@ class QqSourceStatsTest {
         assertEquals(listOf(3L, 3L), db.longs("SELECT COUNT(*) FROM qq_source_facets WHERE kind = 0 UNION ALL SELECT COUNT(*) FROM qq_source_facets WHERE kind = 1"))
     }
 
+    /** 按行数分段（段的边界落在大群、热门图中间时一段延到这个键 / 这张图的最后一行）与一次算完相同，进度一路往前走到头 */
+    @Test
+    fun rebuildInRowStepsMatchesOneStep() = runBlocking {
+        val sticker = "33333333333333333333333333333333"
+        db.addOrigins(
+            qqOrigin("o1", photo, "g1", "s1", 1_000, conversationName = "摄影群", senderName = "小明", memberName = "名片1"),
+            qqOrigin("o2", shared, "g1", "s2", 2_000, conversationName = "摄影群", senderName = "小红"),
+            qqOrigin("o3", photo, "p1", "s1", 3_000, chatType = 1, conversationName = "小明", senderName = "小明"),
+            qqOrigin("o4", sticker, "g1", "s3", 4_000, conversationName = "摄影群改名", senderName = "小刚", memberName = "名片3"),
+            qqOrigin("o5", sticker, "g2", "s1", 5_000, conversationName = "表情群", senderName = "小明", memberName = "名片2"),
+            qqOrigin("o6", sticker, "g2", "s2", 6_000, conversationName = "表情群", senderName = "小红"),
+        )
+        listOf(photo to 100L, shared to 200L, sticker to 300L).forEach { (md5, size) ->
+            familyPaths(md5).zip(listOf("chatimg", "chatraw", "chatthumb")).forEach { (path, type) -> insert(path, type, size) }
+        }
+        val progress = mutableListOf<Float?>()
+        QqSourceStatsBuilder(db, facetRows = 2, linkRows = 2).rebuild { progress += it }
+        val stepped = snapshot()
+        assertEquals(null, progress.first())
+        val values = progress.drop(1).map { it!! }
+        assertEquals(values.sorted(), values)
+        assertTrue(values.last() > 0.99f && values.last() <= 1f)
+
+        val sql = db.openHelper.writableDatabase
+        QqSourceStatsSql.clearDerived.forEach(sql::execSQL)
+        QqSourceStatsSql.rebuildNames(sql)
+        QqSourceStatsSql.contextsInRange(sql, 0, Long.MAX_VALUE)
+        QqSourceStatsSql.recount.forEach(sql::execSQL)
+        assertEquals(snapshot(), stepped)
+    }
+
+    /** 一次新增太多来源或关联（第一次读大账号等）：不在一个事务里增量汇总，标脏交给分段的整体重建 */
+    @Test
+    fun largeIncrementsFallBackToARebuild() = runBlocking {
+        val sources = db.qqSourceDao()
+        db.addOrigins(qqOrigin("o1", photo, "g1", "s1", 1_000))
+        insert(familyPaths(photo)[0], "chatimg", 100)
+        insert(familyPaths(shared)[0], "chatimg", 200)
+        QqSourceStatsBuilder(db).rebuild {}
+        val baseline = sources.readBaseline()
+        db.addOrigins(qqOrigin("o2", shared, "g1", "s2", 2_000), qqOrigin("o3", shared, "g2", "s2", 3_000))
+        sources.linkAfter(baseline)
+
+        assertFalse(QqSourceStatsBuilder(db, maxNewLinks = 1).applyNew(baseline, emptySet()))
+        assertTrue(sources.cacheDirty())
+        sources.markClean()
+        assertFalse(QqSourceStatsBuilder(db, maxNewOrigins = 1).applyNew(baseline, emptySet()))
+        assertTrue(sources.cacheDirty())
+        QqSourceStatsBuilder(db).rebuild {}
+        assertFalse(sources.cacheDirty())
+        assertConsistent()
+        assertEquals(listOf(1L, 200L), row("SELECT image_count, image_bytes FROM qq_source_facets WHERE kind = 0 AND `key` = 'g2'", 2))
+    }
+
     /** QQ 按原文件名带后缀另存的缓存（发送本地图片、另存后转发时出现）：读取来源后补关联、扫描新入库时都按家族键关联 */
     @Test
     fun aliasesWithAnyPictureExtensionFollowTheirCacheName() = runBlocking {
@@ -189,6 +244,18 @@ class QqSourceStatsTest {
         assertEquals(listOf(images, imageBytes, thumbs, thumbBytes), row("SELECT image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets WHERE id = $id", 4))
 
     private fun cache(): List<Long> = row("SELECT image_count, image_bytes, thumb_count, thumb_bytes, dirty FROM qq_source_cache WHERE id = 1", 5)
+
+    /** 分类（名称、搜索文本、计数等）、群名片、投影与汇总，分类按键（id 每次重建不同） */
+    private fun snapshot(): List<List<String>> = listOf(
+        "SELECT kind, `key`, name, search_text, account_key, chat_type, latest_time, image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets",
+        """SELECT c.`key`, s.`key`, m.card, m.latest_time FROM qq_source_members m
+            JOIN qq_source_facets c ON c.id = m.conversation_id JOIN qq_source_facets s ON s.id = m.sender_id""",
+        """SELECT x.image_id, c.`key`, s.`key` FROM qq_image_contexts x
+            JOIN qq_source_facets c ON c.id = x.conversation_id JOIN qq_source_facets s ON s.id = x.sender_id""",
+        "SELECT image_count, image_bytes, thumb_count, thumb_bytes, dirty FROM qq_source_cache",
+    ).map { query ->
+        db.query(query, null).use { c -> buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { c.getString(it) ?: "" }) } }.sorted()
+    }
 
     private fun row(sql: String, columns: Int): List<Long> = db.query(sql, null).use { c -> c.moveToFirst(); (0 until columns).map { c.getLong(it) } }
 

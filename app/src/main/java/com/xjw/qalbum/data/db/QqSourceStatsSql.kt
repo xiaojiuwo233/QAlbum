@@ -182,10 +182,13 @@ object QqSourceStatsSql {
     private const val INSERT_FACETS = """INSERT OR IGNORE INTO qq_source_facets(kind, `key`, name, search_text, account_key, chat_type,
         latest_time, image_count, image_bytes, thumb_count, thumb_bytes)"""
 
-    /** 重建第 1 步按键分段：[after] 之后第 [count] 个键（只读索引）；剩下不到 [count] 个时为 null */
-    fun facetKeyBoundary(db: SupportSQLiteDatabase, kind: FacetKind, after: String, count: Int): String? =
+    /**
+     * 重建第 1 步按来源条数分段：[after] 之后第 [rows] 条来源的键（只读索引）；剩下不到 [rows] 条时为 null。
+     * 一段含到这个键为止的全部来源：按键数分段时，几个大群就是几百万条来源、一段要在手机上占住写锁好几分钟。
+     */
+    fun facetKeyBoundary(db: SupportSQLiteDatabase, kind: FacetKind, after: String, rows: Int): String? =
         db.query("""SELECT ${kind.column} FROM qq_origins INDEXED BY ${kind.index} WHERE ${kind.column} > ?
-            GROUP BY ${kind.column} LIMIT 1 OFFSET ${count - 1}""", arrayOf(after)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            ORDER BY ${kind.column} LIMIT 1 OFFSET ${rows - 1}""", arrayOf(after)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
     /** 重建第 1 步：键在 (after, upTo] 范围内（[upTo] 为 null 时到末尾）、还没有的分类按全部来源建上（沿索引分组，不排序） */
     fun insertFacets(db: SupportSQLiteDatabase, kind: FacetKind, after: String, upTo: String?) {
@@ -254,8 +257,16 @@ object QqSourceStatsSql {
         updateSenderSearchText(db, touchedOnly = false)
     }
 
-    /** 关联表涉及的图片 id 范围（第 3 步按范围分段） */
+    /** 关联表涉及的图片 id 范围（第 3 步的进度按它算） */
     const val LINKED_IMAGE_RANGE = "SELECT COALESCE(MIN(image_id), 0), COALESCE(MAX(image_id), 0) FROM image_qq_origins"
+
+    /**
+     * 重建第 3 步按关联条数分段：[afterId] 之后第 [rows] 条关联的图片 id（只读主键索引）；剩下不到 [rows] 条时为 null。
+     * 一段含到这张图为止的全部关联：热门表情一张图就关联几千条消息，按图片 id 跨度分段时一段几十万条关联。
+     */
+    fun linkedImageBoundary(db: SupportSQLiteDatabase, afterId: Long, rows: Int): Long? =
+        db.query("SELECT image_id FROM image_qq_origins WHERE image_id > ? ORDER BY image_id LIMIT 1 OFFSET ${rows - 1}", arrayOf<Any>(afterId))
+            .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
 
     /** 重建第 3 步：把 (lo, hi] 范围内的消息关联投影成（图片, 会话, 发送人）；已存在的行跳过 */
     const val CONTEXTS_IN_RANGE = """INSERT OR IGNORE INTO qq_image_contexts(image_id, conversation_id, sender_id)

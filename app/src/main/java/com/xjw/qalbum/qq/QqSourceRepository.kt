@@ -92,6 +92,12 @@ class QqSourceRepository(
         val started = System.currentTimeMillis()
         try {
             mirrored(label, cancellable = false) {
+                // 有读取中途退出（没走到清掉读取位置那步）：先补完它写入的来源的关联，统计再按全部来源重建，那个位置就不用了。
+                // 留着的话，重建后的下一次读取会把它之后的全部来源当成新增再汇总一遍（清除索引后就是全部来源）
+                savedBaseline()?.let { interrupted ->
+                    dao.linkAfter(interrupted)
+                    settings.setQqReadBaseline(null)
+                }
                 stats.rebuild { fraction ->
                     _progress.value = QqSourceProgress(label, ((fraction ?: 0f) * 1000).toLong(), if (fraction == null) 0 else 1000, false)
                 }
@@ -350,11 +356,13 @@ class QqSourceRepository(
     }
 
     /** 读取前的位置；上次读取没走完（中途退出）时沿用那次的，这次一并补上它写入的来源与家族 */
-    private suspend fun readBaseline(): QqReadBaseline {
+    private suspend fun readBaseline(): QqReadBaseline =
+        savedBaseline() ?: dao.readBaseline().also { settings.setQqReadBaseline("${it.origins}:${it.families}:${it.paths}:${it.links}") }
+
+    /** 没走完的那次读取开始时的位置（读取结束时清掉） */
+    private suspend fun savedBaseline(): QqReadBaseline? =
         settings.qqReadBaseline.first()?.split(':')?.mapNotNull(String::toLongOrNull)?.takeIf { it.size == 4 }
-            ?.let { (origins, families, paths, links) -> return QqReadBaseline(origins, families, paths, links) }
-        return dao.readBaseline().also { settings.setQqReadBaseline("${it.origins}:${it.families}:${it.paths}:${it.links}") }
-    }
+            ?.let { (origins, families, paths, links) -> QqReadBaseline(origins, families, paths, links) }
 
     /** 手动读取、这次也没强制停止过 QQ 时才问 */
     private fun offersForceStop(automatic: Boolean, forceStopped: Boolean) = !automatic && !forceStopped

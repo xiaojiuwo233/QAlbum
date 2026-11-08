@@ -266,9 +266,10 @@ class QqSourceImporterTest {
         val previewBytes = ByteArray(4096) { (it * 7).toByte() }
         val previewPath = QqCachePaths.relativePaths(md5Of(previewBytes))[0]
         val preview = image(previewPath, "chatimg", sent + 300, 720, 540)
-        // 同一时刻收到的别人的图，和一张文件名与内容对不上的 chatimg：都不能被当成预览
+        // 同一时刻收到的别人的图（原图和 QQ 显示用的预览），和一张文件名与内容对不上的 chatimg：都不能被当成预览
         val received = picture(2)
         image(QqCachePaths.relativePaths(hex(received))[1], "chatraw", sent + 100, 1000, 750)
+        image(QqCachePaths.relativePaths(hex(received))[0], "chatimg", sent + 200, 720, 540)
         val strangerPath = QqCachePaths.relativePaths(hex(picture(3)))[0]
         val stranger = image(strangerPath, "chatimg", sent + 500, 720, 540)
         message("group_msg_table", 1, account.uid, 1001, sent, element(photo, picType = 1000))
@@ -282,7 +283,8 @@ class QqSourceImporterTest {
         val opened = mutableListOf<String>()
         val linker = QqSentPreviewLinker(db) { path -> opened += path; contents[path]?.inputStream() }
         assertEquals(1, linker.link(listOf(opaqueKey(account.key, "sender", account.uid))))
-        assertTrue("$root/${QqCachePaths.relativePaths(hex(photo))[0]}" !in opened)
+        // 只读没关联任何消息的：关联得上消息的 chatimg（QQ 显示用的）不用读
+        assertEquals(setOf("$root/$previewPath", "$root/$strangerPath"), opened.toSet())
         assertEquals(1, db.int("SELECT COUNT(*) FROM image_qq_origins WHERE image_id = $preview"))
         assertEquals(0, db.int("SELECT COUNT(*) FROM image_qq_origins WHERE image_id = $stranger"))
         assertEquals(

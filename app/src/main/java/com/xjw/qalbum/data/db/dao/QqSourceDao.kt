@@ -86,7 +86,6 @@ data class QqReadBaseline(val origins: Long, val families: Long, val paths: Long
         val START = QqReadBaseline(0, 0, 0, 0)
     }
 }
-data class QqImageMd5(val imageId: Long, val md5: String)
 data class QqPreviewFamilyMove(val id: Long, val fromGroup: Long?, val toGroup: Long)
 
 /** 还没核对过的 chatimg 与同一时刻、由自己发出的 chatraw（见 QqSentPreviewLinker） */
@@ -396,23 +395,23 @@ interface QqSourceDao {
     suspend fun reconcileLinks() = linkAfter(QqReadBaseline.START)
 
     /**
-     * 发送图片缓存的候选：还没核对过（或文件变了）的 chatimg，配上修改时间在它之前 [before] 毫秒到之后 [after] 毫秒内、
-     * 关联消息里有 [senders]（各账号自己）发出的 chatraw。
+     * 发送图片缓存的候选：[senders]（各账号自己）发的消息关联的 chatraw，配上修改时间比它早 [after] 毫秒到晚 [before] 毫秒内、
+     * 还没核对过（或文件变了）、也没关联任何消息的 chatimg（按消息 MD5 命名、QQ 显示用的都关联得上）。
+     * 从自己发的消息出发，花费只随自己发的图涨；从 chatimg 出发要把时间挨着的每张原图的全部消息翻一遍，
+     * 表情包多、成批下载的大号上一张热门表情就关联几千条消息，手机上要十几分钟。
      */
-    @Query("""SELECT c.id AS previewId, c.path AS previewPath, c.size AS previewSize, c.width AS previewWidth,
+    @Query("""WITH raws(id) AS (SELECT DISTINCT l.image_id FROM qq_origins o INDEXED BY index_qq_origins_sender_key
+            CROSS JOIN image_qq_origins l INDEXED BY index_image_qq_origins_origin_id ON l.origin_id = o.id
+            WHERE o.sender_key IN (:senders))
+        SELECT c.id AS previewId, c.path AS previewPath, c.size AS previewSize, c.width AS previewWidth,
         c.height AS previewHeight, c.mtime AS previewTime, r.path AS rawPath, r.width AS rawWidth, r.height AS rawHeight, r.mtime AS rawTime
-        FROM images c JOIN images r ON r.mtime BETWEEN c.mtime - :before AND c.mtime + :after
-        WHERE c.source_type = 'chatimg' AND c.status IN ('active', 'archived')
-          AND NOT EXISTS (SELECT 1 FROM qq_preview_checks k WHERE k.path = c.path AND k.size = c.size)
-          AND r.source_type = 'chatraw' AND r.status IN ('active', 'archived')
-          AND EXISTS (SELECT 1 FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
-              WHERE l.image_id = r.id AND o.sender_key IN (:senders))""")
+        FROM raws CROSS JOIN images r ON r.id = raws.id
+        CROSS JOIN images c INDEXED BY index_images_status_source_type_mtime_variant_hidden
+            ON c.status IN ('active', 'archived') AND c.source_type = 'chatimg' AND c.mtime BETWEEN r.mtime - :after AND r.mtime + :before
+        WHERE r.source_type = 'chatraw' AND r.status IN ('active', 'archived')
+          AND NOT EXISTS (SELECT 1 FROM image_qq_origins l WHERE l.image_id = c.id)
+          AND NOT EXISTS (SELECT 1 FROM qq_preview_checks k WHERE k.path = c.path AND k.size = c.size)""")
     suspend fun sentPreviewCandidates(senders: List<String>, before: Long, after: Long): List<QqPreviewCandidate>
-
-    /** 这些图关联的消息记下的 MD5（按消息 MD5 命名的 chatimg 是 QQ 显示用的，不算发送图片缓存） */
-    @Query("""SELECT l.image_id AS imageId, o.md5 AS md5 FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
-        WHERE l.image_id IN (:ids)""")
-    suspend fun linkedMd5s(ids: List<Long>): List<QqImageMd5>
 
     @Upsert
     suspend fun putPreviewChecks(checks: List<QqPreviewCheckEntity>)
