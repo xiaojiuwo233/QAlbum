@@ -17,6 +17,7 @@ import com.xjw.qalbum.data.db.StatsCache
 import com.xjw.qalbum.data.db.StatsCache.Companion.holding
 import com.xjw.qalbum.data.db.dao.CleanupDao
 import com.xjw.qalbum.data.db.dao.ImageDao
+import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
@@ -108,8 +109,14 @@ class QuarantineManager(
             fun protected(row: ImageDao.DeleteFactRow) = row.isArchived && !includeArchived
             val open = rows.filterNot(::protected)
             val sources = db.qqSourceDao()
+            val projected = projectedScope(scope)
             val sharedIds = open.map { it.id }.chunked(PATH_CHUNK).flatMapTo(HashSet()) { page ->
-                if (scope == null) sources.idsInSeveralContexts(page) else sources.idsOutsideScope(page, scope.groupKey, scope.senderKey)
+                when {
+                    projected == null ->
+                        if (scope == null) sources.idsInSeveralContexts(page) else sources.idsOutsideScope(page, scope.groupKey, scope.senderKey)
+                    scope == null -> sources.idsInSeveralProjectedContexts(page)
+                    else -> sources.idsOutsideProjectedScope(page, projected.conversationId, projected.senderId)
+                }
             }
             PictureDeleteFacts(
                 count = rows.size,
@@ -121,6 +128,22 @@ class QuarantineManager(
                 accessError = fileAccessError(),
             )
         }
+
+    /**
+     * 确认弹窗里的「共用」能不能按来源统计的投影（qq_image_contexts，每张图在每个会话 / 发送人组合里一行）判断：能时返回
+     * [scope] 对应的分类 id（不限范围或没给键的为 null），不能时返回 null、逐条消息核对。逐条核对要把所选图片关联的消息全读
+     * 一遍，选中几百张热门表情就是几十万条，期间弹窗的按钮一直点不了。
+     *
+     * 投影与关联一致才能用：没在等整体重建（没标脏）、没有读取进行到一半（新读到的关联要到读取结束才投影，期间读取位置
+     * 还留着）、范围的分类已经建好。
+     */
+    private suspend fun projectedScope(scope: QqSourceScope?): QqScopeIds? {
+        val sources = db.qqSourceDao()
+        if (sources.cacheDirty() || settings.qqReadBaseline.first() != null) return null
+        val conversation = scope?.groupKey?.let { sources.facetId(0, it) ?: return null }
+        val sender = scope?.senderKey?.let { sources.facetId(1, it) ?: return null }
+        return QqScopeIds(conversation, sender)
+    }
 
     /** 文件访问是否就绪：未就绪时返回可读原因（大量选择时删除弹窗用它代替逐个核对） */
     suspend fun fileAccessError(): String? = withContext(Dispatchers.IO) {

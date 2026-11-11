@@ -101,19 +101,23 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                     }
                     if (families.isNotEmpty()) dao.insertFamilies(families)
                     if (paths.isNotEmpty()) dao.insertPaths(paths)
-                    // 以前读过的消息补上这次的读取时间与图片属性；按属性分组，每组一条语句
+                    // 以前读过的消息补上这次的读取时间；图片属性按属性分组核对，只写与这次读到的不一样的
+                    if (seen.isNotEmpty()) dao.markSeen(seen.map { it.id }, readStart)
                     seen.groupBy { Triple(it.picType, it.picSubType, it.sentOriginal) }.forEach { (info, group) ->
-                        dao.markSeen(group.map { it.id }, readStart, info.first, info.second, info.third)
+                        dao.updatePictureInfo(group.map { it.id }, info.first, info.second, info.third)
                     }
                 }
             }
             pending.clear()
         }
+        // 发送人与会话的键各算一次：几百万条图片消息只涉及几千个发送人、几百个会话
+        val senderKeys = HashMap<String, String>()
         for ((table, chatType) in tables) {
             val started = System.currentTimeMillis()
             val columns = messages.columns(table)
             val previousProcessed = processed
             val after = startAfter[table]
+            val conversationKeys = HashMap<String, String>()
             val stats = QqMessageReader(messages, fieldStats).forEachBatch(table, columns, after) { records, batchStats ->
                 processed = previousProcessed + batchStats.inspected
                 onProgress(processed, 0)
@@ -130,9 +134,11 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                     val member = if (chatType == 2) names.member(peerUin, profile.uid.ifBlank { senderUid }, senderUin) else QqPerson("", "", "")
                     val canonicalSender = profile.uid.ifBlank { member.uid.ifBlank { senderUid.ifBlank { "uin:$senderUin" } } }
                     if (canonicalSender.isBlank() || canonicalSender == "uin:") { skipped++; continue }
-                    val senderKey = opaqueKey(account.key, "sender", canonicalSender)
+                    val senderKey = senderKeys.getOrPut(canonicalSender) { opaqueKey(account.key, "sender", canonicalSender) }
                     val conversationId = if (chatType == 2) peerUin else names.person(peerUid, peerUin).uid.ifBlank { peerUid.ifBlank { "uin:$peerUin" } }
-                    val conversationKey = opaqueKey(account.key, "conversation", chatType.toString(), conversationId)
+                    val conversationKey = conversationKeys.getOrPut(conversationId) {
+                        opaqueKey(account.key, "conversation", chatType.toString(), conversationId)
+                    }
                     val conversationName = if (chatType == 2) names.group(peerUin) else names.person(peerUid, peerUin).displayName
                     val historicalCard = cleanHistoricalName(values[7], senderUin)
                     val historicalNickname = cleanHistoricalName(values[8], senderUin)

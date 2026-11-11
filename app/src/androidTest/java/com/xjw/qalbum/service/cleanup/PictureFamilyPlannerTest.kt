@@ -5,6 +5,7 @@ import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
+import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.imageRow
@@ -23,8 +24,8 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * 删除规划按家族分组：同一条消息的几个 MD5 并成一组、并进原图那一家的发送图片缓存跟着原图、没入库的别名也能找到，
- * 「共用」按会话 / 发送人判断（不限来源与限定来源两种）。文件在本 App 目录下，特权操作在本进程内执行。
+ * 删除规划按家族分组：同一条消息的几个 MD5 并成一组、消息另记的路径跟着它的图、并进原图那一家的发送图片缓存跟着原图、
+ * 没入库的别名也能找到，「共用」按会话 / 发送人判断（不限来源与限定来源两种）。文件在本 App 目录下，特权操作在本进程内执行。
  */
 @RunWith(AndroidJUnit4::class)
 class PictureFamilyPlannerTest {
@@ -87,6 +88,26 @@ class PictureFamilyPlannerTest {
         val group = plan(listOf(imgId)).single()
         assertNull(group.blocked)
         assertEquals(setOf(img.name, raw.name, thumb.name, other.name), group.files())
+    }
+
+    @Test
+    fun aPathRecordedByOneMessageJoinsItsPicture() = runBlocking {
+        val img = paths(md5(10))[0]
+        val imgId = file(img)!!
+        // 分桶目录与文件名对不上，推不出家族键：只能靠消息里另记的路径认出是同一张图
+        val odd = File(root, "chatimg/abc/Cache_1234")
+        file(odd, indexed = false)
+        // 这张图的消息里只有一条另记了路径，其余的只引用图片本身
+        origin(md5(10), "group", "alice")
+        origin(md5(10), "group", "bob")
+        val id = "origin-${++origins}"
+        db.addOrigins(qqOrigin(id, md5(10), "group", "carol"))
+        db.qqSourceDao().insertPaths(listOf(QqOriginPathEntity(odd.path, id)))
+        // 不相干的图
+        file(paths(md5(11))[0])
+        origin(md5(11), "group", "alice")
+
+        assertEquals(setOf(img.name, odd.name), plan(listOf(imgId)).single().files())
     }
 
     @Test

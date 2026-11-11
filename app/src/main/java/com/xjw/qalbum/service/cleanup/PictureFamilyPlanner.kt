@@ -197,12 +197,15 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
             val sources = db.qqSourceDao()
             val byOrigin = HashMap<String, MutableList<String>>()
             suspend fun query(families: List<Long>, files: List<String>) {
-                for (edge in sources.familyEdges(families, files)) byOrigin.getOrPut(edge.originId) { ArrayList() } += familyNode(edge.family)
-                for (edge in sources.explicitPathEdges(families, files)) {
-                    // 只认图片目录里的缓存文件与所选的图，不把聊天附件的任意路径当作图片
-                    if (edge.path !in seedPaths && cacheType(edge.path) == null) continue
-                    val node = QqCachePaths.familyKey(edge.path)?.let(::familyNode) ?: "p${edge.path}"
-                    attach(edge.path, node)
+                for (edge in sources.pictureEdges(families, files)) {
+                    val path = edge.path
+                    val node = if (path == null) {
+                        familyNode(edge.family ?: continue)
+                    } else {
+                        // 只认图片目录里的缓存文件与所选的图，不把聊天附件的任意路径当作图片
+                        if (path !in seedPaths && cacheType(path) == null) continue
+                        (QqCachePaths.familyKey(path)?.let(::familyNode) ?: "p$path").also { attach(path, it) }
+                    }
                     byOrigin.getOrPut(edge.originId) { ArrayList() } += node
                 }
             }

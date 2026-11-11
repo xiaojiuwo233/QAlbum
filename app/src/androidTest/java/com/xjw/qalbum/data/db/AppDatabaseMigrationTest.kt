@@ -34,6 +34,32 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun migrate28To29_carriesMessageInfoInTheFamilyIndex() {
+        val name = "migration-28-29"
+        helper.createDatabase(name, 28).use { db ->
+            db.execSQL("INSERT INTO qq_source_accounts VALUES('a', '账号', 1, 1)")
+            db.execSQL(
+                """INSERT INTO qq_origins(id, account_key, conversation_key, conversation_name, chat_type, sender_key, sender_name,
+                    member_name, message_time, md5, seen_at, pic_type, pic_sub_type, sent_original, family)
+                    VALUES('o', 'a', 'g', '群', 2, 's', '人', '', 1000, 'm', 5, 2000, 1, 0, 42)""",
+            )
+        }
+        helper.runMigrationsAndValidate(name, 29, true, AppDatabase.MIGRATION_28_29).use { db ->
+            // 来源原样保留
+            assertEquals(1L, scalarLong(db, "SELECT COUNT(*) FROM qq_origins WHERE id = 'o' AND family = 42 AND pic_type = 2000 AND seen_at = 5"))
+            val indexes = db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'qq_origins'").use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0)) }
+            }
+            assertFalse(indexes.toString(), "index_qq_origins_family" in indexes)
+            // 按家族键看图片类型、会话类型、消息时间只读索引，不回表
+            val plan = db.query(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM qq_origins o WHERE o.family = 42 AND (o.pic_type = 2000 OR o.pic_sub_type = 1 OR o.chat_type <> 2 OR o.message_time >= 5)",
+            ).use { c -> buildList { while (c.moveToNext()) add(c.getString(3)) } }.joinToString()
+            assertTrue(plan, plan.contains("COVERING INDEX index_qq_origins_family_pic_type_pic_sub_type_chat_type_message_time"))
+        }
+    }
+
+    @Test
     fun migrate27To28_familyRecomputesOnlyWhenVisibilityChanges() {
         val name = "migration-27-28"
         val (img, raw) = familyPaths("0123456789abcdef0123456789abcdef")

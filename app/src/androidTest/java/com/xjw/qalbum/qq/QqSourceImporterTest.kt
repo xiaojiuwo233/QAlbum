@@ -120,10 +120,15 @@ class QqSourceImporterTest {
 
         // QQ 里删掉 Alice 那条消息，再完整读取一次：那张图成了「聊天记录已删除」
         messages { it.execSQL("DELETE FROM group_msg_table WHERE \"40001\" = 1") }
+        // 像旧版本读到的那样没有图片属性：再读到的消息补上，没再读到的不动
+        db.exec("UPDATE qq_origins SET pic_type = 0, pic_sub_type = 7, sent_original = 0")
         val second = now - day
         assertEquals(3, import(second).pictures)
         db.qqSourceDao().setCompleteReadAt(second)
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at < $second"))
+        assertEquals(2, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $second AND pic_type = 1000 AND pic_sub_type = -1"))
+        assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $second AND pic_type = 2000 AND pic_sub_type = -1"))
+        assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at < $second AND pic_type = 0 AND pic_sub_type = 7"))
         assertEquals(setOf(photoRaw), ids(CleanupRule.DeletedChats, 1))
 
         // 增量读取：只解析新消息，旧消息的读取时间不动

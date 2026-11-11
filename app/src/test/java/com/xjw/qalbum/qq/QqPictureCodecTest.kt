@@ -103,6 +103,26 @@ class QqPictureCodecTest {
     }
 
     @Test
+    fun `来源键与 MD5 的十六进制和逐字节格式化的结果相同`() {
+        // 每个字节值都过一遍：高位为 1 的（负数字节）、不足两位要补 0 的
+        val all = ByteArray(256) { it.toByte() }
+        assertEquals(all.joinToString("") { "%02x".format(it) }, all.toHex())
+        assertEquals("", ByteArray(0).toHex())
+        // 键的算法不能变：已入库的来源、会话、发送人都按它查找
+        assertEquals("f416dec20bb16068e35841cfc616573f1e2833123bd1fdefb834b420b994898b", opaqueKey("account", "sender", "u_alice"))
+        assertEquals("d41d8cd98f00b204e9800998ecf8427e", md5Hex(""))
+        // 消息里的 MD5：16 个字节，或 32 位十六进制文本（转成小写）
+        fun md5Of(value: ByteArray) = QqPictureCodec.decode(message(encode { out ->
+            out.writeUInt64(45001, 1)
+            out.writeInt32(45002, 2)
+            out.writeByteArray(45406, value)
+        })).single().md5s.single()
+        val bytes = ByteArray(16) { (0xf0 + it).toByte() }
+        assertEquals("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", md5Of(bytes))
+        assertEquals("00ff".repeat(8), md5Of("00FF".repeat(8).toByteArray()))
+    }
+
+    @Test
     fun `统计到上限就不再收集`() {
         val stats = QqPictureFieldStats(limit = 1)
         QqPictureCodec.decodeElements(message(element(1, picType = 1000), element(2, picType = 2000)), stats)

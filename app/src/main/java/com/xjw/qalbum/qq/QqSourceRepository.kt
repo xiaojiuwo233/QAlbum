@@ -276,7 +276,7 @@ class QqSourceRepository(
                     stage = "links"
                     val linksStarted = System.currentTimeMillis()
                     _progress.value = QqSourceProgress("关联图片来源")
-                    dao.linkAfter(baseline)
+                    dao.linkAfter(baseline) { done, total -> _progress.value = QqSourceProgress("关联图片来源", done, total) }
                     val previewsStarted = System.currentTimeMillis()
                     linksMs = previewsStarted - linksStarted
                     // 自己发的图多出的 chatimg 预览按 MD5 关联不上，按同一次发送的原图补上来源

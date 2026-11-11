@@ -123,7 +123,8 @@ sealed class CleanupRule(val id: String) {
             "$PICTURE AND " + when (option) {
                 ANIMATED_ONLY -> ANIMATED
                 STILL_ONLY -> "NOT $ANIMATED AND ($SMALL_SQUARE OR $STICKER_MESSAGE)"
-                else -> "($ANIMATED OR $SMALL_SQUARE OR $STICKER_MESSAGE)"
+                // 聊天记录里是 GIF 的已经算在 STICKER_MESSAGE 里，不必再单独查一遍；先看文件自己的信息，查消息放最后
+                else -> "(i.is_animated = 1 OR $SMALL_SQUARE OR $STICKER_MESSAGE)"
             },
         )
 
@@ -154,8 +155,8 @@ sealed class CleanupRule(val id: String) {
     }
 
     /**
-     * 群聊旧图：有聊天来源、且每条关联消息都是群聊并早于 N 个月的整张图。一个 NOT EXISTS 同时排除了
-     * 私聊或转发里也有的、以及最近又被人发过的。
+     * 群聊旧图：有聊天来源、且它的每条消息都是群聊并早于 N 个月的整张图。「没有不是群聊、或不早于截止时间的消息」
+     * 同时排除了私聊或转发里也有的、以及最近又被人发过的。
      */
     data object GroupOld : CleanupRule("group_old") {
         override val title = "群聊旧图"
@@ -165,12 +166,15 @@ sealed class CleanupRule(val id: String) {
         override val compressible = true
         override val options = listOf(1, 3, 6, 12).map { RuleOption(it, monthsLabel(it), monthsLabel(it)) }
         override val defaultOption = 3
-        override fun where(option: Int, now: Long) = SqlPart(
-            """$PICTURE AND EXISTS (SELECT 1 FROM image_qq_origins l WHERE l.image_id = i.id)
-                AND NOT EXISTS (SELECT 1 FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
-                    WHERE l.image_id = i.id AND (o.chat_type <> 2 OR o.message_time >= ?))""",
-            listOf(monthsBefore(now, option.coerceAtLeast(1))),
-        )
+        override fun where(option: Int, now: Long): SqlPart {
+            val cutoff = monthsBefore(now, option.coerceAtLeast(1))
+            return SqlPart(
+                """$PICTURE AND EXISTS (SELECT 1 FROM image_qq_origins l WHERE l.image_id = i.id)
+                    AND NOT ${hasMessage("i", "(o.chat_type <> 2 OR o.message_time >= ?)")}""",
+                // 条件在几种找法里各出现一次
+                List(MESSAGE_LOOKUPS) { cutoff },
+            )
+        }
     }
 
     /**
@@ -243,9 +247,24 @@ sealed class CleanupRule(val id: String) {
         /** 最近一次完整读取聊天来源的开始时间（没有过为 0） */
         private const val COMPLETE_READ = "(SELECT complete_read_at FROM qq_source_cache WHERE id = 1)"
 
+        /**
+         * [row] 这张图在聊天记录里有满足 [condition] 的消息；[condition] 作用在别名为 o 的 qq_origins 上，只用图片类型、子类型、
+         * 会话类型、消息时间这几列。找法与图片和消息的关联（image_qq_origins）相同：消息主 MD5 的家族键、其余 MD5 的家族键、
+         * 消息另记的路径，结果也相同。主 MD5 的走家族索引，这几列就在索引里，不用回表——一张热门表情关联几千条消息，
+         * 从关联表逐条回表去读，表情包多的库上一次统计要读几百万页。
+         */
+        private fun hasMessage(row: String, condition: String) =
+            """(EXISTS (SELECT 1 FROM qq_origins o WHERE o.family = $row.variant_group AND $condition)
+            OR EXISTS (SELECT 1 FROM qq_origin_families f CROSS JOIN qq_origins o ON o.id = f.origin_id
+                WHERE f.family = $row.variant_group AND $condition)
+            OR EXISTS (SELECT 1 FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id
+                WHERE p.path = $row.path AND $condition))"""
+
+        /** [hasMessage] 里条件出现的次数（条件带参数时参数要重复这么多次） */
+        private const val MESSAGE_LOOKUPS = 3
+
         /** 动图：文件本身是动图（GIF、动画 WebP 等），或聊天记录里是 GIF（图片类型 2000）。没读来源时只看文件 */
-        private const val ANIMATED = """(i.is_animated = 1 OR EXISTS (SELECT 1 FROM image_qq_origins l CROSS JOIN qq_origins o
-            ON o.id = l.origin_id WHERE l.image_id = i.id AND o.pic_type = 2000))"""
+        private val ANIMATED = "(i.is_animated = 1 OR ${hasMessage("i", "o.pic_type = 2000")})"
 
         /** 边长 512 以内、近似正方形、小于 200 KB 的小图（多是表情包） */
         private const val SMALL_SQUARE = """(i.width > 0 AND i.height > 0 AND MAX(i.width, i.height) <= 512
@@ -255,8 +274,8 @@ sealed class CleanupRule(val id: String) {
          * 聊天记录里是动图或表情的图：消息的图片类型是 GIF（2000），或子类型属于表情（QQ 按表情显示的
          * 1–5、7–15，摘要为「[动画表情]」的也记成表情）。没读来源时恒为假。
          */
-        private const val STICKER_MESSAGE = """EXISTS (SELECT 1 FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
-            WHERE l.image_id = i.id AND (o.pic_type = 2000 OR o.pic_sub_type IN (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15)))"""
+        private val STICKER_MESSAGE =
+            hasMessage("i", "(o.pic_type = 2000 OR o.pic_sub_type IN (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15))")
 
         fun byId(id: String): CleanupRule? = (listed + chat).firstOrNull { it.id == id } ?: id.takeIf { it.startsWith("range:") }?.let {
             val parts = it.split(':')

@@ -10,11 +10,27 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+
+/**
+ * 小写十六进制，与逐字节 `"%02x".format` 的结果相同。读取来源时每张图要算几个键和 MD5：逐字节格式化
+ * 一个键就要几十微秒（每个字节建一个格式化器），几百万张图时占掉读取的一大半时间。
+ */
+internal fun ByteArray.toHex(): String {
+    val chars = CharArray(size * 2)
+    for (index in indices) {
+        val value = this[index].toInt() and 0xff
+        chars[index * 2] = HEX_DIGITS[value ushr 4]
+        chars[index * 2 + 1] = HEX_DIGITS[value and 0x0f]
+    }
+    return String(chars)
+}
+
 internal fun opaqueKey(vararg parts: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(parts.joinToString("\u0000").toByteArray()).joinToString("") { "%02x".format(it) }
+    .digest(parts.joinToString("\u0000").toByteArray()).toHex()
 
 internal fun md5Hex(value: String): String = MessageDigest.getInstance("MD5")
-    .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+    .digest(value.toByteArray()).toHex()
 
 data class QqCipherHeader(val random: String, val hmac: String, val kdf: String) {
     fun password(uid: String): ByteArray = md5Hex(md5Hex(uid) + random).toByteArray()
@@ -176,10 +192,12 @@ object QqPictureCodec {
     /** 诊断统计看的字段：图片段里除消息段 ID / 类型、MD5、路径之外的 45xxx 字段 */
     private val DIAGNOSTIC_FIELDS = 45003..45999
 
+    private val MD5_TEXT = Regex("[0-9a-fA-F]{32}")
+
     private fun decodeMd5(bytes: ByteArray): String? {
-        if (bytes.size == 16) return bytes.joinToString("") { "%02x".format(it) }
+        if (bytes.size == 16) return bytes.toHex()
         val text = bytes.toString(Charsets.US_ASCII).trim()
-        return text.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }?.lowercase(Locale.ROOT)
+        return text.takeIf { it.matches(MD5_TEXT) }?.lowercase(Locale.ROOT)
     }
 }
 

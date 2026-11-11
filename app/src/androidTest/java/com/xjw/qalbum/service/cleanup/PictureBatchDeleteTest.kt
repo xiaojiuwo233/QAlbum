@@ -2,16 +2,19 @@ package com.xjw.qalbum.service.cleanup
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
+import com.xjw.qalbum.TestSettings
 import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
 import com.xjw.qalbum.md5
+import com.xjw.qalbum.qq.QqSourceScope
 import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
 import com.xjw.qalbum.solidJpeg
@@ -31,11 +34,12 @@ import java.io.File
 
 /**
  * 批量移入回收站 / 永久删除 / 清空回收站：整批处理后的文件、记录、图片状态与缩略图（文件操作在本进程内执行，
- * 走与特权进程相同的 [FileOpsImpl]）。
+ * 走与特权进程相同的 [FileOpsImpl]），以及删除确认弹窗里「共用」的张数。
  */
 @RunWith(AndroidJUnit4::class)
 class PictureBatchDeleteTest {
     @get:Rule val database = TestDatabase("batch-delete-test.db")
+    @get:Rule val testSettings = TestSettings()
     private val db get() = database.db
     private val root = File(appContext.getExternalFilesDir(null), "batch-delete-test/chatpic")
     private val trash = File(appContext.getExternalFilesDir(null), "quarantine")
@@ -129,9 +133,9 @@ class PictureBatchDeleteTest {
         return families to families.map { ids.getValue(it.raw.path) }
     }
 
-    private fun manager(): QuarantineManager {
+    private fun manager(settings: SettingsRepository = GlobalContext.get().get()): QuarantineManager {
         val koin = GlobalContext.get()
-        return QuarantineManager(appContext, koin.get(), db, db.imageDao(), db.cleanupDao(), koin.get(), koin.get(), archive())
+        return QuarantineManager(appContext, koin.get(), db, db.imageDao(), db.cleanupDao(), settings, koin.get(), archive())
     }
 
     private fun archive() = ArchiveManager(db, GlobalContext.get().get<SettingsRepository>(), GlobalContext.get().get<CoroutineScope>())
@@ -142,6 +146,38 @@ class PictureBatchDeleteTest {
 
     private fun records(): List<List<String?>> = db.query("SELECT state, thumbnail_path, quarantine_path, group_id FROM quarantine", null).use { c ->
         generateSequence { if (c.moveToNext()) listOf(c.getString(0), c.getString(1), c.getString(2), c.getString(3)) else null }.toList()
+    }
+
+    @Test
+    fun deleteFactsCountSharedPicturesFromTheProjectionOnceItIsCurrent() = runBlocking {
+        val (_, ids) = seed(3)
+        val shared = ids.first()
+        // 第一张在两个会话里出现过，第二张只在一个会话里（两条消息），第三张没有来源
+        db.addOrigins(
+            qqOrigin("a1", md5(1), "group", "alice"), qqOrigin("a2", md5(1), "other", "bob"),
+            qqOrigin("b1", md5(2), "group", "alice"), qqOrigin("b2", md5(2), "group", "alice"),
+        )
+        db.qqSourceDao().reconcileLinks()
+        val settings = testSettings.repository
+        val manager = manager(settings)
+        suspend fun sharedCounts() = listOf(null, QqSourceScope(groupKey = "group"), QqSourceScope(groupKey = "group", senderKey = "alice"))
+            .map { scope -> manager.deleteFacts(ids, scope).shared }
+
+        // 统计还没整理（标着脏）：逐条消息核对
+        assertEquals(listOf(1, 1, 1), sharedCounts())
+        // 整理之后按投影算，结果相同
+        QqSourceStatsBuilder(db).rebuild {}
+        assertEquals(listOf(1, 1, 1), sharedCounts())
+
+        // 抽掉投影里的一行（只为看出用的是哪一边）：投影与关联一致时用投影
+        db.exec("DELETE FROM qq_image_contexts WHERE image_id = $shared AND conversation_id = (SELECT id FROM qq_source_facets WHERE kind = 0 AND `key` = 'other')")
+        assertEquals(listOf(0, 0, 0), sharedCounts())
+        // 有读取进行到一半（新关联还没投影）、或者在等整体重建时，回到逐条消息核对
+        settings.setQqReadBaseline("0:0:0:0")
+        assertEquals(listOf(1, 1, 1), sharedCounts())
+        settings.setQqReadBaseline(null)
+        db.qqSourceDao().markDirty()
+        assertEquals(listOf(1, 1, 1), sharedCounts())
     }
 
     @Test

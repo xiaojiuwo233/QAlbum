@@ -305,6 +305,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v28 → v29：只换一个索引。来源表按家族键的索引带上图片类型、会话类型与消息时间：按聊天内容判断的清理规则
+         * （动图和表情包、群聊旧图、原图瘦身）看一张图的消息时只读这个索引。以前要把图片关联的消息逐条读出来，表情包多的
+         * 库上一张热门表情就关联几千条，一次统计要读几百万页，清理页一直「统计中」。
+         * 建索引要把来源表读一遍并排序（每条来源临时占几十字节内存），一两百万条来源在手机上约几十秒。
+         */
+        val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                DatabaseUpgrade.report("整理聊天来源索引")
+                db.execSQL("DROP INDEX IF EXISTS `index_qq_origins_family`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_qq_origins_family_pic_type_pic_sub_type_chat_type_message_time` " +
+                        "ON `qq_origins` (`family`, `pic_type`, `pic_sub_type`, `chat_type`, `message_time`)",
+                )
+            }
+        }
+
         /** v25 → v26：压缩记录记下省下的空间何时腾出来（首页「今日已清理」算压缩省下的） */
         val MIGRATION_25_26 = object : Migration(25, 26) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -346,7 +363,7 @@ abstract class AppDatabase : RoomDatabase() {
         const val DB_NAME = "qalbum.db"
 
         /** 当前数据库版本（启动时据此判断要不要显示升级进度） */
-        const val VERSION = 28
+        const val VERSION = 29
 
         /** v1 → v2：增加 OCR 全文索引（FTS4，v20 随 OCR 一起删除）。 */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -912,7 +929,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
             MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
             MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24,
-            MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
+            MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
         )
 
         /** 每个迁移开始时报告升级到哪一版（升级弹窗里显示），具体步骤由迁移自己细报 */

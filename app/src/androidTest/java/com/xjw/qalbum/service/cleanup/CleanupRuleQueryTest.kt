@@ -6,6 +6,7 @@ import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.dao.RuleStats
 import com.xjw.qalbum.data.db.entity.QqOriginEntity
+import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
 import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.db.entity.computeDateBucket
 import com.xjw.qalbum.exec
@@ -13,6 +14,7 @@ import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
 import com.xjw.qalbum.md5
+import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSentPreviewLinker
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
@@ -245,6 +247,52 @@ class CleanupRuleQueryTest {
         assertTrue(gif in stickers)
         assertFalse(photo in stickers)
         assertEquals(setOf(photo), ids(CleanupRule.SlimOriginals, 90))
+    }
+
+    @Test
+    fun chatRulesSeeMessagesLinkedByFamilyByAnotherMd5AndByRecordedPath() = runBlocking {
+        // 看着像照片的图（不动、尺寸大）：只有聊天记录能说明它是动图、是不是只在群里出现过
+        suspend fun photo(): Triple<String, String, Long> {
+            val (img, raw) = family()
+            insert(img, "chatimg", "active", 200_000, age = 100)
+            return Triple(md5(families), raw, insert(raw, "chatraw", "active", 2 * mb, age = 100))
+        }
+        // 一条 100 天前的消息：[md5] 是它的主 MD5（按家族键关联），[other] 是它另记的 MD5，[path] 是它另记的路径
+        suspend fun message(md5: String?, chatType: Int, picType: Int, other: String? = null, path: String? = null) {
+            val id = "message-${++origins}"
+            db.addOrigins(
+                QqOriginEntity(
+                    id, ACCOUNT, "conversation-$chatType", "", chatType, "sender", "", "", now - 100 * day, md5 ?: "none", now,
+                    picType, 0, family = md5?.let(QqCachePaths::md5Family),
+                ),
+            )
+            other?.let { db.qqSourceDao().insertFamilies(listOf(QqOriginFamilyEntity(QqCachePaths.md5Family(it)!!, id))) }
+            path?.let { db.qqSourceDao().insertPaths(listOf(QqOriginPathEntity(it, id))) }
+        }
+        val elsewhere = md5(900)
+        val (md5A, _, byFamily) = photo()
+        message(md5A, chatType = 2, picType = 2000)
+        val (md5B, _, byOtherMd5) = photo()
+        message(elsewhere, chatType = 2, picType = 2000, other = md5B)
+        val (_, rawC, byPath) = photo()
+        message(null, chatType = 2, picType = 2000, path = rawC)
+        val (md5D, _, plain) = photo()
+        message(md5D, chatType = 2, picType = 1000)
+        db.qqSourceDao().reconcileLinks()
+
+        // 三种办法关联上的 GIF 消息都认：算动图，不算表情包，也不进原图瘦身
+        assertEquals(setOf(byFamily, byOtherMd5, byPath), ids(CleanupRule.Stickers, 1))
+        assertEquals(setOf(byFamily, byOtherMd5, byPath), ids(CleanupRule.Stickers, 0))
+        assertEquals(emptySet<Long>(), ids(CleanupRule.Stickers, 2))
+        assertEquals(setOf(plain), ids(CleanupRule.SlimOriginals, 90))
+        // 都只在群里出现过
+        assertEquals(setOf(byFamily, byOtherMd5, byPath, plain), ids(CleanupRule.GroupOld, 3))
+        // 各自又在私聊里出现过（也分别按三种办法关联）：不再算群聊旧图
+        message(md5A, chatType = 1, picType = 1000)
+        message(elsewhere, chatType = 1, picType = 1000, other = md5B)
+        message(null, chatType = 1, picType = 1000, path = rawC)
+        db.qqSourceDao().reconcileLinks()
+        assertEquals(setOf(plain), ids(CleanupRule.GroupOld, 3))
     }
 
     /**
