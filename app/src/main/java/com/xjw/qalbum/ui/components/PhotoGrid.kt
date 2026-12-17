@@ -182,7 +182,7 @@ fun PhotoGrid(
     /** 网格位置 → 分页位置：分页项之前可能还有调用方的前置项（筛选条、说明卡），只有寥寥几个，往前找到同一张图 */
     fun pagingIndexOf(gridIndex: Int, id: Long): Int? =
         (minOf(gridIndex, items.itemCount - 1) downTo maxOf(0, gridIndex - MAX_LEADING_ITEMS)).firstOrNull { index ->
-            (items.peek(index) as? GalleryTimelineItem.Photo)?.image?.id == id
+            (items.peekOrNull(index) as? GalleryTimelineItem.Photo)?.image?.id == id
         }
 
     /** 手指（网格内坐标）下的图片在分页数据里的位置；只看可见项（滑出屏幕的图块可能还留着旧位置） */
@@ -205,11 +205,11 @@ fun PhotoGrid(
         return (gridState.layoutInfo.totalItemsCount - items.itemCount - append).coerceAtLeast(0)
     }
 
-    /** 分页位置 [from]..[to]（含两端，顺序不限）之间全部已加载图片的 id */
+    /** 分页位置 [from]..[to]（含两端，顺序不限）之间全部已加载图片的 id；拖选途中数据变短了，越界的部分不算 */
     fun idsBetween(from: Int, to: Int): Set<Long> {
         val ids = HashSet<Long>()
         for (index in minOf(from, to)..maxOf(from, to)) {
-            (items.peek(index) as? GalleryTimelineItem.Photo)?.let { ids += it.image.id }
+            (items.peekOrNull(index) as? GalleryTimelineItem.Photo)?.let { ids += it.image.id }
         }
         return ids
     }
@@ -282,7 +282,7 @@ fun PhotoGrid(
                             }
                             if (notLongPress != null) return@awaitEachGesture
                             val startIndex = photoIndexAt(down.position) ?: return@awaitEachGesture
-                            val startId = (items.peek(startIndex) as? GalleryTimelineItem.Photo)?.image?.id ?: return@awaitEachGesture
+                            val startId = (items.peekOrNull(startIndex) as? GalleryTimelineItem.Photo)?.image?.id ?: return@awaitEachGesture
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             // 以拖动开始前的选择为底：选中模式加上整段范围，取消模式减去整段范围；
                             // 范围随手指伸缩，退回去的图恢复原状
@@ -338,23 +338,23 @@ fun PhotoGrid(
             items(
                 count = items.itemCount,
                 key = { index ->
-                    when (val item = items.peek(index)) {
+                    when (val item = items.peekOrNull(index)) {
                         is GalleryTimelineItem.Header -> item.key
                         is GalleryTimelineItem.Photo -> item.image.id
                         null -> "loading-$index"
                     }
                 },
                 span = { index ->
-                    if (items.peek(index) is GalleryTimelineItem.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+                    if (items.peekOrNull(index) is GalleryTimelineItem.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
                 },
                 contentType = { index ->
-                    when (items.peek(index)) {
+                    when (items.peekOrNull(index)) {
                         is GalleryTimelineItem.Header -> "header"
                         else -> "photo"
                     }
                 },
             ) { index ->
-                when (val item = items[index]) {
+                when (val item = if (index < items.itemCount) items[index] else null) {
                     is GalleryTimelineItem.Header -> {
                         val selectable = sectionIds != null
                         val key = sectionKey(item)
@@ -633,3 +633,9 @@ private fun TileIconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector,
 
 /** 网格里分页项之前调用方前置项的上限（筛选条、说明卡、空状态等） */
 private const val MAX_LEADING_ITEMS = 8
+
+/**
+ * 按位置取分页项，超出当前项数时当作占位（null）。刚滑过就删掉一批图时，网格在 lookahead 那遍（共享元素过渡）
+ * 预取下一行用的还是上一帧、数据变短前的分行，会拿超出新数据的位置来问 span / key / contentType，直接 peek 会越界崩溃。
+ */
+private fun <T : Any> LazyPagingItems<T>.peekOrNull(index: Int): T? = if (index in 0 until itemCount) peek(index) else null

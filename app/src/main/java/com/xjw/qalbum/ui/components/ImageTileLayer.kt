@@ -29,7 +29,14 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** 算分块要的几样：视口、图片节点（整张放下的大小）、缩放与偏移（同 ZoomableImage）、整图解码出来的像素大小 */
-internal data class TileInput(val viewport: Size, val node: Size, val scale: Float, val offset: Offset, val base: Size)
+internal data class TileInput(val viewport: Size, val node: Size, val scale: Float, val offset: Offset, val base: Size) {
+    /** 手势或动画偶尔算出 NaN / 无穷（双指缩放的中心点就出过 NaN）：这一帧不分块，不能拿去取整 */
+    val isFinite: Boolean
+        get() = scale.isFinite() && offset.x.isFinite() && offset.y.isFinite() &&
+            viewport.isFinite() && node.isFinite() && base.isFinite()
+
+    private fun Size.isFinite() = width.isFinite() && height.isFinite()
+}
 
 /**
  * 放大后叠在整图上的清晰分块。整图按看图页大小解码，放大几倍后就糊了（长图整张放下时只有一百多像素宽）：
@@ -64,7 +71,7 @@ internal class ImageTileLayer(
     /** 缩放或位置变了：重新算要哪些块 */
     fun update(input: TileInput) {
         last = input
-        if (unusable || input.base.width <= 0f || input.node.width <= 0f || input.viewport.width <= 0f || input.scale <= 0f) return
+        if (unusable || !input.isFinite || input.base.width <= 0f || input.node.width <= 0f || input.viewport.width <= 0f || input.scale <= 0f) return
         // 整图的清晰度还够（每个整图像素放大不到 1.15 倍）就不用分块
         if (input.node.width * input.scale / input.base.width <= SHARP_ENOUGH) return setWanted(emptyList())
         val image = image ?: return ensureOpen(input)

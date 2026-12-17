@@ -6,6 +6,8 @@ import android.graphics.Paint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -16,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
@@ -25,12 +28,20 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.xjw.qalbum.CHATPIC
+import com.xjw.qalbum.domain.model.TimelineSection
+import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
+import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.ZoomableImage
 import com.xjw.qalbum.ui.detail.FollowIds
+import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.theme.QAlbumTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,7 +51,7 @@ import org.junit.runner.RunWith
 
 /**
  * 界面行为：看图的双击、双指与翻页复位共用一套手势状态；看图页换窗口（补齐前后的图、续页、删图）时
- * 停在正在看的那张图上、那张图不重建；进度对话框不到半秒就做完的操作不弹出。
+ * 停在正在看的那张图上、那张图不重建；图片网格刚滑过就删掉一批图不越界；进度对话框不到半秒就做完的操作不弹出。
  */
 @RunWith(AndroidJUnit4::class)
 class UiTest {
@@ -157,6 +168,36 @@ class UiTest {
         rule.waitForIdle()
         assertEquals(3, pager.currentPage)
     }
+
+    // ---- 图片网格 ----
+
+    @Test
+    fun gridSurvivesItsPagingDataShrinkingRightAfterAScroll() {
+        // 400 张不分组的图（一行 4 张），删掉一批后剩 120 张、每两张一个日期标题（标题独占一行）
+        val before: List<GalleryTimelineItem> = (0L until 400L).map(::photo)
+        val after: List<GalleryTimelineItem> = (240L until 360L).chunked(2).flatMapIndexed { day, ids ->
+            listOf(GalleryTimelineItem.Header("day-$day", "第 $day 天", TimelineSection.Day(day.toLong(), day + 1L))) + ids.map(::photo)
+        }
+        val data = MutableStateFlow(PagingData.from(before))
+        lateinit var grid: LazyGridState
+        rule.setContent {
+            QAlbumTheme {
+                // 看图的共享元素过渡让网格多一遍 lookahead 测量，那一遍预取下一行时用的还是上一帧（数据变短前）的分行
+                LookaheadScope {
+                    grid = rememberLazyGridState()
+                    PhotoGrid(data.collectAsLazyPagingItems(), columns = 4, selectedIds = emptySet(), onOpen = {}, onSelectedIdsChange = {}, gridState = grid)
+                }
+            }
+        }
+        rule.runOnIdle { grid.requestScrollToItem(300) }
+        // 刚滑过一下，删图后的数据就到了：按旧分行预取的位置超出了新数据
+        rule.runOnIdle { grid.dispatchRawDelta(40f) }
+        rule.runOnIdle { data.value = PagingData.from(after) }
+        rule.waitForIdle()
+        rule.runOnIdle { assertEquals(after.size, grid.layoutInfo.totalItemsCount) }
+    }
+
+    private fun photo(id: Long) = GalleryTimelineItem.Photo(imageRow("$CHATPIC/chatimg/${id % 1000}/Cache_$id", "chatimg").copy(id = id))
 
     // ---- 进度对话框 ----
 

@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 看图缩放：拖动范围、双指焦点、长图判断与铺满宽度、拖到边缘交给翻页 */
+/** 看图缩放：拖动范围、双指焦点、长图判断与铺满宽度、拖到边缘交给翻页、算出 NaN 的一帧不分块 */
 class ImageZoomGeometryTest {
     private val portraitViewport = Size(400f, 800f)
 
@@ -68,5 +68,15 @@ class ImageZoomGeometryTest {
         assertTrue(maxX > 0f)
         assertFalse(ImageZoomGeometry.canPanX(Offset(maxX, 0f), 2.5f, phone, photo, 50f))
         assertTrue(ImageZoomGeometry.canPanX(Offset(maxX, 0f), 2.5f, phone, photo, -50f))
+    }
+
+    @Test
+    fun `算出 NaN 的一帧不分块`() {
+        val input = TileInput(phone, Size(1080f, 810f), scale = 3f, offset = Offset(10f, 20f), base = Size(540f, 405f))
+        assertTrue(input.isFinite)
+        // 1.0.0 的崩溃：双指缩放的中心点是 Unspecified（NaN），位移跟着成了 NaN，分块取整时抛异常
+        assertFalse(input.copy(offset = Offset.Unspecified).isFinite)
+        assertFalse(input.copy(scale = Float.POSITIVE_INFINITY).isFinite)
+        assertFalse(input.copy(node = Size.Unspecified).isFinite)
     }
 }
