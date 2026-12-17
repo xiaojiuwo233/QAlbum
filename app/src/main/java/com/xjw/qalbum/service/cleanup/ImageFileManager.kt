@@ -35,13 +35,11 @@ class ImageFileManager(
     private val analytics: Analytics? = null,
 ) {
 
-    private val externalViewDir: File by lazy {
-        File(context.cacheDir, "external_view").apply { if (!exists()) mkdirs() }
-    }
-
-    private val shareDir: File by lazy {
-        File(context.cacheDir, "share").apply { if (!exists()) mkdirs() }
-    }
+    /**
+     * 交给外部 App 的临时文件所在的缓存子目录。存储吃紧时系统会把缓存目录连子目录一起清掉，
+     * 只在头一次建的话之后每次分享都打不开文件（ENOENT），所以每次写之前都确认一下它还在。
+     */
+    private fun tempDir(name: String): File = File(context.cacheDir, name).apply { mkdirs() }
 
     /** 串行化临时目录的「清理 + 写入」：并发调用会把对方刚写好的文件当旧文件删掉 */
     private val tempDirMutex = Mutex()
@@ -120,8 +118,9 @@ class ImageFileManager(
         try {
             tempDirMutex.withLock {
                 val safeName = image.filename.ifBlank { "qalbum_${image.id}.jpg" }
-                val dest = File(externalViewDir, "${image.id}_$safeName")
-                cleanStaleTempFiles(externalViewDir, keep = dest)
+                val dir = tempDir(EXTERNAL_VIEW_DIR)
+                val dest = File(dir, "${image.id}_$safeName")
+                cleanStaleTempFiles(dir, keep = dest)
                 provider.readFile(image.path).use { input ->
                     dest.outputStream().use { output -> input.copyTo(output) }
                 }
@@ -149,8 +148,9 @@ class ImageFileManager(
         try {
             tempDirMutex.withLock {
                 val ext = extensionForMime(image.mime)
-                val dest = File(shareDir, "qalbum_${image.id}.$ext")
-                cleanStaleTempFiles(shareDir, keep = dest)
+                val dir = tempDir(SHARE_DIR)
+                val dest = File(dir, "qalbum_${image.id}.$ext")
+                cleanStaleTempFiles(dir, keep = dest)
                 provider.readFile(image.path).use { input ->
                     dest.outputStream().use { output -> input.copyTo(output) }
                 }
@@ -191,6 +191,10 @@ class ImageFileManager(
     companion object {
         /** 临时文件保留时长：超过即视为外部 App 不再持有，可安全淘汰 */
         private const val TEMP_FILE_TTL_MS = 60 * 60 * 1000L
+
+        /** 缓存目录下的临时目录（与 res/xml 里 FileProvider 的 cache-path 一致） */
+        private const val EXTERNAL_VIEW_DIR = "external_view"
+        private const val SHARE_DIR = "share"
     }
 }
 
