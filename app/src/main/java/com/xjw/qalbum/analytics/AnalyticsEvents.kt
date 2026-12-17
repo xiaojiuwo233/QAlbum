@@ -12,9 +12,15 @@ import kotlin.math.roundToLong
 
 // ---- 扫描 ----
 
-/** 扫描图片结束；[mode] incremental / full / verify，[result] ok / failed / cancelled，[reason] 失败原因代码 */
-fun Analytics.scanFinished(mode: String, automatic: Boolean, result: String, durationMs: Long, updated: Int?, reason: String?) =
-    event("scan", "mode" to mode, "trigger" to trigger(automatic), "result" to result, "duration_ms" to durationMs, "count" to updated, "reason" to reason)
+/**
+ * 扫描图片结束；[mode] incremental / full / verify，[result] ok / partial（有目录读不了跳过了）/ failed / cancelled，
+ * [reason] 失败原因代码，[skipped] 读不了而跳过的目录数
+ */
+fun Analytics.scanFinished(mode: String, automatic: Boolean, result: String, durationMs: Long, updated: Int?, reason: String?, skipped: Int?) =
+    event(
+        "scan", "mode" to mode, "trigger" to trigger(automatic), "result" to result, "duration_ms" to durationMs, "count" to updated,
+        "reason" to reason, "skipped" to skipped,
+    )
 
 /**
  * 读取聊天记录（高级功能）结束：[mode] full / incremental，[result] ok / partial / failed / cancelled，

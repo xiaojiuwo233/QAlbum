@@ -14,6 +14,12 @@ data class DirStat(
 )
 
 /**
+ * [ScanTransport.listFiles] 里一个目录的结果。[files] 为 null 表示这个目录读不了（[errno]，多半是权限不够：
+ * Shizuku 读不了 QQ 只给自己开权限的目录），不能当成空目录，否则里面的图会全被标成 missing。
+ */
+class DirListing(val dir: String, val files: List<FileInfo>?, val errno: Int = 0)
+
+/**
  * 扫描专用传输层：把「列目录 / 列文件 / 批量读文件头」从具体通道
  * （AIDL 特权服务 or shell 命令）中抽象出来。
  *
@@ -26,11 +32,14 @@ interface ScanTransport {
     /** 传输通道名（日志/诊断用），如 aidl-root / shell-shizuku */
     val name: String
 
-    /** 列出 [root] 的直接子目录（三字符索引目录层） */
+    /** 列出 [root] 的直接子目录（三字符索引目录层）；[root] 读不了抛 [DirectoryReadException]，不存在返回空 */
     suspend fun listSubdirs(root: String): List<DirStat>
 
-    /** 列出若干目录下深度 1 的普通文件，流式发射（调用方控制每批目录数量） */
-    fun listFiles(dirs: List<String>): Flow<FileInfo>
+    /**
+     * 列出若干目录下深度 1 的普通文件，每个目录发射一个 [DirListing]（调用方控制每批目录数量）。
+     * 读不了的目录发射 files == null，不抛异常：一个目录读不了不该让整场扫描失败。
+     */
+    fun listFiles(dirs: List<String>): Flow<DirListing>
 
     /**
      * 批量读取每个文件的前 [n] 字节做 magic bytes 识别。

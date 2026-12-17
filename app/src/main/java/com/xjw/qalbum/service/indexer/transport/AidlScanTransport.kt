@@ -41,12 +41,20 @@ class AidlScanTransport(
         out
     }
 
-    override fun listFiles(dirs: List<String>): Flow<FileInfo> = flow {
+    override fun listFiles(dirs: List<String>): Flow<DirListing> = flow {
         for (dir in dirs) {
-            forEachPaged({ offset -> bound.callWithTimeout { it.listFiles(dir, offset, PAGE_LIMIT) } }) { entry ->
-                // "size|mtimeMs|name"
-                parseFileEntry(dir, entry)?.let { emit(it) }
+            val files = ArrayList<FileInfo>()
+            val listing = try {
+                forEachPaged({ offset -> bound.callWithTimeout { it.listFiles(dir, offset, PAGE_LIMIT) } }) { entry ->
+                    // "size|mtimeMs|name"
+                    parseFileEntry(dir, entry)?.let(files::add)
+                }
+                DirListing(dir, files)
+            } catch (e: DirectoryReadException) {
+                // 读到一半没了权限也整个目录算读不了：半截名单会把没列到的图标成 missing
+                DirListing(dir, null, e.errno)
             }
+            emit(listing)
         }
     }.flowOn(Dispatchers.IO)
 
@@ -85,7 +93,8 @@ class AidlScanTransport(
      * 服务端保证同一目录从 offset==0 起的连续翻页基于同一份排序快照
      * （[FileOpsImpl] 的 DirSnapshot），目录并发增删不会漏项/重项，
      * 固定步进 offset += PAGE_LIMIT 即为正确用法。
-     * 内联保证 [fetch]/[consume] 里可以直接调用 suspend 函数（callWithTimeout / Flow.emit）。
+     * 内联保证 [fetch]/[consume] 里可以直接调用 suspend 函数（callWithTimeout）。
+     * 目录读不了（含翻页途中失去权限）抛 [DirectoryReadException]。
      */
     private inline fun forEachPaged(
         fetch: (offset: Int) -> Array<String>,

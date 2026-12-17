@@ -39,7 +39,8 @@ class IncrementalScanWorker(
             val last = scans.runAutomatic() ?: return Result.success()
             Timber.i("IncrementalScanWorker finished with progress=$last")
             settings.setAutoScanLast("${formatDateTime(System.currentTimeMillis())} · ${summary(last)}")
-            if (last is ScanProgress.Failed) Result.retry() else Result.success()
+            // 没授权、没有读取权限这类要用户处理的失败，退避重试也一样失败，等下一轮
+            if (last is ScanProgress.Failed && !last.needsUser) Result.retry() else Result.success()
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -49,7 +50,7 @@ class IncrementalScanWorker(
     }
 
     private fun summary(progress: ScanProgress?): String = when (progress) {
-        is ScanProgress.Done -> if (progress.total > 0) "新增或更新 ${progress.total} 张" else "没有新图片"
+        is ScanProgress.Done -> (if (progress.total > 0) "新增或更新 ${progress.total} 张" else "没有新图片") + progress.skippedNote
         is ScanProgress.Failed -> "失败：${progress.reason}"
         ScanProgress.Cancelled -> "已取消"
         else -> "没有完成"

@@ -1,0 +1,178 @@
+package com.xjw.qalbum.service.indexer
+
+import android.os.DeadObjectException
+import android.system.Os
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.xjw.qalbum.TestDatabase
+import com.xjw.qalbum.appContext
+import com.xjw.qalbum.domain.model.AccessMode
+import com.xjw.qalbum.domain.model.ScanProgress
+import com.xjw.qalbum.fileops.inProcessFiles
+import com.xjw.qalbum.int
+import com.xjw.qalbum.service.indexer.transport.AidlScanTransport
+import com.xjw.qalbum.service.indexer.transport.DirStat
+import com.xjw.qalbum.service.indexer.transport.ScanTransport
+import com.xjw.qalbum.solidJpeg
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import timber.log.Timber
+import java.io.File
+
+/** 扫描管线：读不了的目录跳过、索引不动，一个也读不了才失败；列目录时连接断了重连再试；取消后的连带异常不当失败上报 */
+@RunWith(AndroidJUnit4::class)
+class ScanPipelineTest {
+    @get:Rule val database = TestDatabase()
+    private val db get() = database.db
+
+    /** 放在内部存储：chmod 在这里才管用（外部存储经 FUSE，不看权限位） */
+    private val base = File(appContext.filesDir, "scan-pipeline-test")
+    private val root = File(base, "chatpic")
+    private val denied = mutableListOf<File>()
+    private var opened = 0
+
+    @Before
+    fun setUp() {
+        base.deleteRecursively()
+        root.mkdirs()
+    }
+
+    @After
+    fun tearDown() {
+        allowAll()
+        base.deleteRecursively()
+    }
+
+    private fun picture(relative: String): File =
+        File(root, relative).apply { parentFile!!.mkdirs(); writeBytes(solidJpeg(8, 8)) }
+
+    /** 像 Shizuku 碰到 QQ 只给自己开权限（0700）的目录那样读不了 */
+    private fun deny(relative: String) {
+        val dir = File(root, relative)
+        Os.chmod(dir.path, 0)
+        denied += dir
+    }
+
+    private fun allowAll() {
+        denied.forEach { Os.chmod(it.path, 0x1C0) }
+        denied.clear()
+    }
+
+    private fun pipeline(open: () -> ScanTransport = ::aidl) =
+        ScanPipeline(db, db.imageDao(), db.dirSnapshotDao(), openTransport = { opened++; open() })
+
+    private fun aidl(): ScanTransport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
+
+    private fun scan(pipeline: ScanPipeline = pipeline()): ScanProgress =
+        runBlocking { pipeline.scan(root.path, ScanMode.FULL).last() }
+
+    private fun active(file: File): Int = db.int("SELECT COUNT(*) FROM images WHERE path = ? AND status = 'active'", file.path)
+
+    @Test
+    fun unreadableDirectoriesAreSkippedAndTheirPicturesStayIndexed() {
+        val a = picture("chatimg/abc/Cache_a")
+        val b = picture("chatimg/def/Cache_b")
+        val c = picture("chatraw/xyz/Cache_c")
+        assertEquals(ScanProgress.Done(3), scan())
+
+        // 一个三字符目录、一整个来源目录读不了：读得了的照扫，读不了的不能当成图片都没了
+        deny("chatimg/def")
+        deny("chatraw")
+        val d = picture("chatimg/abc/Cache_d")
+        assertEquals(ScanProgress.Done(1, skipped = 2), scan())
+        for (file in listOf(a, b, c, d)) assertEquals(file.name, 1, active(file))
+
+        // 能读了就照常扫到新图
+        allowAll()
+        val e = picture("chatraw/xyz/Cache_e")
+        assertEquals(ScanProgress.Done(1), scan())
+        for (file in listOf(a, b, c, d, e)) assertEquals(file.name, 1, active(file))
+    }
+
+    @Test
+    fun scanFailsOnlyWhenNoSourceDirectoryCanBeRead() {
+        val a = picture("chatimg/abc/Cache_a")
+        picture("chatraw/xyz/Cache_c")
+        assertEquals(ScanProgress.Done(2), scan())
+
+        deny("chatimg")
+        deny("chatraw")
+        val failed = scan() as ScanProgress.Failed
+        assertEquals("permission_denied", failed.code)
+        // 自动扫描不必退避重试：要用户换访问方式
+        assertTrue(failed.needsUser)
+        assertEquals(1, active(a))
+    }
+
+    @Test
+    fun aConnectionLostWhileListingDirectoriesIsReopenedOnce() {
+        picture("chatimg/abc/Cache_a")
+        var first = true
+        val result = scan(
+            pipeline {
+                // 第一次连上的特权进程在列目录时没了
+                if (first) DyingTransport(aidl()).also { first = false } else aidl()
+            },
+        )
+        assertEquals(ScanProgress.Done(1), result)
+        assertEquals(2, opened)
+    }
+
+    @Test
+    fun exceptionsAfterTheScanWasCancelledAreNotReportedAsErrors() = runBlocking {
+        picture("chatimg/abc/Cache_a")
+        val errors = mutableListOf<Throwable>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                // 带异常的 error 日志会作为非致命错误上传（Analytics.errorTree）
+                if (priority >= Log.ERROR && t != null) synchronized(errors) { errors += t }
+            }
+        }
+        Timber.plant(tree)
+        try {
+            // 列目录卡在 binder 调用里时扫描被取消、服务随之解绑：那次调用以 DeadObjectException 返回，
+            // 或者收尾时别处抛了个普通异常
+            for (thrown in listOf(DeadObjectException(), IllegalStateException("closed"))) {
+                opened = 0
+                val listing = CompletableDeferred<Unit>()
+                val stuck = object : ScanTransport by aidl() {
+                    override suspend fun listSubdirs(root: String): List<DirStat> {
+                        listing.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } catch (_: CancellationException) {
+                            throw thrown
+                        }
+                    }
+                }
+                val job = launch(Dispatchers.Default) { pipeline { stuck }.scan(root.path, ScanMode.INCREMENTAL).collect {} }
+                withTimeout(10_000) { listing.await() }
+                job.cancelAndJoin()
+                assertTrue("$thrown: $errors", errors.isEmpty())
+                // 取消后不再重连
+                assertEquals(thrown.toString(), 1, opened)
+            }
+        } finally {
+            Timber.uproot(tree)
+        }
+    }
+
+    /** 列目录时特权进程刚好没了 */
+    private class DyingTransport(real: ScanTransport) : ScanTransport by real {
+        override suspend fun listSubdirs(root: String): List<DirStat> = throw DeadObjectException()
+    }
+}

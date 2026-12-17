@@ -15,9 +15,9 @@ import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.service.indexer.transport.DirStat
 import com.xjw.qalbum.service.indexer.transport.DirectoryReadException
 import com.xjw.qalbum.service.indexer.transport.ScanTransport
-import com.xjw.qalbum.service.indexer.transport.ScanTransportFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.sync.Mutex
@@ -49,13 +49,15 @@ enum class ScanMode {
  * 性能/安全特性：
  * - 任何阶段都不持有全库文件列表或全表行快照，峰值内存 O(单批)；
  * - 快照与行变更同事务提交：扫描中断后未提交目录下次自然重扫，幂等；
- * - 不再有每次扫描全表刷 last_seen / markThumbnailsAsTrash 的写放大。
+ * - 不再有每次扫描全表刷 last_seen / markThumbnailsAsTrash 的写放大；
+ * - 读不了的目录（访问方式没有权限）跳过、索引原样保留，只有一个也读不了时才整场失败。
  */
 class ScanPipeline(
     private val db: AppDatabase,
     private val imageDao: ImageDao,
     private val dirSnapshotDao: DirSnapshotDao,
-    private val transportFactory: ScanTransportFactory,
+    /** 一般是 ScanTransportFactory.create；文件访问没就绪时为 null */
+    private val openTransport: suspend () -> ScanTransport?,
     /** 扫描结束后的维护：新入库 / 重新出现的版本跟随已归档的图（见 ArchiveManager.sync） */
     private val afterScan: suspend () -> Unit = {},
 ) {
@@ -80,32 +82,60 @@ class ScanPipeline(
             send(ScanProgress.Failed("图片目录为空，先在「设置 → 扫描」里填写", "no_path"))
             return
         }
-        val initialTransport = transportFactory.create()
+        val initialTransport = openTransport()
         if (initialTransport == null) {
             send(ScanProgress.Failed("文件访问未就绪，先在「设置 → 文件访问」里授权", "no_access"))
             return
         }
-        // var：传输瞬时故障时按批重建热切换（见 Step 4），finally 关闭的是最新通道
+        // var：传输瞬时故障时重建热切换（见 retrying），finally 关闭的是最新通道
         var transport: ScanTransport = initialTransport
+
+        /**
+         * 传输瞬时故障（binder 死亡/超时、shell 进程被杀）：重建传输（优先回到 AIDL）把这一步重做一次，
+         * 仍失败才让整场失败。目录读不了（[DirectoryReadException]）换个连接也一样，不重试。
+         */
+        suspend fun <T> retrying(step: suspend (ScanTransport) -> T): T = try {
+            step(transport)
+        } catch (e: Exception) {
+            if (e !is RemoteException && e !is IOException) throw e
+            // 已经取消了就不再重连（连接多半正是因为取消、解绑才断的）
+            ensureActive()
+            transport = rebuildTransport(transport, e)
+            step(transport)
+        }
+
         try {
             // ---- Step 1: 目录层枚举 ----
             send(ScanProgress.Enumerating(0))
             val fsDirs = ArrayList<DirStat>(4096)
+            // 读不了的来源目录（如 Shizuku 读不了 QQ 只给自己开权限的目录）先跳过，读得了的照常扫
+            val deniedSources = LinkedHashMap<String, DirectoryReadException>()
             for (src in SOURCE_DIRS) {
-                fsDirs += transport.listSubdirs("$root/$src")
+                val dir = "$root/$src"
+                try {
+                    fsDirs += retrying { it.listSubdirs(dir) }
+                } catch (e: DirectoryReadException) {
+                    deniedSources[dir] = e
+                }
                 send(ScanProgress.Enumerating(fsDirs.size))
             }
+            // 一个目录也没列到又有读不了的：整场按没有权限失败（见下面的 catch）
+            deniedSources.values.firstOrNull()?.let { if (fsDirs.isEmpty()) throw it }
 
             // ---- Step 2: 目录级 diff（快照按当前根路径隔离） ----
             val rootPrefix = "$root/"
-            val snapshots = dirSnapshotDao.listAll().filter { it.dirPath.startsWith(rootPrefix) }
+            // 跳过的来源目录不参与比对：它下面的目录不能算「消失」，索引与快照原样保留
+            val deniedPrefixes = deniedSources.keys.map { "$it/" }
+            val snapshots = dirSnapshotDao.listAll().filter { snapshot ->
+                snapshot.dirPath.startsWith(rootPrefix) && deniedPrefixes.none { snapshot.dirPath.startsWith(it) }
+            }
 
             // 枚举结果为空 ≠ 目录真消失：传输层对「不可访问」与「空目录」都返回空列表
             // （存储未挂载、特权进程 namespace 缺 /storage、路径配错均命中）。直接往下走
             // 会把全部快照判为消失目录、全库 active 行误标 missing。先做根目录存在性
             // 校验区分场景，不可判定时中止本轮并保留快照与索引。
             if (fsDirs.isEmpty()) {
-                val rootChildren = transport.listSubdirs(root)
+                val rootChildren = retrying { it.listSubdirs(root) }
                 when {
                     rootChildren.isEmpty() -> {
                         send(ScanProgress.Failed("图片目录读不到或为空：$root（索引未改动）", "root_unreadable"))
@@ -159,38 +189,40 @@ class ScanPipeline(
             var processedDirs = 0
             var updatedFiles = 0
             var missingFiles = 0
+            val deniedDirs = ArrayList<String>()
             if (toScan.isNotEmpty()) {
                 send(ScanProgress.Indexing(0, toScan.size))
                 for (dirBatch in toScan.chunked(DIR_BATCH)) {
-                    val r = try {
-                        processDirBatch(transport, dirBatch, deepVerify, startedAt)
-                    } catch (e: Exception) {
-                        if (e !is RemoteException && e !is IOException) throw e
-                        // 传输瞬时故障（binder 死亡/超时、shell 进程被杀）：重建传输
-                        // （优先回到 AIDL）重试当前批一次，仍失败才让整场失败；
-                        // 批事务未提交即失败，重试幂等
-                        transport = rebuildTransport(transport, e)
-                        processDirBatch(transport, dirBatch, deepVerify, startedAt)
-                    }
+                    // 批事务未提交即失败，重试幂等
+                    val r = retrying { processDirBatch(it, dirBatch, deepVerify, startedAt) }
                     updatedFiles += r.updated
                     missingFiles += r.missing
+                    deniedDirs += r.denied
                     processedDirs += dirBatch.size
                     send(ScanProgress.Indexing(processedDirs, toScan.size))
                 }
             }
 
+            val skipped = deniedSources.size + deniedDirs.size
+            if (skipped > 0) {
+                Timber.w(
+                    "ScanPipeline[$mode]: $skipped dirs unreadable via ${transport.name}, skipped with index kept " +
+                        "(e.g. ${deniedSources.keys.firstOrNull() ?: deniedDirs.first()})",
+                )
+            }
             Timber.i(
                 "ScanPipeline[$mode] done via ${transport.name}: dirs=${fsDirs.size} " +
                     "scanned=${toScan.size} pruned=${fsDirs.size - toScan.size} " +
-                    "updated=$updatedFiles missing=$missingFiles " +
+                    "updated=$updatedFiles missing=$missingFiles skipped=$skipped " +
                     "in ${System.currentTimeMillis() - startedAt}ms",
             )
             runCatching { afterScan() }.onFailure { Timber.w(it, "ScanPipeline: after-scan maintenance failed") }
-            send(ScanProgress.Done(updatedFiles))
+            send(ScanProgress.Done(updatedFiles, skipped))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: DirectoryReadException) {
-            Timber.e(e, "ScanPipeline[$mode] directory access failed via ${transport.name}")
+            // 当前访问方式读不了图片目录：要用户换方式的环境问题，界面与扫描统计里都有，不当成程序错误上报
+            Timber.w(e, "ScanPipeline[$mode] directory access failed via ${transport.name}")
             val denied = e.errno == OsConstants.EACCES || e.errno == OsConstants.EPERM
             send(
                 ScanProgress.Failed(
@@ -200,23 +232,34 @@ class ScanPipeline(
                 ),
             )
         } catch (t: Throwable) {
-            Timber.e(t, "ScanPipeline[$mode] failed")
-            send(ScanProgress.Failed(t.message ?: "未知错误", t.javaClass.simpleName))
+            // 已经取消了（Worker 被系统停掉、用户点了取消）：进行中的 binder 调用随服务解绑抛出的异常
+            // 只是收尾的连带结果，按取消处理，不算失败
+            ensureActive()
+            if (t is RemoteException || t is IOException) {
+                // 重建后仍连不上特权服务（Shizuku 被停、进程被系统回收）：环境问题，下次扫描会重新连
+                Timber.w(t, "ScanPipeline[$mode] transport failed via ${transport.name}")
+                val detail = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                send(ScanProgress.Failed("文件访问服务出错了，再扫一次试试（$detail）", t.javaClass.simpleName))
+            } else {
+                Timber.e(t, "ScanPipeline[$mode] failed")
+                send(ScanProgress.Failed(t.message ?: "未知错误", t.javaClass.simpleName))
+            }
         } finally {
             transport.close()
         }
     }
 
-    /** 传输故障后的重建：关闭旧通道再走工厂（会先重试 AIDL 绑定），重建失败原样抛出触发整场失败 */
+    /** 传输故障后的重建：关闭旧通道再重新打开（会先重试 AIDL 绑定），重建失败原样抛出触发整场失败 */
     private suspend fun rebuildTransport(old: ScanTransport, cause: Exception): ScanTransport {
-        Timber.w(cause, "ScanPipeline: transport failure, rebuilding to retry current batch")
+        Timber.w(cause, "ScanPipeline: transport failure, rebuilding to retry")
         old.close()
-        return transportFactory.create() ?: throw cause
+        return openTransport() ?: throw cause
     }
 
     // ---- 单批目录处理 ----
 
-    private data class BatchResult(val updated: Int, val missing: Int)
+    /** [denied]：读不了而跳过的目录 */
+    private data class BatchResult(val updated: Int, val missing: Int, val denied: List<String>)
 
     private suspend fun processDirBatch(
         transport: ScanTransport,
@@ -224,13 +267,20 @@ class ScanPipeline(
         deepVerify: Boolean,
         scanStart: Long,
     ): BatchResult {
-        // 1. 枚举批内所有文件，按父目录分组
-        val filesByDir = HashMap<String, MutableList<FileInfo>>(dirBatch.size * 2)
-        transport.listFiles(dirBatch.map { it.path }).collect { f ->
-            // 原图压缩 / 还原途中的临时文件不入库
-            if (f.name.endsWith(FileOpsImpl.TEMP_SUFFIX)) return@collect
-            filesByDir.getOrPut(f.path.substringBeforeLast('/')) { ArrayList() }.add(f)
+        // 1. 枚举批内每个目录的文件
+        val filesByDir = HashMap<String, List<FileInfo>>(dirBatch.size * 2)
+        val denied = ArrayList<String>()
+        transport.listFiles(dirBatch.map { it.path }).collect { listing ->
+            val files = listing.files
+            if (files == null) {
+                denied += listing.dir
+            } else {
+                // 原图压缩 / 还原途中的临时文件不入库
+                filesByDir[listing.dir] = files.filterNot { it.name.endsWith(FileOpsImpl.TEMP_SUFFIX) }
+            }
         }
+        // 读不了的目录不比对（不标 missing）也不写快照（下次再试），索引原样保留
+        val dirs = if (denied.isEmpty()) dirBatch else dirBatch.filter { it.path !in denied }
 
         // 2. 逐目录与 DB 行做 diff（path 索引范围查询，只装载本批行）
         val newFiles = ArrayList<FileInfo>()
@@ -239,7 +289,7 @@ class ScanPipeline(
         val retireTerminalIds = ArrayList<Long>()
         val missingIds = ArrayList<Long>()
         val unchangedPairs = ArrayList<Pair<FileInfo, ImageDao.ScanRow>>()
-        for (dir in dirBatch) {
+        for (dir in dirs) {
             val rows = imageDao.listScanRowsInPathRange("${dir.path}/", "${dir.path}0")
             val cls = FileClassifier.classify(
                 fsFiles = filesByDir[dir.path].orEmpty(),
@@ -281,13 +331,14 @@ class ScanPipeline(
             // 存在 header 读失败文件的目录本轮不写快照：下次增量自然重扫补回，
             // 否则瞬时读失败的新增/变化文件会被目录剪枝永久漏掉
             dirSnapshotDao.upsertAll(
-                dirBatch.filter { it.path !in headerFailedDirs }
+                dirs.filter { it.path !in headerFailedDirs }
                     .map { DirSnapshotEntity(dirPath = it.path, mtime = it.mtimeMs, scannedAt = now) },
             )
         }
         return BatchResult(
             updated = newEntities.size + changedEntities.size + mimeFixes.size,
             missing = missingIds.size,
+            denied = denied,
         )
     }
 

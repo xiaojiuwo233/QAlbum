@@ -164,7 +164,7 @@ class ScanController(
     /** 统计：扫描的方式、结果（失败记原因代码）、耗时与新增或更新的张数 */
     private fun Analytics.scanned(mode: ScanMode, automatic: Boolean, last: ScanProgress?, durationMs: Long) {
         val (result, reason) = when (last) {
-            is ScanProgress.Done -> "ok" to null
+            is ScanProgress.Done -> (if (last.skipped > 0) "partial" else "ok") to null
             is ScanProgress.Failed -> "failed" to last.code
             ScanProgress.Cancelled -> "cancelled" to null
             else -> "failed" to "unfinished"
@@ -174,7 +174,8 @@ class ScanController(
             ScanMode.FULL -> "full"
             ScanMode.DEEP_VERIFY -> "verify"
         }
-        scanFinished(key, automatic, result, durationMs, (last as? ScanProgress.Done)?.total, reason)
+        val done = last as? ScanProgress.Done
+        scanFinished(key, automatic, result, durationMs, done?.total, reason, done?.skipped?.takeIf { it > 0 })
     }
 
     /** 仅当 [self] 仍是当前任务时写进度，旧 job 迟到的进度/终态不覆盖新扫描 */

@@ -6,10 +6,10 @@ import com.xjw.qalbum.TestSettings
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
-import com.xjw.qalbum.domain.model.FileInfo
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.fileops.FileOpsImpl
 import com.xjw.qalbum.imageRow
+import com.xjw.qalbum.service.indexer.transport.DirListing
 import com.xjw.qalbum.service.indexer.transport.DirStat
 import com.xjw.qalbum.service.indexer.transport.ScanTransport
 import com.xjw.qalbum.service.work.BackgroundTasks
@@ -172,7 +172,7 @@ class ImageSizeBackfillTest {
     private object InProcessSizes : ScanTransport {
         override val name = "in-process"
         override suspend fun listSubdirs(root: String): List<DirStat> = emptyList()
-        override fun listFiles(dirs: List<String>): Flow<FileInfo> = emptyFlow()
+        override fun listFiles(dirs: List<String>): Flow<DirListing> = emptyFlow()
         override suspend fun readHeaders(paths: List<String>, n: Int): List<ByteArray?> = paths.map { null }
         override val readsImageSizes = true
         override suspend fun readImageSizes(paths: List<String>): List<Pair<Int, Int>?> {

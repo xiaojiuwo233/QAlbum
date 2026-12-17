@@ -13,6 +13,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -55,10 +56,12 @@ class FileOpsTreeTest {
         try {
             val transport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
             val dirs = assertThrows(DirectoryReadException::class.java) { runBlocking { transport.listSubdirs(denied.path) } }
-            val files = assertThrows(DirectoryReadException::class.java) { runBlocking { transport.listFiles(listOf(denied.path)).toList() } }
+            // 列文件不抛异常（一个目录读不了不该让整场扫描失败），但也不能当成空目录
+            val files = runBlocking { transport.listFiles(listOf(denied.path)).toList() }.single()
             assertEquals(OsConstants.EACCES, dirs.errno)
+            assertEquals(denied.path, files.dir)
+            assertNull(files.files)
             assertEquals(OsConstants.EACCES, files.errno)
-            assertEquals(denied.path, files.path)
             transport.close()
         } finally {
             Os.chmod(denied.path, 0x1C0)

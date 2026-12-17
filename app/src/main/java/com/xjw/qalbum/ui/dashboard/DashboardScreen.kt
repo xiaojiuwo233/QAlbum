@@ -583,7 +583,7 @@ internal fun statusText(running: Boolean, progress: ScanProgress?, automatic: Bo
     val text = when (progress) {
         is ScanProgress.Cancelled -> "已取消"
         is ScanProgress.Failed -> "失败：${progress.reason}"
-        is ScanProgress.Done -> "完成，新增或更新 ${progress.total} 张"
+        is ScanProgress.Done -> "完成，新增或更新 ${progress.total} 张${progress.skippedNote}"
         is ScanProgress.Indexing -> "正在扫描目录 ${progress.processed}/${progress.total}"
         is ScanProgress.Enumerating ->
             if (progress.total > 0) "正在比对目录… 已发现 ${progress.total}" else "正在比对目录…"

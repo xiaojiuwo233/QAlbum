@@ -31,14 +31,17 @@ class ShellScanTransport(
         return shell.stream(cmd).toList().mapNotNull { parseDirLine(it) }
     }
 
-    override fun listFiles(dirs: List<String>): Flow<FileInfo> = flow {
+    override fun listFiles(dirs: List<String>): Flow<DirListing> = flow {
         for (chunk in dirs.chunked(FIND_DIRS_PER_CMD)) {
             val args = chunk.joinToString(" ") { "'${it.escapeShellArg()}'" }
             val cmd = "find $args -mindepth 1 -maxdepth 1 -type f " +
                 "-exec stat -c '%s|%Y|%n' {} + 2>/dev/null"
+            val byDir = HashMap<String, MutableList<FileInfo>>(chunk.size * 2)
             shell.stream(cmd).collect { line ->
-                parseFileLine(line)?.let { emit(it) }
+                parseFileLine(line)?.let { byDir.getOrPut(it.path.substringBeforeLast('/')) { ArrayList() } += it }
             }
+            // shell 分不出「读不了」和「空目录」（见 StreamingShell），只能都当空的，由 ScanPipeline 的熔断兜底
+            for (dir in chunk) emit(DirListing(dir, byDir[dir].orEmpty()))
         }
     }
 
