@@ -19,12 +19,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -51,7 +53,7 @@ import org.junit.runner.RunWith
 
 /**
  * 界面行为：看图的双击、双指与翻页复位共用一套手势状态；看图页换窗口（补齐前后的图、续页、删图）时
- * 停在正在看的那张图上、那张图不重建；图片网格刚滑过就删掉一批图不越界；进度对话框不到半秒就做完的操作不弹出。
+ * 停在正在看的那张图上、那张图不重建；图片网格刚滑过就删掉一批图不越界、双指捏合改列数；进度对话框不到半秒就做完的操作不弹出。
  */
 @RunWith(AndroidJUnit4::class)
 class UiTest {
@@ -195,6 +197,24 @@ class UiTest {
         rule.runOnIdle { data.value = PagingData.from(after) }
         rule.waitForIdle()
         rule.runOnIdle { assertEquals(after.size, grid.layoutInfo.totalItemsCount) }
+    }
+
+    @Test
+    fun pinchingChangesTheNumberOfColumnsByOne() {
+        val columns = mutableStateOf(4)
+        val data = MutableStateFlow(PagingData.from<GalleryTimelineItem>((0L until 200L).map(::photo)))
+        rule.setContent {
+            QAlbumTheme {
+                PhotoGrid(data.collectAsLazyPagingItems(), columns = columns.value, selectedIds = emptySet(), onOpen = {}, onSelectedIdsChange = {},
+                    onColumnsChange = { columns.value = it }, modifier = Modifier.testTag("grid"))
+            }
+        }
+        val grid = rule.onNodeWithTag("grid")
+        // 张开：少一列（图变大）；并拢：多一列。一次捏合只变一列
+        grid.performTouchInput { pinch(center - Offset(60f, 0f), centerLeft, center + Offset(60f, 0f), centerRight) }
+        rule.runOnIdle { assertEquals(3, columns.value) }
+        grid.performTouchInput { pinch(centerLeft, center - Offset(60f, 0f), centerRight, center + Offset(60f, 0f)) }
+        rule.runOnIdle { assertEquals(4, columns.value) }
     }
 
     private fun photo(id: Long) = GalleryTimelineItem.Photo(imageRow("$CHATPIC/chatimg/${id % 1000}/Cache_$id", "chatimg").copy(id = id))

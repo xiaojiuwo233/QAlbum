@@ -230,10 +230,12 @@ class GalleryViewModel(
         appScope.launch {
             val savedIds = imageFileManager.exportAll(ids, subdir, from = if (includeArchived) "archive" else "gallery", thenTrash = alsoTrash)
             if (alsoTrash && savedIds.isNotEmpty()) {
+                // 不合并显示时每格只是一个文件：没存下来的其他版本留着（归档页总是一张图一格）
+                val whole = includeArchived || settings.galleryStackVariants.first()
                 refreshGate.hold {
                     quarantineManager.quarantineBatch(
                         savedIds.map { it to "保存后移入回收站" },
-                        options = PictureDeleteOptions(includeArchived = includeArchived),
+                        options = PictureDeleteOptions(linkedVersions = whole, includeArchived = includeArchived),
                     )
                 }
             }

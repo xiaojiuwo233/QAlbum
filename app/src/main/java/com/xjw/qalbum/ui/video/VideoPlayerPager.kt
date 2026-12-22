@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -96,6 +95,7 @@ import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.ViewerActionBar
 import com.xjw.qalbum.ui.components.ViewerChromeColor
 import com.xjw.qalbum.ui.components.ViewerIconButton
+import com.xjw.qalbum.ui.components.viewerTopInsets
 import kotlinx.coroutines.delay
 
 /**
@@ -165,7 +165,7 @@ internal fun VideoPlayerPager(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                        .statusBarsPadding()
+                        .viewerTopInsets()
                         .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 28.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

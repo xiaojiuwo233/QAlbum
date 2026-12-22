@@ -76,7 +76,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,6 +98,7 @@ import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
 import com.xjw.qalbum.ui.cleanup.shareChooser
+import com.xjw.qalbum.ui.common.SelectedIdsSaver
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
@@ -125,8 +125,6 @@ import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
-
-private val SelectedIdsSaver = listSaver<Set<Long>, Long>(save = { it.toList() }, restore = { it.toSet() })
 
 /** 看图快照：打开时固定一份已加载列表，删除后从中移除并停在相邻图片 */
 private data class SourcePreview(val images: List<ImageEntity>, val start: Int)
@@ -510,9 +508,10 @@ fun QqSourceBrowseScreen(
             exportSubdirs = exportSubdirs,
             onCreateSubdir = viewModel::createSubdir,
             onSave = { id, subdir, alsoTrash ->
-                viewModel.save(listOf(id), subdir, alsoTrash) { saved ->
+                viewModel.save(listOf(id), subdir, alsoTrash, whole = current.images.any { it.id == id }) { saved ->
                     if (alsoTrash && saved > 0) {
                         preview = preview?.withoutPage(id)
+                        revision++
                         items.refresh()
                     }
                 }

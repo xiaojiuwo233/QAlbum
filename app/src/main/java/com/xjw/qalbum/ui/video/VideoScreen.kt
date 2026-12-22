@@ -52,7 +52,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +63,7 @@ import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.xjw.qalbum.data.db.entity.VideoEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.ui.common.SelectedIdsSaver
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
@@ -79,8 +79,6 @@ import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
-
-private val SelectedSaver = listSaver<Set<Long>, Long>(save = { it.toList() }, restore = { it.toSet() })
 
 /**
  * 视频：QQ 聊天里的视频与收到的视频文件。网格同图库（日期 / 大小分组、长按拖动多选、点标题选整组、捏合改列数），
@@ -107,7 +105,7 @@ fun VideoScreen(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
-    var selected by rememberSaveable(stateSaver = SelectedSaver) { mutableStateOf(setOf<Long>()) }
+    var selected by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Pair<List<VideoEntity>, Int>?>(null) }
     val stats = sources.orEmpty()

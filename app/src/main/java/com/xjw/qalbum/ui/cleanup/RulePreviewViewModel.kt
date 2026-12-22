@@ -233,12 +233,14 @@ class RulePreviewViewModel(
         viewModelScope.launch { imageFiles.prepareShare(id)?.let(onReady) }
     }
 
-    fun save(id: Long, subdir: String?) {
+    /** 保存到相册；[alsoTrash] 时保存成功后按本规则移入回收站，并回调 [onTrashed] */
+    fun save(id: Long, subdir: String?, alsoTrash: Boolean, onTrashed: () -> Unit) {
         if (demo.blocks()) return
         appScope.launch {
             val ok = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || imageFiles.canExportPreQ()) &&
-                imageFiles.exportAll(listOf(id), subdir, from = "rule").isNotEmpty()
+                imageFiles.exportAll(listOf(id), subdir, from = "rule", thenTrash = alsoTrash).isNotEmpty()
             _message.value = if (ok) "已保存到相册" else "保存失败"
+            if (ok && alsoTrash && trash(listOf(id))) withContext(Dispatchers.Main) { onTrashed() }
         }
     }
 }

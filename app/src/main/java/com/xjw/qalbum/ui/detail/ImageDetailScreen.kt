@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -85,6 +84,7 @@ import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.VariantStrip
 import com.xjw.qalbum.ui.components.ViewerActionBar
 import com.xjw.qalbum.ui.components.ViewerIconButton
+import com.xjw.qalbum.ui.components.viewerTopInsets
 import com.xjw.qalbum.ui.components.ZoomableImage
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 import com.xjw.qalbum.ui.imageloading.TileImageKeys
@@ -106,7 +106,7 @@ fun ImageDetailScreen(
     viewModel: ImageDetailViewModel = koinViewModel(),
 ) {
     // 在组合里同步加载：从网格点开的图第一帧就画出来（共享元素转场要从第一帧就有终点）
-    remember(imageId, archiveOnly) { viewModel.load(imageId, archiveOnly) }
+    viewModel.load(imageId, archiveOnly)
     val state by viewModel.state.collectAsState()
     val toast by viewModel.toast.collectAsState()
     val context = LocalContext.current
@@ -531,7 +531,7 @@ private fun TopChrome(
         modifier = Modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(colors = listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-            .statusBarsPadding()
+            .viewerTopInsets()
             .padding(start = 4.dp, top = 6.dp, end = 8.dp, bottom = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

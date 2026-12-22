@@ -1,5 +1,6 @@
 package com.xjw.qalbum.ui.gallery
 
+import android.annotation.SuppressLint
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -59,7 +60,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +73,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.GallerySort
+import com.xjw.qalbum.ui.common.SelectedIdsSaver
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator
 import com.xjw.qalbum.ui.anim.aboveSharedImages
@@ -95,12 +96,8 @@ import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-/** 多选集合的 Saver：让 selectedIds 与弹窗开关一样经 rememberSaveable 恢复，二者成对存亡 */
-private val SelectedIdsSaver = listSaver<Set<Long>, Long>(
-    save = { it.toList() },
-    restore = { it.toSet() },
-)
-
+// 顶栏盖在网格上面，网格自己留出顶栏的高度，不用 Scaffold 给的内边距
+@SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun GalleryScreen(
     contentPadding: PaddingValues,

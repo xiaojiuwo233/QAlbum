@@ -17,13 +17,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -248,7 +252,7 @@ internal fun FullScreenImagePager(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                        .statusBarsPadding()
+                        .viewerTopInsets()
                         .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 28.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -354,6 +358,11 @@ internal fun ViewerActionBar(content: @Composable () -> Unit) {
         }
     }
 }
+
+/** 看图页顶栏避开状态栏；横屏时还要避开侧边的导航栏与挖孔，否则按钮被压住 */
+@Composable
+internal fun Modifier.viewerTopInsets(): Modifier =
+    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
 
 @Composable
 internal fun ViewerIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {

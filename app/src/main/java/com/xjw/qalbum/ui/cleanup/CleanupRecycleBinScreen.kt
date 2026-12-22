@@ -55,7 +55,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +70,7 @@ import com.xjw.qalbum.data.db.dao.CleanupDao
 import com.xjw.qalbum.data.db.dao.TrashUnit
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.ui.common.SelectedIdsSaver
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
@@ -90,8 +90,6 @@ import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
-
-private val SelectedSaver = listSaver<Set<Long>, Long>(save = { it.toList() }, restore = { it.toSet() })
 
 /** 要确认的操作（永久删除与恢复都要确认） */
 private enum class BinConfirm { PURGE, PURGE_ALL, DELETE_ORIGINALS, DELETE_ALL_ORIGINALS, RESTORE, RESTORE_ARCHIVE, RESTORE_ORIGINALS }
@@ -125,7 +123,7 @@ fun CleanupRecycleBinScreen(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
-    var selected by rememberSaveable(stateSaver = SelectedSaver) { mutableStateOf(setOf<Long>()) }
+    var selected by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirm by rememberSaveable { mutableStateOf<BinConfirm?>(null) }
     var preview by remember { mutableStateOf<Pair<List<ImageEntity>, Int>?>(null) }
     // 打开看图时网格里那些图的回收站记录（看图读回收站里的文件、详情里的删除信息）

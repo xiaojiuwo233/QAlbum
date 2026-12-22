@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -221,7 +220,7 @@ fun AppNavigation() {
                         onOpenRecycleBin = {
                             openRecycleBin = true
                             navController.navigate(NavDestination.Cleanup.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                popUpTo(NavDestination.Dashboard.route) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
                             }
@@ -402,7 +401,7 @@ fun AppNavigation() {
                             selected = selected,
                             onClick = {
                                 if (!selected) navController.navigate(dest.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    popUpTo(NavDestination.Dashboard.route) { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
                                 }

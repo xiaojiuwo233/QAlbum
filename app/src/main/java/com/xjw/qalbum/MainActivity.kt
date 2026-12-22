@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * 固定深色 / 浅色时告诉系统（会记住）：下次启动的启动屏和窗口背景直接是对的颜色，不会先闪一下。
-     * 清单里声明了 uiMode 配置变化自己处理，切换时页面不重建。
+     * 清单里声明了 uiMode 配置变化自己处理，切换时页面不重建（转屏也是，正在放的视频、看的大图不会退出）。
      */
     @RequiresApi(Build.VERSION_CODES.S)
     private fun followThemeMode() {

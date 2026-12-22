@@ -357,9 +357,13 @@ class QqSourceBrowseViewModel(
             }
         }
 
-    /** 保存到 Pictures/QAlbum[/子目录]；[alsoTrash] 只对保存成功的原图移入回收站 */
-    fun save(ids: Collection<Long>, subdir: String?, alsoTrash: Boolean, onDone: (saved: Int) -> Unit = {}) {
+    /**
+     * 保存到 Pictures/QAlbum[/子目录]；[alsoTrash] 只对保存成功的原图移入回收站。合并显示时连同其他版本；
+     * 只存了缩略图、或看图时单独存了某个版本（[whole] 为假）的，只移走存下的那个文件。
+     */
+    fun save(ids: Collection<Long>, subdir: String?, alsoTrash: Boolean, whole: Boolean = true, onDone: (saved: Int) -> Unit = {}) {
         if (ids.isEmpty() || demo.blocks()) return
+        val pictures = content.value == QqContent.IMAGES
         appScope.launch {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !imageFiles.canExportPreQ()) {
                 _message.value = "保存失败：请在系统设置中授予存储权限"
@@ -367,7 +371,8 @@ class QqSourceBrowseViewModel(
             }
             val saved = imageFiles.exportAll(ids, subdir, from = "chat", thenTrash = alsoTrash)
             val trashed = if (alsoTrash && saved.isNotEmpty()) {
-                refreshGate.hold { quarantine.quarantineBatch(saved.map { it to "保存后移入回收站" }) }
+                val linked = whole && pictures && settings.galleryStackVariants.first()
+                refreshGate.hold { quarantine.quarantineBatch(saved.map { it to "保存后移入回收站" }, PictureDeleteOptions(linkedVersions = linked)) }
             } else {
                 0
             }

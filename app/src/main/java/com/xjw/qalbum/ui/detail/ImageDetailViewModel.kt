@@ -14,6 +14,7 @@ import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.demo.DemoMode
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +40,7 @@ class ImageDetailViewModel(
     private val settings: SettingsRepository,
     compressor: OriginalCompressor,
     private val demo: DemoMode,
+    private val appScope: CoroutineScope,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<ImageDetailState>(ImageDetailState.Loading)
@@ -59,7 +61,7 @@ class ImageDetailViewModel(
     /** 与图库同一设置：合并显示时窗口里只有家族代表图，当前页可在各版本间切换 */
     private var stacked = false
 
-    /** 已按该参数加载过（配置变更后 Screen 的 LaunchedEffect 会重跑 load，据此保留浏览位置） */
+    /** 已按该参数加载过（页面每次重组都会调 load，据此保留浏览位置） */
     private var loadedKey: Pair<Long, Boolean>? = null
 
     /** 翻页加载单飞：新翻页取消在途的旧页加载，防止旧请求后完成把 pager 拽回上一页 */
@@ -144,8 +146,10 @@ class ImageDetailViewModel(
     fun select(id: Long) {
         val ready = _state.value as? ImageDetailState.Ready ?: return
         val index = ready.ids.indexOf(id)
-        if (index < 0 || index == ready.currentIndex) return
+        if (index < 0) return
+        // 滑过去又马上滑回来：先停掉还在载入的那张，不然它随后盖掉现在这张，删除就删错了
         selectJob?.cancel()
+        if (index == ready.currentIndex) return
         selectJob = viewModelScope.launch {
             val image = imageRepository.getById(id) ?: return@launch
             val variants = familyOf(image)
@@ -215,40 +219,46 @@ class ImageDetailViewModel(
     fun createSubdir(name: String) = settings.addExportSubdir(name)
 
     /**
-     * 详情页「保存」：导出到 Pictures/QAlbum[/子目录]；[alsoTrash] 为真则保存后把当前图移入回收站，
-     * 并像删除那样切到下一张（已无图则回调 [onExhausted] 退出）。
+     * 保存、移入回收站、永久删除当前图：放在 [appScope] 里做，点完就离开页面也会做完。[block] 返回真表示这张图移走了，
+     * 页面还在时切到下一张（已无图则回调 [onExhausted] 退出）。
      */
-    fun saveCurrent(subdir: String?, alsoTrash: Boolean, onExhausted: () -> Unit = {}) {
+    private fun operate(onExhausted: () -> Unit, block: suspend (image: ImageEntity, pageId: Long) -> Boolean) {
         val image = (_state.value as? ImageDetailState.Ready)?.current ?: return
         if (demo.blocks()) return
         if (!_operationBusy.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
+        val pageId = currentPageId() ?: image.id
+        appScope.launch {
             try {
-                // Q 以下 WRITE_EXTERNAL_STORAGE 是运行时权限：未授予时 insert 会被 catch 成
-                // 静默失败，这里先行拦截给出可读原因（与清理页 saveImage 同口径）
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !imageFileManager.canExportPreQ()) {
-                    _toast.value = "保存失败：请在系统设置中授予存储权限"
-                    return@launch
-                }
-                val ok = imageFileManager.exportAll(listOf(image.id), subdir, from = "detail", thenTrash = alsoTrash).isNotEmpty()
-                if (!ok) {
-                    _toast.value = "保存失败"
-                    return@launch
-                }
-                if (alsoTrash) {
-                    val pageId = currentPageId() ?: image.id
-                    val trashed = quarantineManager.quarantinePictures(
-                        listOf(image.id), PictureDeleteOptions(includeArchived = archiveOnly), "保存后移入回收站",
-                    ).selectedProcessed > 0
-                    _toast.value = if (trashed) "已保存并移入回收站" else "已保存（移入回收站失败）"
-                    if (trashed) afterRemoval(pageId, image, onExhausted)
-                } else {
-                    _toast.value = "已保存到相册"
-                }
+                if (block(image, pageId)) viewModelScope.launch { afterRemoval(pageId, image, onExhausted) }.join()
             } finally {
                 _operationBusy.value = false
             }
         }
+    }
+
+    /**
+     * 详情页「保存」：导出到 Pictures/QAlbum[/子目录]；[alsoTrash] 为真则保存后把当前图移入回收站，
+     * 并像删除那样切到下一张（已无图则回调 [onExhausted] 退出）。
+     */
+    fun saveCurrent(subdir: String?, alsoTrash: Boolean, onExhausted: () -> Unit = {}) = operate(onExhausted) { image, pageId ->
+        // Q 以下 WRITE_EXTERNAL_STORAGE 是运行时权限：未授予时 insert 会被 catch 成
+        // 静默失败，这里先行拦截给出可读原因（与清理页 saveImage 同口径）
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !imageFileManager.canExportPreQ()) {
+            _toast.value = "保存失败：请在系统设置中授予存储权限"
+            return@operate false
+        }
+        val saved = imageFileManager.exportAll(listOf(image.id), subdir, from = "detail", thenTrash = alsoTrash).isNotEmpty()
+        if (!saved || !alsoTrash) {
+            _toast.value = if (saved) "已保存到相册" else "保存失败"
+            return@operate false
+        }
+        // 存的是代表整张图的那个版本，才连同其他版本一起移走；单独存某个版本（或不合并显示）时只移走存下的这个
+        val whole = archiveOnly || (stacked && image.id == pageId)
+        val trashed = quarantineManager.quarantinePictures(
+            listOf(image.id), PictureDeleteOptions(linkedVersions = whole, includeArchived = archiveOnly), "保存后移入回收站",
+        ).selectedProcessed > 0
+        _toast.value = if (trashed) "已保存并移入回收站" else "已保存（移入回收站失败）"
+        trashed
     }
 
     fun prepareOpenExternal(onReady: (ExternalOpenTarget?) -> Unit) {
@@ -265,46 +275,16 @@ class ImageDetailViewModel(
         }
     }
 
-    fun moveCurrentToTrash(options: PictureDeleteOptions = PictureDeleteOptions(), onExhausted: () -> Unit = {}) {
-        val image = (_state.value as? ImageDetailState.Ready)?.current ?: return
-        if (demo.blocks()) return
-        if (!_operationBusy.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
-            try {
-                val pageId = currentPageId() ?: image.id
-                val result = quarantineManager.quarantinePictures(listOf(image.id),options.copy(includeArchived = archiveOnly),"用户手动删除",from="detail")
-                val ok=result.selectedProcessed>0
-                if (ok) {
-                    _toast.value = result.message()
-                    afterRemoval(pageId, image, onExhausted)
-                } else {
-                    _toast.value = result.message()
-                }
-            } finally {
-                _operationBusy.value = false
-            }
-        }
+    fun moveCurrentToTrash(options: PictureDeleteOptions = PictureDeleteOptions(), onExhausted: () -> Unit = {}) = operate(onExhausted) { image, _ ->
+        val result = quarantineManager.quarantinePictures(listOf(image.id), options.copy(includeArchived = archiveOnly), "用户手动删除", from = "detail")
+        _toast.value = result.message()
+        result.selectedProcessed > 0
     }
 
-    fun deleteCurrentPermanently(options: PictureDeleteOptions = PictureDeleteOptions(), onExhausted: () -> Unit = {}) {
-        val image = (_state.value as? ImageDetailState.Ready)?.current ?: return
-        if (demo.blocks()) return
-        if (!_operationBusy.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
-            try {
-                val pageId = currentPageId() ?: image.id
-                val result=quarantineManager.deletePicturesPermanently(listOf(image.id),options.copy(includeArchived = archiveOnly),from="detail")
-                val ok=result.selectedProcessed>0
-                if (ok) {
-                    _toast.value = result.message(permanent=true)
-                    afterRemoval(pageId, image, onExhausted)
-                } else {
-                    _toast.value = result.message(permanent=true)
-                }
-            } finally {
-                _operationBusy.value = false
-            }
-        }
+    fun deleteCurrentPermanently(options: PictureDeleteOptions = PictureDeleteOptions(), onExhausted: () -> Unit = {}) = operate(onExhausted) { image, _ ->
+        val result = quarantineManager.deletePicturesPermanently(listOf(image.id), options.copy(includeArchived = archiveOnly), from = "detail")
+        _toast.value = result.message(permanent = true)
+        result.selectedProcessed > 0
     }
 
     private fun currentPageId(): Long? =

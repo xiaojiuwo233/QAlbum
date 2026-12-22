@@ -151,6 +151,8 @@ fun PhotoGrid(
     val photoBounds = remember { HashMap<Long, Rect>() }
     var containerBounds by remember { mutableStateOf(Rect.Zero) }
     // 手势协程只在 key 变化时重启，经 rememberUpdatedState 读取最新的选择集与回调
+    val currentColumns by rememberUpdatedState(columns)
+    val currentOnColumns by rememberUpdatedState(onColumnsChange)
     val currentSelected by rememberUpdatedState(selectedIds)
     val currentOnChange by rememberUpdatedState(onSelectedIdsChange)
     val currentSectionIds by rememberUpdatedState(sectionIds)
@@ -233,25 +235,32 @@ fun PhotoGrid(
                     if (onColumnsChange == null) {
                         Modifier
                     } else {
-                        Modifier.pointerInput(columns) {
+                        Modifier.pointerInput(Unit) {
                             awaitEachGesture {
                                 var startDistance = 0f
                                 var changed = false
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     val pressed = event.changes.filter { it.pressed }
-                                    if (pressed.size < 2) break
+                                    if (pressed.isEmpty()) break
+                                    // 两根手指总是一先一后按下：只有一根时接着等
+                                    if (pressed.size < 2) {
+                                        startDistance = 0f
+                                        continue
+                                    }
+                                    // 捏合时网格不跟着滚动，也不算长按或单击
+                                    event.changes.forEach { it.consume() }
                                     val distance = (pressed[0].position - pressed[1].position).getDistance()
                                     if (startDistance == 0f) startDistance = distance
                                     val ratio = if (startDistance == 0f) 1f else distance / startDistance
                                     if (!changed) {
                                         when {
                                             ratio > 1.16f -> {
-                                                onColumnsChange((columns - 1).coerceIn(minColumns, maxColumns))
+                                                currentOnColumns?.invoke((currentColumns - 1).coerceIn(minColumns, maxColumns))
                                                 changed = true
                                             }
                                             ratio < 0.86f -> {
-                                                onColumnsChange((columns + 1).coerceIn(minColumns, maxColumns))
+                                                currentOnColumns?.invoke((currentColumns + 1).coerceIn(minColumns, maxColumns))
                                                 changed = true
                                             }
                                         }

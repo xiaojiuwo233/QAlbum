@@ -240,6 +240,7 @@ val appModule = module {
             settings = get(),
             compressor = get(),
             demo = get(),
+            appScope = get(),
         )
     }
     viewModel {

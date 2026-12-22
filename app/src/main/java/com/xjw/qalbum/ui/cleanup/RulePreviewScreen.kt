@@ -56,7 +56,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +68,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.service.cleanup.rules.RuleAction
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
+import com.xjw.qalbum.ui.common.SelectedIdsSaver
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
@@ -89,8 +89,6 @@ import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
-
-private val SelectedSaver = listSaver<Set<Long>, Long>(save = { it.toList() }, restore = { it.toSet() })
 
 /**
  * 规则预览：命中的图片按日期或大小分组（排序同聊天来源页）。进来时什么都不选：长按（可拖动连选）或点分组标题选择，右上角全选；
@@ -118,7 +116,7 @@ fun RulePreviewScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    var selected by rememberSaveable(rule.id, stateSaver = SelectedSaver) { mutableStateOf(setOf<Long>()) }
+    var selected by rememberSaveable(rule.id, stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirmTrash by rememberSaveable { mutableStateOf(false) }
     var pendingTrash by remember { mutableStateOf<ImageEntity?>(null) }
     var preview by remember { mutableStateOf<Pair<List<ImageEntity>, Int>?>(null) }
@@ -284,7 +282,7 @@ fun RulePreviewScreen(
             onShare = { id -> viewModel.share(id) { context.startActivity(shareChooser(it)) } },
             exportSubdirs = exportSubdirs,
             onCreateSubdir = viewModel::createSubdir,
-            onSave = { id, subdir, _ -> viewModel.save(id, subdir) },
+            onSave = { id, subdir, alsoTrash -> viewModel.save(id, subdir, alsoTrash) { preview = preview?.without(id) } },
             bottomBar = { image ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     PreviewAction(
