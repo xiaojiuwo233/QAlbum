@@ -165,7 +165,7 @@ class QqSourceRepository(
 
     /**
      * 读取聊天来源。默认增量：一周内从头读过的消息表只解析之后的新消息；[full] 为真或超过一周的表从头读。
-     * 所有账号、所有表都从头读完且没有读不了的记录，才算一次完整读取（记下 complete_read_at）。
+     * 所有账号、所有表都从头读过且没有读不了的记录，才算完整读取（complete_read_at 记其中最早的一次）。
      * 读完只给这次新登记的路径补关联、只把新增的来源与关联计入统计（见 QqSourceStatsSql.applyNew），
      * 不必把几十万张图与来源整体对一遍。已经有来源任务在跑时返回 null。[automatic] 是后台定时读取（统计用）。
      * [forceStopQq] 先强制停止 QQ（用户在弹窗里确认的，见 [forceStopOffer]）。
@@ -297,8 +297,11 @@ class QqSourceRepository(
                     val incremental = stats.applyNew(baseline, renamed)
                     statsMs = System.currentTimeMillis() - statsStarted
                     settings.setQqReadBaseline(null)
-                    // 新读到的来源里，自动归档名单上的聊天的图一并归档（标了脏的整体重建后再归档）
-                    if (incremental) runCatching { archive.applyAutoArchive() }.onFailure { Timber.w(it, "Auto archive failed") }
+                    // 并进已归档那张图的发送预览跟着归档；自动归档名单上的聊天的图一并归档（标了脏的整体重建后再归档）
+                    runCatching {
+                        archive.sync()
+                        if (incremental) archive.applyAutoArchive()
+                    }.onFailure { Timber.w(it, "Auto archive failed") }
                 }
                 // 个别解析不了的消息（多是没缓存内容的合并转发）和 QQ 库里本来就坏的几行每次都一样，不算没读完；
                 // 只有账号读取失败、消息表没读完才算
@@ -309,9 +312,10 @@ class QqSourceRepository(
                     else -> "ok"
                 }
                 settings.setQqSourcesComplete(complete)
-                if (complete && fullPass) {
-                    dao.setCompleteReadAt(readStart)
-                    settings.setQqParseVersion(QqPictureCodec.PARSE_VERSION)
+                if (complete) {
+                    // 各账号从头读的日子可能错开：以最早的那次为准，那之后还在的消息都见到过
+                    dao.setCompleteReadAt(dao.oldestFullRead(accounts.map { it.key }) ?: readStart)
+                    if (fullPass) settings.setQqParseVersion(QqPictureCodec.PARSE_VERSION)
                 }
                 // 没再见到的条数只在完整读取后有意义（就是 QQ 里删掉的），要把全部来源扫一遍，增量读取时不算
                 val seen = if (complete && fullPass) dao.seenSummary(readStart) else null
@@ -356,7 +360,9 @@ class QqSourceRepository(
 
     /** 读取前的位置；上次读取没走完（中途退出）时沿用那次的，这次一并补上它写入的来源与家族 */
     private suspend fun readBaseline(): QqReadBaseline =
-        savedBaseline() ?: dao.readBaseline().also { settings.setQqReadBaseline("${it.origins}:${it.families}:${it.paths}:${it.links}") }
+        savedBaseline() ?: dao.readBaseline().also { settings.setQqReadBaseline(it.text()) }
+
+    private fun QqReadBaseline.text() = "$origins:$families:$paths:$links"
 
     /** 没走完的那次读取开始时的位置（读取结束时清掉） */
     private suspend fun savedBaseline(): QqReadBaseline? =
@@ -483,12 +489,14 @@ class QqSourceRepository(
             try {
                 statsCache.holding { mirrored("清除来源索引", cancellable = true) {
                     settings.setQqSourcesComplete(false)
-                    // 清空后行号从头分配，上次没走完的读取位置不再适用
-                    settings.setQqReadBaseline(null)
+                    // 中途停下时来源和关联只删了一半：下次从头读，留下的消息也全部重新关联
+                    settings.setQqParseVersion(0)
+                    settings.setQqReadBaseline(QqReadBaseline.START.text())
                     Timber.i("QQ source index clear started")
                     QqSourceIndexClearer(db).clear { label, done, total ->
                         _progress.value = QqSourceProgress(label, done, total)
                     }
+                    settings.setQqReadBaseline(null)
                 } }
                 Timber.i("QQ source index cleared in %d ms", System.currentTimeMillis() - started)
                 _report.value = null

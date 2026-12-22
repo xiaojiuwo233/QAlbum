@@ -3,11 +3,14 @@ package com.xjw.qalbum.service.cleanup
 /**
  * [includeArchived]：只在归档页删除时为 true——用户在归档里明确删除，归档不再挡住；其余入口归档的图一律跳过。
  * 删除后归档标记保留，从回收站恢复会回到归档。
+ * [sameMessage]：连同其他版本时，同一条消息里记下的其他图片文件也算这张图的版本；按规则清理时不算——那张图
+ * 可能不符合规则（比如私聊里也有），符合的话规则自己会选中它。
  */
 data class PictureDeleteOptions(
     val linkedVersions: Boolean = true,
     val includeShared: Boolean = false,
     val includeArchived: Boolean = false,
+    val sameMessage: Boolean = true,
 )
 
 /**

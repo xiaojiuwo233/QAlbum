@@ -56,6 +56,9 @@ interface ScanTransport {
     /** 是否支持 [readImageSizes]（只有 AIDL 特权服务支持） */
     val readsImageSizes: Boolean get() = false
 
+    /** 读不了的目录会报错、不会当成空目录（只有 AIDL 特权服务分得出） */
+    val reportsUnreadable: Boolean get() = false
+
     /** 释放底层资源（解绑 AIDL 服务等），幂等 */
     fun close()
 }

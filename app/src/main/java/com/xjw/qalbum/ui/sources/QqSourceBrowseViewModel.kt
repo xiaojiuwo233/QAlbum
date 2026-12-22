@@ -411,7 +411,12 @@ class QqSourceBrowseViewModel(
             val counts = if (request.contents.isEmpty()) {
                 QqSourceCounts(0, 0, 0, 0)
             } else {
-                dao.queryCounts(QqScopeSql.counts(request.ids, request.contents, request.includeShared, request.before))
+                val counts = dao.queryCounts(QqScopeSql.counts(request.ids, request.contents, request.includeShared, request.before))
+                if (request.linkedVersions) {
+                    counts.copy(removableBytes = dao.queryBytes(QqScopeSql.linkedBytes(request.ids, request.contents, request.includeShared, request.before)))
+                } else {
+                    counts
+                }
             }
             // 世代号拒绝过期查询；值相等判断弹窗是否仍对应同一请求
             if (generation == countsGeneration && confirmation.value == request) confirmation.value = request.copy(counts = counts)

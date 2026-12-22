@@ -12,6 +12,8 @@ import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.db.entity.QqAutoArchiveEntity
+import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
+import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.fileops.QqReadAccess
 import com.xjw.qalbum.imageRow
@@ -210,6 +212,21 @@ class QqSourceImporterTest {
         dao.markDirty()
         QqSourceStatsBuilder(db).rebuild {}
         assertEquals(sourceStats(), incremental)
+    }
+
+    /** 几个账号从头读的日子错开：完整读取的时间取最早的那次，已经退出的账号不算 */
+    @Test
+    fun completeReadTimeFollowsTheOldestFullRead() = runBlocking {
+        val dao = db.qqSourceDao()
+        assertEquals(null, dao.oldestFullRead(listOf("a")))
+        listOf("a", "b", "gone").forEach { dao.putAccount(QqSourceAccountEntity(it, it, 1)) }
+        dao.putReadMarks(
+            listOf(
+                QqReadMarkEntity("a", "group_msg_table", 9, fullReadAt = 700), QqReadMarkEntity("a", "c2c_msg_table", 9, fullReadAt = 700),
+                QqReadMarkEntity("b", "group_msg_table", 9, fullReadAt = 200), QqReadMarkEntity("gone", "group_msg_table", 9, fullReadAt = 50),
+            ),
+        )
+        assertEquals(200L, dao.oldestFullRead(listOf("a", "b")))
     }
 
     @Test

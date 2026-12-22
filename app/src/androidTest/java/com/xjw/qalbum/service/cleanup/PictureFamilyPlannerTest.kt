@@ -88,6 +88,8 @@ class PictureFamilyPlannerTest {
         val group = plan(listOf(imgId)).single()
         assertNull(group.blocked)
         assertEquals(setOf(img.name, raw.name, thumb.name, other.name), group.files())
+        // 按规则清理：另一个 MD5 的图不一定符合规则（比如私聊里也有），不跟着走
+        assertEquals(setOf(img.name, raw.name, thumb.name), plan(listOf(imgId), PictureDeleteOptions(sameMessage = false)).single().files())
     }
 
     @Test

@@ -640,10 +640,15 @@ internal object FileOpsImpl {
         val found = ArrayList<Pair<String, String>>()
         val pending = ArrayDeque<Pair<String, Int>>()
         pending.add("" to 0)
+        var unreadable = false
         while (pending.isNotEmpty()) {
             val (relative, depth) = pending.removeLast()
             val dir = if (relative.isEmpty()) root else "$root/$relative"
-            val names = File(dir).list() ?: continue
+            val names = File(dir).list()
+            if (names == null) {
+                if (statLine(dir) != "M") unreadable = true
+                continue
+            }
             for (name in names) {
                 if (name.startsWith('.')) continue
                 val childRelative = if (relative.isEmpty()) name else "$relative/$name"
@@ -659,7 +664,8 @@ internal object FileOpsImpl {
             }
         }
         found.sortBy { it.first }
-        return Array(found.size) { found[it].second }
+        val entries = found.map { it.second }
+        return (if (unreadable) listOf("$DIRECTORY_ERROR_MARKER|$root") + entries else entries).toTypedArray()
     }
 
     private const val MAX_WALK_DEPTH = 12

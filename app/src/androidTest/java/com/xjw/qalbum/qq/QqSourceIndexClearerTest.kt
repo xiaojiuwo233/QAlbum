@@ -16,6 +16,8 @@ import com.xjw.qalbum.int
 import com.xjw.qalbum.long
 import com.xjw.qalbum.md5
 import com.xjw.qalbum.qqOrigin
+import com.xjw.qalbum.service.cleanup.rules.CleanupRule
+import com.xjw.qalbum.service.cleanup.rules.RuleSql
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -88,6 +90,9 @@ class QqSourceIndexClearerTest {
         assertTrue(error is CancellationException)
         assertEquals(0, db.int("SELECT COUNT(*) FROM qq_read_marks"))
         assertEquals(1L, db.long("SELECT dirty FROM qq_source_cache WHERE id = 1"))
+        // 关联删到一半：「聊天记录已删除」不能把关联没了的图都算进去
+        db.imageDao().insert(imageRow(familyPaths(md5(2))[1], "chatraw", mtime = 1))
+        assertEquals(emptyList<Long>(), db.cleanupRuleDao().ids(RuleSql.ids(CleanupRule.DeletedChats.where(0, 2_000))))
         assertTrue(db.int("SELECT COUNT(*) FROM qq_origins") > 0)
         assertEquals(image, db.imageDao().getById(image)!!.id)
         assertValidForeignKeys()

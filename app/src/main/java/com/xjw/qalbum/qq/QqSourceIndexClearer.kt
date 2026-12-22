@@ -10,13 +10,15 @@ import kotlinx.coroutines.ensureActive
 /**
  * 清除本应用的来源索引。一次级联删除全部账号会在一个事务里收集几千万行、占住写锁十几分钟，最后内存不足让整个进程崩溃；
  * 这里先清子表再清父表，每批单独提交，并在 [BulkDeletes] 的设置下删（不写零、提交时不搬页），删完再分步把空间还给系统。
- * 中途停下（或进程被杀）也不要紧：统计已经标脏，再清一次接着删。
+ * 中途停下（或进程被杀）也不要紧：统计已经标脏、完整读取的时间已经作废，再清一次接着删，或者下次从头读。
  */
 internal class QqSourceIndexClearer(private val db: AppDatabase) {
     suspend fun clear(onProgress: (String, Long, Long) -> Unit) = BulkDeletes.run(db) { sql ->
         db.withTransaction {
             sql.execSQL(QqSourceStatsSql.ENSURE_CACHE_ROW)
             sql.execSQL(QqSourceStatsSql.MARK_DIRTY)
+            // 关联删到一半时，「聊天记录已删除」规则会把所有图都算进去
+            sql.execSQL("UPDATE qq_source_cache SET complete_read_at = 0 WHERE id = 1")
         }
         var total = TABLES.sumOf { (table, _) ->
             sql.query("SELECT COUNT(*) FROM $table").use { it.moveToFirst(); it.getLong(0) }

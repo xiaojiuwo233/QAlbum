@@ -35,7 +35,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
             val seeds = db.imageDao().getAnyByIds(chunk).filter { it.status in visible }
             if (seeds.isEmpty()) continue
             val batch = Batch(bound, seeds)
-            if (options.linkedVersions) batch.expand() else batch.single()
+            if (options.linkedVersions) batch.expand(options.sameMessage) else batch.single()
             batch.completeFiles()
             val groups = batch.groups(selected, seen, visible, options, scope)
             timer.add("plan", SystemClock.elapsedRealtime() - started)
@@ -110,8 +110,8 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
             }
         }
 
-        /** 合并版本：从所选的图出发，逐轮找出同一张图的家族与文件，直到没有新的 */
-        suspend fun expand() {
+        /** 合并版本：从所选的图出发，逐轮找出同一张图的家族与文件，直到没有新的；[sameMessage] 见 PictureDeleteOptions */
+        suspend fun expand(sameMessage: Boolean) {
             for (seed in seeds) {
                 rememberRow(seed)
                 val family = seed.variantGroup ?: QqCachePaths.familyKey(seed.path)
@@ -132,7 +132,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                     timer.measure("plan.rows") { familyRows(fresh) }
                 }
                 val paths = ArrayList(pathQueue).also { pathQueue.clear() }
-                timer.measure("plan.sources") { linkSources(fresh, paths) }
+                if (sameMessage) timer.measure("plan.sources") { linkSources(fresh, paths) }
             }
         }
 

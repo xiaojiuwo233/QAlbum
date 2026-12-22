@@ -82,17 +82,19 @@ class VideoLibrary(
             // 读不了（权限变了、出错）就保留上次的结果；目录不存在就是没有视频
             val state = bound.callWithTimeout { it.statFiles(arrayOf(root)) }.firstOrNull()
             if (state != "O" && state != "M") continue
-            val files = if (state == "M") emptyList() else walk(bound, root)
+            val (files, complete) = if (state == "M") emptyList<Found>() to true else walk(bound, root)
             val videos = detect(bound, files)
-            save(source, videos)
+            save(source, videos, complete)
             found += videos.size
         }
         Timber.i("Videos scanned: %d", found)
         return found
     }
 
-    private suspend fun walk(bound: BoundFileOps, root: String): List<Found> {
+    /** [root] 下的全部文件，以及名单全不全（有目录读不了时不全） */
+    private suspend fun walk(bound: BoundFileOps, root: String): Pair<List<Found>, Boolean> {
         val files = ArrayList<Found>()
+        var complete = true
         var offset = 0
         while (true) {
             val page = bound.callWithTimeout(WALK_TIMEOUT_MS) { it.walkFiles(root, offset, WALK_PAGE) }
@@ -103,6 +105,10 @@ class VideoLibrary(
                     more = true
                     continue
                 }
+                if (entry.startsWith(FileOpsImpl.DIRECTORY_ERROR_MARKER)) {
+                    complete = false
+                    continue
+                }
                 val parts = entry.split('|', limit = 3)
                 if (parts.size < 3) continue
                 files += Found("$root/${parts[2]}", parts[0].toLongOrNull() ?: continue, parts[1].toLongOrNull() ?: continue)
@@ -110,7 +116,7 @@ class VideoLibrary(
             if (!more) break
             offset += WALK_PAGE
         }
-        return files
+        return files to complete
     }
 
     /** 有视频后缀的直接算；没有认得的后缀、又够大的读文件头认 */
@@ -125,8 +131,8 @@ class VideoLibrary(
         return byName + byHeader
     }
 
-    /** 入库：新文件插入，大小或修改时间变了的重读时长，没变的只记一下看到了，这次没看到的删掉 */
-    private suspend fun save(source: String, videos: List<Found>) {
+    /** 入库：新文件插入，大小或修改时间变了的重读时长，没变的只记一下看到了；名单全（[complete]）时这次没看到的删掉 */
+    private suspend fun save(source: String, videos: List<Found>, complete: Boolean) {
         val now = System.currentTimeMillis()
         db.withTransaction {
             val existing = dao.bySource(source).associateBy { it.path }
@@ -145,7 +151,7 @@ class VideoLibrary(
             inserts.chunked(SQL_CHUNK).forEach { dao.insertAll(it) }
             if (changed.isNotEmpty()) dao.updateAll(changed)
             same.chunked(SQL_CHUNK).forEach { dao.touch(it, now) }
-            dao.deleteUnseen(source, now)
+            if (complete) dao.deleteUnseen(source, now)
         }
     }
 

@@ -101,6 +101,9 @@ class QqSourceStatsTest {
         // shared, protected, removable, removableBytes
         assertEquals(listOf(1L, 0L, 1L, 250L), row(QqScopeSql.counts(groupScope, setOf(QqContent.IMAGES), includeShared = false), 4))
         assertEquals(listOf(other), ids(QqScopeSql.removableIds(groupScope, setOf(QqContent.IMAGES), false, 0, 99, 10)))
+        // 连同其他版本：加上同一张图的缩略图，每个文件只算一次
+        assertEquals(listOf(270L), row(QqScopeSql.linkedBytes(groupScope, setOf(QqContent.IMAGES), includeShared = false), 1))
+        assertEquals(listOf(370L), row(QqScopeSql.linkedBytes(groupScope, QqContent.entries.toSet(), includeShared = true), 1))
         assertEquals(listOf(image, other, newThumb), ids(QqScopeSql.removableIds(groupScope, QqContent.entries.toSet(), true, 0, 99, 10)))
     }
 

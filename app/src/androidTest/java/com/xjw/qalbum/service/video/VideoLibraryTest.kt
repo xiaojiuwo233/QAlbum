@@ -1,5 +1,6 @@
 package com.xjw.qalbum.service.video
 
+import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.appContext
@@ -99,6 +100,32 @@ class VideoLibraryTest {
         File(roots.fileRecv).deleteRecursively()
         assertEquals(0, lib.scan(bound, roots))
         assertTrue(all().isEmpty())
+    }
+
+    @Test
+    fun aFolderThatCannotBeListedKeepsItsVideos() = runBlocking {
+        // 放在内部存储：外部存储经 FUSE，不看权限位
+        val inner = File(appContext.filesDir, "video-library-test").apply { deleteRecursively() }
+        val roots = QqStorageRoots(0, "${inner.path}/internal", inner.path)
+        write(roots.shortVideo, "a/old.mp4", ftyp(1_000))
+        write(roots.shortVideo, "b/other.mp4", ftyp(1_000))
+        val lib = library()
+        assertEquals(2, lib.scan(bound, roots))
+        // 换成读不了这些目录的访问方式：看得到的照常更新，其余记录留着
+        val denied = listOf(File(roots.shortVideo, "a"), File(roots.shortVideo))
+        try {
+            for (dir in denied) {
+                Os.chmod(dir.path, 0)
+                lib.scan(bound, roots)
+                assertEquals(2, all().size)
+            }
+        } finally {
+            denied.reversed().forEach { Os.chmod(it.path, 0x1C0) }
+        }
+        File(roots.shortVideo, "a").deleteRecursively()
+        assertEquals(1, lib.scan(bound, roots))
+        inner.deleteRecursively()
+        assertEquals(1, all().size)
     }
 
     @Test

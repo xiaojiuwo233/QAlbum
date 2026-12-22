@@ -102,8 +102,8 @@ val appModule = module {
             imageDao = get(),
             dirSnapshotDao = get(),
             openTransport = get<ScanTransportFactory>()::create,
-            // 扫描结束：归档跟上、自动归档名单、发送图片缓存并回原图那一家
-            afterScan = { archive.sync(); archive.applyAutoArchive(); com.xjw.qalbum.qq.QqSentPreviewLinker.mergeFamilies(database) },
+            // 扫描结束：发送图片缓存并回原图那一家，归档跟上（包括刚并进来的）、自动归档名单
+            afterScan = { com.xjw.qalbum.qq.QqSentPreviewLinker.mergeFamilies(database); archive.sync(); archive.applyAutoArchive() },
         )
     }
     single {

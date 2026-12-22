@@ -119,6 +119,47 @@ class ScanPipelineTest {
     }
 
     @Test
+    fun aReinstalledQqIsScannedAgain() {
+        val old = (0 until 100).map { picture("chatimg/%03x/Cache_$it".format(it)) }
+        assertEquals(ScanProgress.Done(100), scan())
+        // 重装 QQ：原来的目录全没了，重新下载了几张
+        File(root, "chatimg").deleteRecursively()
+        val new = (0 until 3).map { picture("chatraw/%03x/Cache_n$it".format(it)) }
+
+        // 有一次没列全（再列一遍又有了）：不算消失，索引不动
+        old.forEach { it.parentFile!!.mkdirs() }
+        var listed = 0
+        val partial = scan(
+            pipeline {
+                object : ScanTransport by aidl() {
+                    override suspend fun listSubdirs(root: String): List<DirStat> =
+                        aidl().listSubdirs(root).takeUnless { root.endsWith("chatimg") && listed++ == 0 }.orEmpty()
+                }
+            },
+        )
+        assertEquals("vanished", (partial as ScanProgress.Failed).code)
+        // 分不出「读不了」和「空目录」的通道：照旧中止
+        File(root, "chatimg").deleteRecursively()
+        val blind = scan(pipeline { object : ScanTransport by aidl() { override val reportsUnreadable = false } })
+        assertEquals("vanished", (blind as ScanProgress.Failed).code)
+        assertEquals(100, old.sumOf(::active))
+
+        // 真的没了：旧图标为不在，新图照常入库
+        assertEquals(ScanProgress.Done(3), scan())
+        assertEquals(0, old.sumOf(::active))
+        assertEquals(3, new.sumOf(::active))
+    }
+
+    @Test
+    fun emptyFilesDoNotKeepTheirFolderFromBeingRemembered() {
+        val a = picture("chatimg/abc/Cache_a")
+        File(root, "chatimg/abc/Cache_empty").writeBytes(ByteArray(0))
+        assertEquals(ScanProgress.Done(1), scan())
+        assertEquals(1, active(a))
+        assertEquals(1, db.int("SELECT COUNT(*) FROM dir_snapshots"))
+    }
+
+    @Test
     fun aConnectionLostWhileListingDirectoriesIsReopenedOnce() {
         picture("chatimg/abc/Cache_a")
         var first = true

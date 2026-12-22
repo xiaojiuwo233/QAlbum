@@ -83,7 +83,7 @@ interface IFileOps {
     long[] clearQqCache(in String[] paths) = 21;
 
     // 视频页：递归列出 root 下的普通文件（不跟随符号链接，跳过 . 开头的项）。每项 "size|mtimeMs|相对路径"，
-    // 分页与快照约定同 listFiles。
+    // 分页与快照约定同 listFiles。有目录读不了时多一项 "!errno||root"：名单不全，没列到的不能当成已删除。
     String[] walkFiles(String root, int offset, int limit) = 22;
 
     // 删除规划：每个 (dirs[i], prefixes[i]) 列出目录里以前缀开头的文件，每项 "i|名字|状态"（状态同 statFiles）；

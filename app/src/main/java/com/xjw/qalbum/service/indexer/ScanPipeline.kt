@@ -157,18 +157,23 @@ class ScanPipeline(
 
             // ---- Step 3: 消失目录 → 行转 missing + 快照删除 ----
             if (dirDiff.deletedDirPaths.isNotEmpty()) {
-                // 熔断：大量目录同时「消失」更可能是枚举异常（个别源列举静默失败/存储抖动）
-                // 而非真删。中止并保留快照，绝不冒全库误标 missing 的风险；小规模真实删除
-                // 不受影响。确认已大量清理缓存的用户可等目录 mtime 变化后由文件级 diff 收敛。
+                // 大半目录同时「消失」：QQ 重装过、清过缓存时是真的，列举出了岔子时不是。再列一遍，还是没有才算数，
+                // 否则中止并保留快照，不冒全库误标 missing 的风险；小规模真实删除不受影响。
+                // shell 通道分不出「读不了」和「空目录」，列几遍都一样，一律中止。
                 val vanished = dirDiff.deletedDirPaths.size
                 if (vanished >= VANISH_FUSE_MIN_DIRS && vanished * 2 > snapshots.size) {
-                    send(
-                        ScanProgress.Failed(
-                            "$vanished/${snapshots.size} 个目录这次读不到，已中止扫描（索引未改动）",
-                            "vanished",
-                        ),
-                    )
-                    return
+                    val gone = dirDiff.deletedDirPaths.toHashSet()
+                    val back = SOURCE_DIRS.map { "$root/$it" }.filterNot { it in deniedSources }
+                        .any { dir -> retrying { it.listSubdirs(dir) }.any { it.path in gone } }
+                    if (back || !transport.reportsUnreadable) {
+                        send(
+                            ScanProgress.Failed(
+                                "$vanished/${snapshots.size} 个目录这次读不到，已中止扫描（索引未改动）",
+                                "vanished",
+                            ),
+                        )
+                        return
+                    }
                 }
                 // 分块提交：块内行变更与快照删除原子一致（中断可自愈），块间释放写锁 ——
                 // 消失目录可达 1.6w 个 × path 范围 UPDATE，单事务会持写锁分钟级、WAL 膨胀数百 MB
@@ -275,8 +280,8 @@ class ScanPipeline(
             if (files == null) {
                 denied += listing.dir
             } else {
-                // 原图压缩 / 还原途中的临时文件不入库
-                filesByDir[listing.dir] = files.filterNot { it.name.endsWith(FileOpsImpl.TEMP_SUFFIX) }
+                // 原图压缩 / 还原途中的临时文件不入库；空文件读不出文件头，会让整个目录每次都重扫
+                filesByDir[listing.dir] = files.filterNot { it.size == 0L || it.name.endsWith(FileOpsImpl.TEMP_SUFFIX) }
             }
         }
         // 读不了的目录不比对（不标 missing）也不写快照（下次再试），索引原样保留

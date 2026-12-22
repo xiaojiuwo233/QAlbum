@@ -75,6 +75,8 @@ class AidlScanTransport(
 
     override val readsImageSizes: Boolean get() = true
 
+    override val reportsUnreadable: Boolean get() = true
+
     override suspend fun readImageSizes(paths: List<String>): List<Pair<Int, Int>?> = withContext(Dispatchers.IO) {
         paths.chunked(HEADER_BATCH).flatMap { chunk ->
             val sizes = bound.callWithTimeout(timeoutMs = HEADER_CALL_TIMEOUT_MS) { it.readImageInfo(chunk.toTypedArray()) }

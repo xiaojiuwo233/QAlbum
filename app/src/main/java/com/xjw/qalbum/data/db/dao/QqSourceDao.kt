@@ -305,6 +305,9 @@ interface QqSourceDao {
     suspend fun queryCounts(query: SupportSQLiteQuery): QqSourceCounts
 
     @RawQuery
+    suspend fun queryBytes(query: SupportSQLiteQuery): Long
+
+    @RawQuery
     suspend fun queryArchiveCounts(query: SupportSQLiteQuery): QqArchiveCounts
 
     @Query("SELECT MAX(id) FROM images")
@@ -341,8 +344,12 @@ interface QqSourceDao {
         WHERE id IN (:ids) AND (pic_type <> :picType OR pic_sub_type <> :picSubType OR sent_original <> :original)""")
     suspend fun updatePictureInfo(ids: List<String>, picType: Int, picSubType: Int, original: Boolean)
 
-    /** 完整读取（所有账号、没有读不了的记录）成功后记下这次读取的开始时间 */
-    @Query("UPDATE qq_source_cache SET complete_read_at = :at WHERE id = 1")
+    /** [accounts] 的消息表里，最早的一次从头读取的开始时间（没有水位时为 null） */
+    @Query("SELECT MIN(full_read_at) FROM qq_read_marks WHERE account_key IN (:accounts)")
+    suspend fun oldestFullRead(accounts: List<String>): Long?
+
+    /** 完整读取（所有账号、没有读不了的记录）的时间：在这之后还在的消息都见到过 */
+    @Query("UPDATE qq_source_cache SET complete_read_at = :at WHERE id = 1 AND complete_read_at <> :at")
     suspend fun setCompleteReadAt(at: Long)
 
     @Query("SELECT COALESCE((SELECT complete_read_at FROM qq_source_cache WHERE id = 1), 0)")
@@ -613,6 +620,20 @@ object QqScopeSql {
             FROM images i WHERE $w"""
         // 参数按出现顺序：shared、removable 两次（各含 shared）、where
         return query(sql, sharedArgs + sharedArgs + sharedArgs + whereArgs)
+    }
+
+    /** 连同其他版本清理时会移走的大小：[counts] 里可清理的图加上同一张图的其他版本，每个文件只算一次 */
+    fun linkedBytes(ids: QqScopeIds, set: Set<QqContent>, includeShared: Boolean, before: Long? = null): SupportSQLiteQuery {
+        val (w, whereArgs) = olderThan(where(ids, set), before)
+        val (sharedSql, sharedArgs) = shared(ids)
+        val sharedFilter = if (includeShared) "" else " AND NOT $sharedSql"
+        return query(
+            """WITH picked AS (SELECT i.id, i.variant_group FROM images i WHERE $w AND NOT $PROTECTED$sharedFilter)
+                SELECT COALESCE(SUM(f.size), 0) FROM images f
+                WHERE +f.status IN ('active', 'thumbnail_trash') AND +f.is_protected = 0
+                  AND (f.id IN (SELECT id FROM picked) OR f.variant_group IN (SELECT variant_group FROM picked))""",
+            if (includeShared) whereArgs else whereArgs + sharedArgs,
+        )
     }
 
     /** 按范围归档前的统计（见 [QqArchiveCounts]）；共用的照样归档，只是告诉用户有多少 */

@@ -58,7 +58,7 @@ class CleanupRunner(
 
     /** 移入回收站；[linkedVersions] 为真时同一张图的其他版本一起（整张图），否则只处理选中的这个文件 */
     fun trash(ids: Collection<Long>, title: String, linkedVersions: Boolean, ruleId: String? = null) {
-        val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true)
+        val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
         enqueue(ruleId, "清理：$title", RuleAction.TRASH, ids.toList(), { totals, result, ms ->
             analytics?.deleted("rule", false, ids.size, totals.done, totals.skipped, totals.failed, totals.bytes, ms, ruleId, result)
         }) { page, _ -> trashStep(page, options, title) }
@@ -85,7 +85,7 @@ class CleanupRunner(
      */
     suspend fun trashNow(ids: List<Long>, title: String, linkedVersions: Boolean): Int {
         if (ids.isEmpty()) return 0
-        val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true)
+        val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
         return queue.withLock {
             current = currentCoroutineContext()[Job]
             try {
