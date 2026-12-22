@@ -148,8 +148,11 @@ interface ImageDao {
     @Query("UPDATE images SET status = 'missing' WHERE id IN (:ids) AND status IN ('active', 'thumbnail_trash', 'archived') AND last_seen < :scanStart")
     suspend fun markMissingByIds(ids: List<Long>, scanStart: Long)
 
-    /** 整个三字符目录消失时按 path 范围批量标记 missing（last_seen 守卫同 [markMissingByIds]） */
-    @Query("UPDATE images SET status = 'missing' WHERE path >= :low AND path < :high AND status IN ('active', 'thumbnail_trash', 'archived') AND last_seen < :scanStart")
+    /**
+     * 整个三字符目录消失时按 path 范围批量标记 missing（last_seen 守卫同 [markMissingByIds]）。`+status` 让它走 path 索引：
+     * 重装 QQ 后一次有上万个目录消失，走 status 索引就是每个目录翻一遍整张表。
+     */
+    @Query("UPDATE images SET status = 'missing' WHERE path >= :low AND path < :high AND +status IN ('active', 'thumbnail_trash', 'archived') AND last_seen < :scanStart")
     suspend fun markMissingInPathRange(low: String, high: String, scanStart: Long)
 
     /** 文件以相同 size/mtime 重新出现：仅恢复 missing（缩略图回到 thumbnail_trash，其余 active） */
@@ -643,11 +646,12 @@ interface ImageDao {
     // ---- 归档（is_protected，见 ImageEntity 与 ArchiveManager）----
     // 总是按整个家族（同一张图的原图 / 预览图 / 缩略图）设置；只动现存的行，回收站里的不碰。
     // :ids 在语句里出现两次，调用方按 SQLite 变量上限的一半以内分块。
+    // `+status` 不让规划器走 status 索引：没有统计信息时它以为按状态筛选剩得最少，其实是把整张表翻一遍。
 
     /** 把这些图连同同一张图的其他版本标为归档 */
     @Query("""
         UPDATE images SET is_protected = 1
-        WHERE is_protected = 0 AND status IN ('active', 'thumbnail_trash', 'missing', 'archived')
+        WHERE is_protected = 0 AND +status IN ('active', 'thumbnail_trash', 'missing', 'archived')
           AND (id IN (:ids) OR variant_group IN (SELECT variant_group FROM images WHERE id IN (:ids) AND variant_group IS NOT NULL))
     """)
     suspend fun protectFamilies(ids: List<Long>): Int
@@ -655,7 +659,7 @@ interface ImageDao {
     /** 不显示归档时：这些图的家族里已归档的行转为 archived */
     @Query("""
         UPDATE images SET status = 'archived'
-        WHERE is_protected = 1 AND status IN ('active', 'thumbnail_trash')
+        WHERE is_protected = 1 AND +status IN ('active', 'thumbnail_trash')
           AND (id IN (:ids) OR variant_group IN (SELECT variant_group FROM images WHERE id IN (:ids) AND variant_group IS NOT NULL))
     """)
     suspend fun hideFamilies(ids: List<Long>): Int

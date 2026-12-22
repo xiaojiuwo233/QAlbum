@@ -111,8 +111,8 @@ interface CleanupDao {
     @RawQuery
     suspend fun trashUnits(query: SupportSQLiteQuery): List<TrashUnit>
 
-    /** 选中的图（每组的代表图）对应的回收站记录 */
-    @Query("SELECT * FROM quarantine WHERE state = 'ready' AND image_id IN (:imageIds)")
+    /** 选中的图（每组的代表图）对应的回收站记录；`+state` 让它按图片 id 找，不然每批都把整个回收站翻一遍 */
+    @Query("SELECT * FROM quarantine WHERE +state = 'ready' AND image_id IN (:imageIds)")
     suspend fun readyByImageIds(imageIds: List<Long>): List<QuarantineEntity>
 
     data class QuarantineStatsRow(val count: Int, val bytes: Long)
