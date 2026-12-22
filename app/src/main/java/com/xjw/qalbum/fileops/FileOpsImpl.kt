@@ -7,8 +7,10 @@ import android.system.ErrnoException
 import android.system.StructStat
 import android.os.Build
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 
 /**
@@ -182,7 +184,7 @@ internal object FileOpsImpl {
                 check(guard.allowed(sources[i]) && guard.allowed(targets[i]))
                 check(matches(sources[i], stamps[i]))
                 // 独占创建自己的空占位：不会覆盖既有隔离文件，也不依赖先 exists 再 rename 的竞态窗口。
-                val fd = Os.open(targets[i], OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY, 0x180)
+                val fd = createExclusive(targets[i])
                 try { reserved = Os.fstat(fd) } finally { Os.close(fd) }
                 check(matches(sources[i], stamps[i]))
                 Os.rename(sources[i], targets[i])
@@ -193,6 +195,34 @@ internal object FileOpsImpl {
                 reserved?.let { own ->
                     runCatching { val actual = Os.lstat(targets[i]); if (actual.st_ino == own.st_ino && actual.st_dev == own.st_dev) File(targets[i]).delete() }
                 }
+            }
+        }
+    }
+
+    private fun createExclusive(path: String): FileDescriptor {
+        val flags = OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY
+        return try {
+            Os.open(path, flags, 0x180)
+        } catch (e: ErrnoException) {
+            if (e.errno != OsConstants.ENOENT) throw e
+            ensureParent(path)
+            Os.open(path, flags, 0x180)
+        }
+    }
+
+    /** 恢复时原来的分桶目录可能已经不在（重装过 QQ、清理工具删了空目录）：补建，属主与权限跟上一级一致 */
+    private fun ensureParent(path: String) {
+        val bucket = File(path).parentFile ?: return
+        for (dir in listOfNotNull(bucket.parentFile, bucket)) {
+            // 几个文件同时恢复：别的线程刚建好的直接用
+            if (dir.exists() || !dir.mkdir()) continue
+            val parent = Os.lstat(dir.parent ?: return)
+            try {
+                Os.chown(dir.path, parent.st_uid, parent.st_gid)
+                Os.chmod(dir.path, parent.st_mode and 0xFFF)
+            } catch (_: ErrnoException) {
+                // shell 改不了属主：放开读写，否则 QQ 进不去（见 matchOwnership）
+                Os.chmod(dir.path, 0x1FF)
             }
         }
     }
@@ -287,6 +317,7 @@ internal object FileOpsImpl {
             if (!File(backup).isFile) return REPLACE_MISSING
             val targetOk = if (stamp.isEmpty()) !File(target).exists() else matches(target, stamp)
             if (!targetOk) return REPLACE_CHANGED
+            ensureParent(target)
             temp.delete()
             FileInputStream(backup).use { input ->
                 FileOutputStream(temp).use { output ->
@@ -317,7 +348,7 @@ internal object FileOpsImpl {
         try {
             if (!guard.allowed(target)) return REPLACE_DENIED
             if (File(target).exists()) return REPLACE_CHANGED
-            val parent = File(target).parentFile ?: return REPLACE_DENIED
+            ensureParent(target)
             temp.delete()
             ParcelFileDescriptor.AutoCloseInputStream(content).use { input ->
                 FileOutputStream(temp).use { output ->
@@ -390,12 +421,12 @@ internal object FileOpsImpl {
         Os.chmod(path, if (owned) mode else 0x1B6)
     }
 
-    /** 独占创建 [to]（已存在则失败，不覆盖）后整份复制 [from] 并落盘；fd 由输出流关闭 */
+    /** 独占创建 [to]（已存在则失败，不覆盖）后整份复制 [from] 并落盘 */
     private fun copyExclusive(from: File, to: File) {
         to.parentFile?.mkdirs()
-        val fd = Os.open(to.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY, 0x180)
+        if (!to.createNewFile()) throw IOException("${to.path} 已存在")
         try {
-            FileOutputStream(fd).use { output ->
+            FileOutputStream(to).use { output ->
                 FileInputStream(from).use { input -> input.copyTo(output) }
                 output.fd.sync()
             }

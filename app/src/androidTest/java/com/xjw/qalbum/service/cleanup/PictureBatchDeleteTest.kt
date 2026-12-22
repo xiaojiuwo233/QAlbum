@@ -1,15 +1,20 @@
 package com.xjw.qalbum.service.cleanup
 
+import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.TestSettings
 import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.appContext
+import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.fileops.BoundFileOps
+import com.xjw.qalbum.fileops.FileOpsImpl
+import com.xjw.qalbum.fileops.IFileOps
+import com.xjw.qalbum.fileops.InProcessFileOps
 import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
@@ -19,7 +24,10 @@ import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
 import com.xjw.qalbum.solidJpeg
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -281,6 +289,98 @@ class PictureBatchDeleteTest {
         assertEquals(family.img.path, db.imageDao().getAnyByPaths(listOf(family.img.path)).single().path)
     }
 
+    /** QQ 又下载过、后来又没了：库里还留着那一行，磁盘上没有文件。照常恢复，不能当成已有文件把回收站里的删掉 */
+    @Test
+    fun restoreIgnoresRowsWhoseFileIsGone() = runBlocking {
+        val (families, ids) = seed(2)
+        val originals = families.associate { it.raw to it.raw.readBytes() }
+        val ops = operations(manager())
+        moveToTrash(ops, ids)
+        val stale = families.zip(listOf("missing", "active")).map { (family, status) ->
+            db.imageDao().insert(imageRow(family.raw.path, "chatraw", 30_000, mtime = 1, status = status))
+        }
+        trashedGroups().forEach { assertEquals(LinkedPictureOperations.RestoreOutcome.RESTORED, ops.restore(it).outcome) }
+        originals.forEach { (file, bytes) -> assertArrayEquals(bytes, file.readBytes()) }
+        assertEquals(0, db.int("SELECT COUNT(*) FROM quarantine"))
+        assertEquals(ids, families.map { db.imageDao().getAnyByPaths(listOf(it.raw.path)).single().id })
+        stale.forEach { assertEquals("missing", db.imageDao().getById(it)!!.status) }
+    }
+
+    /** 恢复时原来的分桶目录、来源目录已经不在（重装过 QQ）：补建后照常送回 */
+    @Test
+    fun restoreRecreatesMissingFolders() = runBlocking {
+        for (renames in listOf(true, false)) {
+            val files = inProcessFiles(renames)
+            val (families, ids) = seed(1)
+            val contents = families.single().files.associateWith { it.readBytes() }
+            val ops = operations(manager(), files)
+            moveToTrash(ops, ids, files)
+            root.listFiles()!!.forEach { it.deleteRecursively() }
+            assertEquals(LinkedPictureOperations.RestoreOutcome.RESTORED, ops.restore(trashedGroups().single()).outcome)
+            contents.forEach { (file, bytes) -> assertArrayEquals(bytes, file.readBytes()) }
+            db.exec("DELETE FROM images")
+        }
+    }
+
+    /** 复制进回收站途中进程没了：半截的、完整的副本都作废，图片放回原样 */
+    @Test
+    fun copiesLeftByAnInterruptedMoveAreDropped() = runBlocking {
+        val (families, ids) = seed(2)
+        val ops = operations(manager())
+        trash.mkdirs()
+        val copies = families.mapIndexed { i, family ->
+            val stamp = bound.callWithTimeout { it.statFiles(arrayOf(family.raw.path)) }.single().split('|')[3]
+            val copy = File(trash, "copy_$i")
+            copy.writeBytes(family.raw.readBytes().let { if (i == 0) it.copyOf(it.size / 2) else it })
+            db.cleanupDao().insertQuarantineAll(
+                listOf(
+                    QuarantineEntity(
+                        imageId = ids[i], originalPath = family.raw.path, quarantinePath = copy.path, reason = "测试", size = family.raw.length(),
+                        quarantinedAt = 1, expiresAt = Long.MAX_VALUE, state = "pending", groupId = "g$i", fileCount = 1, sourceStamp = stamp,
+                    ),
+                ),
+            )
+            db.exec("UPDATE images SET status = 'quarantine_pending' WHERE id = ${ids[i]}")
+            copy
+        }
+        for (i in ids.indices) ops.reconcileByRecord(db.cleanupDao().getQuarantineGroup("g$i").single())
+        assertEquals(0, db.int("SELECT COUNT(*) FROM quarantine"))
+        ids.forEach { assertEquals("active", db.imageDao().getById(it)!!.status) }
+        assertTrue(families.all { it.raw.isFile })
+        assertTrue(copies.none { it.exists() })
+    }
+
+    /** 复制进回收站途中点停止：交给特权进程的那几批删完才对账，每个文件要么在原处、要么在回收站，不多不少 */
+    @Test
+    fun stoppingACopyLosesNothing() = runBlocking {
+        val (families, ids) = seed(101)
+        lateinit var job: Job
+        val slow = object : IFileOps by InProcessFileOps(renames = false) {
+            override fun deleteFilesChecked(paths: Array<String>, stamps: Array<String>): BooleanArray {
+                job.cancel()
+                Thread.sleep(200)
+                return FileOpsImpl.deleteFilesChecked(paths, stamps)
+            }
+        }
+        val files = BoundFileOps(slow) {}
+        val ops = operations(manager(), files)
+        job = launch(Dispatchers.Default) { moveToTrash(ops, ids, files) }
+        job.join()
+
+        val kept = records().associate { it[2]!! to it[0] }
+        assertEquals(setOf("ready"), kept.values.toSet())
+        assertEquals(kept.keys, trash.listFiles()!!.filter { it.isFile }.map { it.path }.toSet())
+        val inPlace = families.sumOf { family -> family.files.count { it.isFile } }
+        assertEquals(families.size * 4, inPlace + kept.size)
+        assertTrue("$inPlace", inPlace > 0 && kept.isNotEmpty())
+        assertEquals(0, db.int("SELECT COUNT(*) FROM images WHERE status = 'quarantine_pending'"))
+    }
+
+    private suspend fun moveToTrash(ops: LinkedPictureOperations, ids: List<Long>, files: BoundFileOps = bound) =
+        PictureFamilyPlanner(db, root.path).batches(ids, PictureDeleteOptions(), files) { groups -> ops.quarantineAll(groups, "测试", Long.MAX_VALUE) }
+
+    private suspend fun trashedGroups() = db.cleanupDao().listQuarantinePaged(0, 100).map { db.cleanupDao().getQuarantineGroup(it.groupId!!) }
+
     @Test
     fun permanentDeleteSkipsThumbnails() = runBlocking {
         val (families, ids) = seed(30)
@@ -306,6 +406,9 @@ class PictureBatchDeleteTest {
         PictureFamilyPlanner(db, root.path).batches(ids, PictureDeleteOptions(), bound) { groups -> result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE) }
         assertEquals(PictureDeleteResult(pictures = 12, files = 48, selectedProcessed = 12, bytes = sizes.values.sum()), result)
         assertEquals(0, families.sumOf { family -> family.files.count { it.exists() } })
+        // 复制用的描述符都关了：不关的话清空回收站也不还空间
+        val open = File("/proc/self/fd").listFiles().orEmpty().mapNotNull { runCatching { Os.readlink(it.path) }.getOrNull() }
+        assertEquals(emptyList<String>(), open.filter { it.startsWith(trash.path) })
         val records = records()
         assertEquals(48, records.count { it[0] == "ready" })
         records.forEach { record ->

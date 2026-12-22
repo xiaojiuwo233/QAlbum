@@ -71,6 +71,15 @@ interface ImageDao {
     @Query("UPDATE images SET status = CASE WHEN source_type='chatthumb' THEN 'thumbnail_trash' ELSE 'active' END WHERE id IN (:ids) AND status = 'quarantine_pending'")
     suspend fun rollbackQuarantinePending(ids: List<Long>): Int
 
+    /** 恢复时原位置已经没有文件、只剩一行索引（QQ 又下载过、后来又没了）：让出路径 */
+    @Query("""
+        UPDATE images
+        SET status = CASE WHEN status IN ('deleted', 'quarantined') THEN status ELSE 'missing' END,
+            path = 'qalbum-internal://replaced/' || id
+        WHERE path IN (:paths) AND status NOT IN ('quarantine_pending', 'restore_pending')
+    """)
+    suspend fun releaseStalePaths(paths: List<String>): Int
+
     /** 恢复前先在唯一索引中占住目标 path；失败/进程中断可由持久化日志回滚或完成。 */
     @Query("""
         UPDATE images SET status = 'restore_pending', path = :targetPath

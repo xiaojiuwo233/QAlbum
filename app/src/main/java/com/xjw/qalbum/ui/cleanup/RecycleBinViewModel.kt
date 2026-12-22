@@ -321,6 +321,7 @@ class RecycleBinViewModel(
     fun purgeAll() {
         appScope.launchCleanupOp("清空回收站", demo) {
             val total = dao.countQuarantine()
+            val last = dao.lastQuarantineId()
             var purged = 0
             var bytes = 0L
             val started = System.nanoTime()
@@ -329,7 +330,7 @@ class RecycleBinViewModel(
                     var processed = 0
                     var afterId = 0L
                     while (true) {
-                        val page = dao.listQuarantinePaged(afterId, PAGE)
+                        val page = dao.listQuarantinePaged(afterId, PAGE, last)
                         if (page.isEmpty()) break
                         afterId = page.last().id
                         purged += quarantine.purgeByRecords(page)

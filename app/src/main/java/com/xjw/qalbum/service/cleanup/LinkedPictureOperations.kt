@@ -4,8 +4,10 @@ import androidx.room.withTransaction
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
+import com.xjw.qalbum.fileops.BinderCallTimeoutException
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsImpl
+import com.xjw.qalbum.fileops.IFileOps
 import com.xjw.qalbum.qq.QqCachePaths
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -22,8 +24,6 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import android.os.ParcelFileDescriptor
 import android.os.Process
-import android.system.Os
-import android.system.OsConstants
 import java.io.FileOutputStream
 import com.xjw.qalbum.fileops.HeaderBatchCodec
 import com.xjw.qalbum.service.indexer.MagicBytesDetector
@@ -121,16 +121,20 @@ internal class LinkedPictureOperations(
                 item.result=PictureDeleteResult(pictures=1,files=item.records.size,selectedProcessed=item.group.selectedIds.size,bytes=item.records.sumOf { it.size })
             }
             for(item in open)if(!item.settled) {
-                val outcome=withContext(NonCancellable) { settle(item) { reconcile(it,item.records.map { r->moved.getValue(r.id) }) } }
+                val outcome=withContext(NonCancellable) { settle(item) }
                 item.result=PictureDeleteResult(files=outcome,skipped=if(outcome==0)1 else 0,partial=if(outcome>0)1 else 0)
             }
             then(complete)
             return items
+        } catch(e:BinderCallTimeoutException) {
+            // 特权进程可能还在动这些文件，这时看到的状态不作数：日志留着，下次操作前或启动时再对账
+            for(item in items)item.settled=true
+            throw e
         } finally {
             withContext(NonCancellable) {
                 for(item in items)if(item.records.isNotEmpty() && !item.settled) {
                     val pending=cleanup.getQuarantineById(item.records.first().id)
-                    if(pending?.state=="pending")runCatching { settle(item) { reconcile(it) } }
+                    if(pending?.state=="pending")runCatching { settle(item) }
                 }
             }
             for(item in claimed)release(item.rows.map { it.id })
@@ -138,7 +142,7 @@ internal class LinkedPictureOperations(
     }
 
     /** 中断 / 部分失败的组按日志对账：留在回收站的文件带上缩略图，整组回滚时删掉已生成的缩略图 */
-    private suspend fun settle(item:Item, reconcile:suspend (List<QuarantineEntity>)->Int):Int {
+    private suspend fun settle(item:Item):Int {
         val outcome=reconcile(item.records.map { it.copy(thumbnailPath=item.thumbnail) })
         item.settled=true
         val thumb=item.thumbnail
@@ -165,8 +169,8 @@ internal class LinkedPictureOperations(
 
     /**
      * 改名移不进回收站的（Shizuku 去不掉回收站目录的配额标记，跨应用改名被拒）复制过去：几个文件同时复制、各自落盘，
-     * 原文件一批核对没变后再一批删除（删除时特权进程再核对一次）。复制期间原文件变了的删掉副本、整组回滚；
-     * 删不掉的保留副本，交给日志对账。比逐个文件先核对、复制、再核对、删除少了四次特权调用。
+     * 原文件一批核对没变后再一批删除（删除时特权进程再核对一次）。复制期间原文件变了、或者删不掉的，
+     * 副本作废、整组回滚。比逐个文件先核对、复制、再核对、删除少了四次特权调用。
      */
     private suspend fun copyAll(records:List<QuarantineEntity>, mtimes:Map<String,Long>):List<Boolean> {
         val copied=chunks(records.size,1,background) { page->page.map { copyOne(records[it],mtimes[records[it].originalPath]) } }
@@ -188,9 +192,10 @@ internal class LinkedPictureOperations(
         try {
             val input=bound.callWithTimeout(onAbandoned={ it?.close() }) { it.openRead(record.originalPath) }?:return false
             ParcelFileDescriptor.AutoCloseInputStream(input).use { stream ->
-                val fd=Os.open(dest.path,OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY,0x180)
+                // 不拿 Os.open 的描述符包输出流：关流时不会关掉它，删掉的文件一直占着空间
+                if(!dest.createNewFile())return false
                 created=true
-                FileOutputStream(fd).use { out ->
+                FileOutputStream(dest).use { out ->
                     // 内核里直接复制（sendfile），不支持时从停下的位置接着普通读写
                     val channel=stream.channel
                     var position=0L
@@ -275,9 +280,10 @@ internal class LinkedPictureOperations(
             for(i in claimed) {
                 val group=groups[i]
                 if(group.any { sources[it.id]?.size!=it.size })continue
-                val occupied=group.filter { targets.getValue(it.id).startsWith("S|") || it.originalPath in indexed }
-                // 原位置读不出状态：先不动
-                if(group.any { it !in occupied && targets.getValue(it.id)!="M" })continue
+                // 只看磁盘：库里的行可能是 QQ 又下载过、后来又没了的，当成有文件会把回收站里唯一的一份删掉
+                val occupied=group.filter { targets.getValue(it.id).startsWith("S|") }
+                // 原位置读不出状态，或者那里的图正在移动：先不动
+                if(group.any { it !in occupied && (targets.getValue(it.id)!="M" || indexed[it.originalPath]?.status.orEmpty().endsWith("_pending")) })continue
                 if(occupied.isNotEmpty() && !keepExisting) { results[i]=RestoreResult(RestoreOutcome.OCCUPIED);continue }
                 plans+=RestorePlan(i,group.filter { it !in occupied },occupied)
             }
@@ -285,7 +291,10 @@ internal class LinkedPictureOperations(
             val moved=HashMap<Long,Boolean>()
             if(moving.isNotEmpty()) {
                 db.withTransaction {
-                    for(page in moving.chunked(SQL_CHUNK))check(cleanup.markQuarantineRestoringBatch(page.map { it.id })==page.size)
+                    for(page in moving.chunked(SQL_CHUNK)) {
+                        images.releaseStalePaths(page.map { it.originalPath })
+                        check(cleanup.markQuarantineRestoringBatch(page.map { it.id })==page.size)
+                    }
                     for(record in moving)check(images.markRestorePending(record.imageId,record.originalPath)==1)
                 }
                 val stamps=moving.map { sources.getValue(it.id)!!.stamp }
@@ -357,7 +366,7 @@ internal class LinkedPictureOperations(
     }
 
     /** 未完成的移动优先整组回滚；回滚受阻的已移动文件留在回收站，绝不删除它们。 */
-    private suspend fun reconcile(records:List<QuarantineEntity>, knownMoved:List<Boolean>?=null):Int {
+    private suspend fun reconcile(records:List<QuarantineEntity>):Int {
         val pending=records.filter { cleanup.getQuarantineById(it.id)?.state=="pending" }
         if(pending.isEmpty())return 0
         val original=rawStats(pending.map { it.originalPath })
@@ -370,22 +379,29 @@ internal class LinkedPictureOperations(
             return pending.size
         }
         val moved=pending.indices.filter { original[it]=="M" && destinations[it]?.size==pending[it].size }
-        val restored=if(moved.isNotEmpty())move(moved.map { pending[it].quarantinePath },moved.map { pending[it].originalPath },moved.map { destinations[it]!!.stamp })else emptyList()
-        val rolledBack=moved.filterIndexed { i,_->restored[i] }.toSet()
+        if(moved.isNotEmpty())move(moved.map { pending[it].quarantinePath },moved.map { pending[it].originalPath },moved.map { destinations[it]!!.stamp })
         val afterOriginal=rawStats(pending.map { it.originalPath })
-        val quarantineRaw=rawStats(pending.map { it.quarantinePath })
-        val afterQuarantine=quarantineRaw.map { state(it) }
+        var trash=rawStats(pending.map { it.quarantinePath })
+        // 复制途中停下的：原文件还是登记时那个，或者副本不完整，副本作废
+        val copies=pending.indices.filter { i->
+            val source=state(afterOriginal[i])
+            val copy=state(trash[i])
+            source!=null && copy!=null && (source.stamp==pending[i].sourceStamp || copy.size!=pending[i].size)
+        }
+        if(copies.isNotEmpty()) {
+            delete(copies.map { pending[it].quarantinePath },copies.map { state(trash[it])!!.stamp })
+            trash=rawStats(pending.map { it.quarantinePath })
+        }
         var held=0
         db.withTransaction {
             for(i in pending.indices) {
                 val record=pending[i]
-                if(afterQuarantine[i]?.size==record.size) {
+                if(state(trash[i])?.size==record.size) {
                     // 原路径可能已由 QQ 重新下载：保留老文件，不用“原路径存在”作为删副本的理由。
                     images.finalizeQuarantine(listOf(record.imageId))
                     cleanup.markQuarantineReady(record.id,record.thumbnailPath)
                     held++
-                } else if(afterOriginal[i].startsWith("S|") && quarantineRaw[i]=="M" &&
-                    (i in rolledBack || state(afterOriginal[i])?.stamp==record.sourceStamp || knownMoved?.getOrNull(records.indexOfFirst { it.id==record.id })==false)) {
+                } else if(afterOriginal[i].startsWith("S|") && trash[i]=="M") {
                     images.rollbackQuarantinePending(listOf(record.imageId))
                     cleanup.deleteQuarantine(record.id)
                 }
@@ -489,13 +505,16 @@ internal class LinkedPictureOperations(
     private suspend fun states(paths:List<String>):List<State?> = rawStats(paths).map { state(it) }
     private fun state(raw:String):State? { val p=raw.split('|');return if(p.size==4&&p[0]=="S")State(p[1].toLong(),p[2].toLong(),p[3])else null }
     private suspend fun move(sources:List<String>,targets:List<String>,stamps:List<String>):List<Boolean> = chunks(sources.size,100) { page ->
-        bound.callWithTimeout { ops->ops.moveFilesChecked(page.map { sources[it] }.toTypedArray(),page.map { targets[it] }.toTypedArray(),page.map { stamps[it] }.toTypedArray()) }
+        mutate { ops->ops.moveFilesChecked(page.map { sources[it] }.toTypedArray(),page.map { targets[it] }.toTypedArray(),page.map { stamps[it] }.toTypedArray()) }
             .also { check(it.size==page.size) }.toList()
     }
     private suspend fun delete(paths:List<String>,stamps:List<String>):List<Boolean> = chunks(paths.size,100) { page ->
-        bound.callWithTimeout { ops->ops.deleteFilesChecked(page.map { paths[it] }.toTypedArray(),page.map { stamps[it] }.toTypedArray()) }
+        mutate { ops->ops.deleteFilesChecked(page.map { paths[it] }.toTypedArray(),page.map { stamps[it] }.toTypedArray()) }
             .also { check(it.size==page.size) }.toList()
     }
+
+    /** 移动、删除交给特权进程后就等它做完：中途停止时它不会停，按还在变的文件对账会弄丢图 */
+    private suspend fun <T> mutate(call:(IFileOps)->T):T = withContext(NonCancellable) { bound.callWithTimeout(block=call) }
 
     /**
      * 分块的特权批量调用，几块同时进行：特权进程的 binder 线程池并行处理，每个文件的存储往返互相重叠。

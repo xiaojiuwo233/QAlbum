@@ -18,6 +18,7 @@ import com.xjw.qalbum.ui.gallery.sizeBucketSection
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +66,13 @@ class RecycleBinQueryTest {
 
         // 一组里的各个版本，大的在前
         assertEquals(listOf("chatraw", "chatimg", "chatthumb"), db.cleanupDao().trashUnits(RecycleBinSql.trashMembers(old.group!!)).map { it.image.sourceType })
+
+        // 清空只清到确认时最后一条，之后才移入的留着
+        val last = db.cleanupDao().lastQuarantineId()
+        val before = db.cleanupDao().listQuarantinePaged(0, 100, last)
+        val later = trashGroup("旧图片", now, "chatraw" to 1_000L)
+        assertEquals(before, db.cleanupDao().listQuarantinePaged(0, 100, last))
+        assertTrue(db.cleanupDao().listQuarantinePaged(0, 100).any { it.imageId == later.rep })
     }
 
     @Test

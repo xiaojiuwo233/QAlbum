@@ -24,11 +24,15 @@ interface CleanupDao {
     @Query("SELECT COUNT(DISTINCT COALESCE(group_id,'legacy:'||id)) FROM quarantine WHERE state='ready'")
     suspend fun countQuarantine(): Int
 
+    /** 最后一条回收站记录的 id：清空时只清到这里，之后才移入的不算 */
+    @Query("SELECT COALESCE(MAX(id), 0) FROM quarantine")
+    suspend fun lastQuarantineId(): Long
+
     /** keyset 分页遍历（一键清理逐页 purge，避免全量装载）；purge 删行后旧 id ≤ afterId 自然出后续页。 */
-    @Query("""SELECT q.* FROM quarantine q WHERE q.state='ready' AND q.id>:afterId
+    @Query("""SELECT q.* FROM quarantine q WHERE q.state='ready' AND q.id>:afterId AND q.id<=:upTo
         AND (q.group_id IS NULL OR q.id=(SELECT MIN(s.id) FROM quarantine s WHERE s.group_id=q.group_id AND s.state='ready'))
         ORDER BY q.id LIMIT :limit""")
-    suspend fun listQuarantinePaged(afterId: Long, limit: Int): List<QuarantineEntity>
+    suspend fun listQuarantinePaged(afterId: Long, limit: Int, upTo: Long = Long.MAX_VALUE): List<QuarantineEntity>
 
     /**
      * 已过期回收站记录（expires_at ≤ now），keyset 分页：过期自动清理逐页取出后走

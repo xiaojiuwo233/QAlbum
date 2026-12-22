@@ -392,7 +392,8 @@ class OriginalCompressor(
         var afterId = 0L
         var purged = 0
         while (true) {
-            val page = backups.listReady(afterId, PURGE_CHUNK)
+        val last = backups.lastId()
+            val page = backups.listReady(afterId, PURGE_CHUNK, last)
             if (page.isEmpty()) break
             afterId = page.last().id
             purged += purge(page)

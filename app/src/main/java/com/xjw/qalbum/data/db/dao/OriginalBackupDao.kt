@@ -41,8 +41,12 @@ interface OriginalBackupDao {
     @Query("SELECT * FROM original_backups WHERE state <> 'ready' AND id > :afterId ORDER BY id LIMIT :limit")
     suspend fun listUnfinished(afterId: Long, limit: Int): List<OriginalBackupEntity>
 
-    @Query("SELECT * FROM original_backups WHERE state = 'ready' AND backup_path IS NOT NULL AND id > :afterId ORDER BY id LIMIT :limit")
-    suspend fun listReady(afterId: Long, limit: Int): List<OriginalBackupEntity>
+    /** 最后一条记录的 id：删除全部原图时只删到这里，之后才压缩的不算 */
+    @Query("SELECT COALESCE(MAX(id), 0) FROM original_backups")
+    suspend fun lastId(): Long
+
+    @Query("SELECT * FROM original_backups WHERE state = 'ready' AND backup_path IS NOT NULL AND id > :afterId AND id <= :upTo ORDER BY id LIMIT :limit")
+    suspend fun listReady(afterId: Long, limit: Int, upTo: Long = Long.MAX_VALUE): List<OriginalBackupEntity>
 
     @Query("""SELECT * FROM original_backups WHERE state = 'ready' AND backup_path IS NOT NULL
         AND expires_at <= :now AND id > :afterId ORDER BY id LIMIT :limit""")
