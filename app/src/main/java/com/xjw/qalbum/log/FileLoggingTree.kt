@@ -1,6 +1,5 @@
 package com.xjw.qalbum.log
 
-import android.util.Log
 import timber.log.Timber
 
 /**
@@ -12,7 +11,7 @@ import timber.log.Timber
  */
 class FileLoggingTree : Timber.Tree() {
     override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-        val full = if (t != null) "$message\n${Log.getStackTraceString(t)}" else message
-        AppLog.log(priority, tag, full)
+        // 异常的堆栈 Timber 已经拼进 message
+        AppLog.log(priority, tag, message)
     }
 }
