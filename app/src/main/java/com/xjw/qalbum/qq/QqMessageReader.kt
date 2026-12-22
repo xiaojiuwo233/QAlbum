@@ -95,8 +95,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase, private val
                     val middle = ids.size / 2
                     val left = readRows(ids.subList(0, middle))
                     val right = readRows(ids.subList(middle, ids.size))
-                    Batch(left.rows + right.rows, left.skipped + right.skipped,
-                        left.unreadable + right.unreadable, left.incomplete || right.incomplete)
+                    Batch(left.rows + right.rows, left.skipped + right.skipped, left.unreadable + right.unreadable)
                 }
             }
         }
@@ -104,7 +103,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase, private val
         suspend fun consumeIds(ids: List<Long>) {
             val batch = readRows(ids.sorted())
             stats = QqMessageReadStats(stats.inspected + ids.size, stats.skipped + batch.skipped,
-                stats.unreadable + batch.unreadable, stats.incompleteTable || batch.incomplete, maxOf(stats.maxRowid, ids.max()))
+                stats.unreadable + batch.unreadable, stats.incompleteTable, maxOf(stats.maxRowid, ids.max()))
             consume(batch.rows, stats)
         }
 
@@ -218,7 +217,6 @@ internal class QqMessageReader(private val database: SQLiteDatabase, private val
         val rows: List<QqMessageRecord> = emptyList(),
         val skipped: Int = 0,
         val unreadable: Int = 0,
-        val incomplete: Boolean = false,
     )
 
     private companion object {

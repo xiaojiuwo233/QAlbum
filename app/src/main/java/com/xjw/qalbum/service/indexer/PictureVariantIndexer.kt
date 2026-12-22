@@ -44,7 +44,7 @@ class PictureVariantIndexer(
                 ?.takeIf { it > 0 } ?: DEFAULT_CHECKPOINT_PAGES
             sql.quietTransaction { sql.pragma("wal_autocheckpoint = $BULK_CHECKPOINT_PAGES") }
             try {
-                val keyed = if (indexed < KEYS_VERSION) writeKeys(dao, sql, aliasOnly = indexed >= 1) else null
+                val keyed = writeKeys(dao, sql, aliasOnly = indexed >= 1)
                 val keysDone = System.currentTimeMillis()
                 recompute(dao, sql)
                 // 先标脏（关联触发器停下），再分段补关联：大库上一个事务要占住写锁好几分钟
@@ -52,9 +52,8 @@ class PictureVariantIndexer(
                 db.qqSourceDao().reconcileLinks()
                 val done = System.currentTimeMillis()
                 Timber.i(
-                    "Picture families indexed (v%d) in %d ms: keys %s, recompute %d ms",
-                    VERSION, done - started, keyed?.let { "$it files / ${keysDone - started} ms" } ?: "unchanged",
-                    done - keysDone,
+                    "Picture families indexed (v%d) in %d ms: keys %d files / %d ms, recompute %d ms",
+                    VERSION, done - started, keyed, keysDone - started, done - keysDone,
                 )
             } finally {
                 sql.quietTransaction { sql.pragma("wal_autocheckpoint = $checkpoint") }
@@ -127,8 +126,6 @@ class PictureVariantIndexer(
     private companion object {
         /** 回填版本：3 起 .jpg 缓存参与合并，并继承已有来源；4 起 .png / .gif 等别名后缀也一样（0.3.5）。 */
         const val VERSION = 4
-        /** 家族键规则版本；规则变化时改它，启动时会重新写键 */
-        const val KEYS_VERSION = 4
         const val KEY_PAGE = 5_000
         const val RECOMPUTE_SPAN = 20_000L
         /** 回填期间 WAL 累积到约 40MB 才自动回写 */

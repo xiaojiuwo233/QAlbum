@@ -10,5 +10,4 @@ data class FileInfo(
     val name: String,
     val size: Long,
     val lastModified: Long,
-    val isDirectory: Boolean,
 )

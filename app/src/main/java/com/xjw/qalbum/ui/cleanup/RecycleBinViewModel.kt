@@ -66,7 +66,7 @@ import kotlin.math.ceil
 enum class BinContent { DELETED, ORIGINALS }
 
 /** 按删除原因筛选的一项：同一类原因合成一个（如「手动删除」），[reasons] 是库里记的原文 */
-data class ReasonFilter(val label: String, val reasons: List<String>, val count: Int, val bytes: Long)
+data class ReasonFilter(val label: String, val reasons: List<String>, val count: Int)
 
 /**
  * 回收站页：移入回收站的图（同一次删除的同一张图的各版本算一组，组里最大的文件代表）与压缩前的原图。
@@ -115,7 +115,7 @@ class RecycleBinViewModel(
         .throttle()
         .map { rows ->
             rows.groupBy { trashReasonLabel(it.reason) }
-                .map { (label, list) -> ReasonFilter(label, list.map { it.reason }, list.sumOf { it.count }, list.sumOf { it.bytes }) }
+                .map { (label, list) -> ReasonFilter(label, list.map { it.reason }, list.sumOf { it.count }) }
                 .sortedByDescending { it.count }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

@@ -36,8 +36,6 @@ fun SearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    onSearch: (() -> Unit)? = null,
-    leading: (@Composable () -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
 ) {
     val focusManager = LocalFocusManager.current
@@ -50,7 +48,7 @@ fun SearchField(
         singleLine = true,
         shape = CircleShape,
         placeholder = { Text(placeholder) },
-        leadingIcon = leading ?: { Icon(Icons.Outlined.Search, contentDescription = null) },
+        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
         trailingIcon = {
             AnimatedVisibility(visible = value.isNotEmpty(), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                 IconButton(onClick = { onValueChange("") }, shapes = IconButtonDefaults.shapes()) {
@@ -59,10 +57,7 @@ fun SearchField(
             }
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = {
-            onSearch?.invoke()
-            focusManager.clearFocus()
-        }),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = containerColor,
             unfocusedContainerColor = containerColor,

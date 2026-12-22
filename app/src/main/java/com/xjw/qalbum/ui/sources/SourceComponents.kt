@@ -92,12 +92,12 @@ internal fun SourceAvatar(name: String, key: String, group: Boolean, size: Dp = 
 
 /** 占用比例条：首次出现时从 0 平滑增长到目标比例 */
 @Composable
-internal fun ShareBar(fraction: Float, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
+internal fun ShareBar(fraction: Float) {
     val progress = remember { Animatable(0f) }
     val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
     LaunchedEffect(fraction) { progress.animateTo(fraction.coerceIn(0f, 1f), spec) }
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(4.dp)
             .clip(CircleShape)
@@ -108,7 +108,7 @@ internal fun ShareBar(fraction: Float, modifier: Modifier = Modifier, color: Col
                 .fillMaxHeight()
                 .fillMaxWidth(progress.value.coerceIn(0.012f, 1f))
                 .clip(CircleShape)
-                .background(color),
+                .background(MaterialTheme.colorScheme.primary),
         )
     }
 }

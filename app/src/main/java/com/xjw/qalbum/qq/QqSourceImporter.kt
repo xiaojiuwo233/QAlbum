@@ -180,7 +180,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
         keepingClean {
             conversationNames.forEach { (key, name) -> if (dao.updateConversationName(account.key, key, name) > 0) renamed += 0 to key }
             senderNames.forEach { (key, name) -> if (dao.updateSenderName(account.key, key, name) > 0) renamed += 1 to key }
-            dao.putAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis(), dao.originCount(account.key)))
+            dao.putAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis()))
         }
         onProgress(processed, 0)
         // 诊断：图片段字段分布（只有字段号与小数值），用来核对表情子类型等字段

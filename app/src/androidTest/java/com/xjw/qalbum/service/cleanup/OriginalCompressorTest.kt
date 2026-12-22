@@ -132,7 +132,7 @@ class OriginalCompressorTest {
         assertNull(db.originalBackupDao().getByImageId(id))
         assertTrue(prepared.file.isFile)
         assertEquals(1024 to 768, prepared.width to prepared.height)
-        assertTrue(prepared.savedRatio > 0.5f)
+        assertTrue(prepared.savedBytes > image.size / 2)
 
         val outcome = compressor.apply(listOf(prepared))
         assertEquals(OriginalCompressor.Outcome(compressed = 1, savedBytes = prepared.savedBytes), outcome)

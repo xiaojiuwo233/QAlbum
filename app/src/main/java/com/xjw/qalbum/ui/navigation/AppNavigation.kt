@@ -396,7 +396,7 @@ fun AppNavigation() {
                 ShortNavigationBar(
                     modifier = Modifier.onSizeChanged { bottomBarHeight = with(density) { it.height.toDp() } },
                 ) {
-                    NavDestination.bottomBarEntries.forEach { dest ->
+                    NavDestination.entries.forEach { dest ->
                         val selected = dest == currentDestination
                         ShortNavigationBarItem(
                             selected = selected,
@@ -465,7 +465,7 @@ private const val AGREEMENT_UPDATE_ROUTE = "agreement-update"
 private fun SourceBrowseTarget.route(): String = "$QQ_SOURCES_ROUTE/${kind.arg}/$key"
 
 /** 底部导航栏对应的一级路由集合 */
-private val bottomBarRoutes: Set<String> = NavDestination.bottomBarEntries.map { it.route }.toSet()
+private val bottomBarRoutes: Set<String> = NavDestination.entries.map { it.route }.toSet()
 
 /** 设置域路由（首页 + 各二级页），用于识别容器变换转场 */
 private val settingsRoutes: Set<String> =

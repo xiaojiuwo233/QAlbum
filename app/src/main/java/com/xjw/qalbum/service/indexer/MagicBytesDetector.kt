@@ -1,6 +1,5 @@
 package com.xjw.qalbum.service.indexer
 
-import java.io.InputStream
 
 /**
  * 通过文件头 magic bytes 识别图片类型
@@ -23,14 +22,6 @@ object MagicBytesDetector {
         AVIF("image/avif", false),      // 系统解码需 API 31+，低版本设备解码失败不代表文件损坏
         AVIF_ANIM("image/avif", true),  // avis brand：AVIF 图像序列（动图）
         BMP("image/bmp", false),
-    }
-
-    /** 读取流前 32 字节做识别（含 ftyp 兼容 brand 窗口）；调用方需自行关闭流 */
-    fun detect(stream: InputStream): ImageType? {
-        val header = ByteArray(32)
-        val read = stream.read(header)
-        if (read < 4) return null
-        return detect(header, read)
     }
 
     /** 对字节数组做识别 */

@@ -10,7 +10,6 @@ import com.xjw.qalbum.analytics.chatRead
 import com.xjw.qalbum.analytics.deleted
 import com.xjw.qalbum.analytics.elapsedMs
 import com.xjw.qalbum.data.db.AppDatabase
-import com.xjw.qalbum.data.db.QqSourceStatsSql
 import com.xjw.qalbum.data.db.StatsCache
 import com.xjw.qalbum.data.db.StatsCache.Companion.holding
 import com.xjw.qalbum.data.db.dao.QqContent
@@ -160,8 +159,8 @@ class QqSourceRepository(
     }
 
     /** 读取并等它结束（后台定时读取用）；已经在读时直接返回 */
-    suspend fun refreshAndWait(full: Boolean = false) {
-        refresh(full, automatic = true)?.join()
+    suspend fun refreshAndWait() {
+        refresh(automatic = true)?.join()
     }
 
     /**

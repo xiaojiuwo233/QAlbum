@@ -297,10 +297,10 @@ private fun SeedSwatch(
 
 /** 自选颜色的入口：彩虹色块 */
 @Composable
-private fun CustomSwatch(onClick: () -> Unit, size: Dp = 52.dp) {
+private fun CustomSwatch(onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(size)
+            .size(52.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .semantics {

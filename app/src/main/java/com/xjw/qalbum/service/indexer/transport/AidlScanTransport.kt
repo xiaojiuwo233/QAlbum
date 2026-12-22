@@ -50,9 +50,9 @@ class AidlScanTransport(
                     parseFileEntry(dir, entry)?.let(files::add)
                 }
                 DirListing(dir, files)
-            } catch (e: DirectoryReadException) {
+            } catch (_: DirectoryReadException) {
                 // 读到一半没了权限也整个目录算读不了：半截名单会把没列到的图标成 missing
-                DirListing(dir, null, e.errno)
+                DirListing(dir, null)
             }
             emit(listing)
         }
@@ -131,7 +131,6 @@ class AidlScanTransport(
             name = name,
             size = size,
             lastModified = mtime,
-            isDirectory = false,
         )
     }
 

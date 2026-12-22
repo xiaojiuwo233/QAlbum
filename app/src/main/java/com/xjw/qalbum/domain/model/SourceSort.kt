@@ -7,9 +7,6 @@ enum class SourceSort(val label: String, val byDate: Boolean, val descending: Bo
     SIZE_DESC("最大优先", byDate = false, descending = true),
     SIZE_ASC("最小优先", byDate = false, descending = false);
 
-    fun with(byDate: Boolean = this.byDate, descending: Boolean = this.descending): SourceSort =
-        entries.first { it.byDate == byDate && it.descending == descending }
-
     companion object {
         fun fromName(name: String?): SourceSort = entries.firstOrNull { it.name == name } ?: DATE_DESC
     }

@@ -53,7 +53,6 @@ class ImageDetailViewModel(
      * （不会销毁文件），此闸避免的是双 toast / 双次跳页等 UX 层混乱。
      */
     private val _operationBusy = MutableStateFlow(false)
-    val operationBusy: StateFlow<Boolean> = _operationBusy.asStateFlow()
     /** 从归档页打开：只在归档的图里左右滑动 */
     private var archiveOnly = false
     private var sort: GallerySort = GallerySort.DATE_DESC

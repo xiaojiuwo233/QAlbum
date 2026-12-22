@@ -36,8 +36,6 @@ class QqCachePathsTest {
             assertNotNull(family)
             QqCachePaths.relativePaths(md5).forEach { assertEquals(it, family, QqCachePaths.familyKey("$root/$it")) }
             assertEquals(family, QqCachePaths.md5Family(md5.uppercase()))
-            // 由家族键推回的 chatimg 路径就是这张图的预览图
-            assertEquals("$root/" + QqCachePaths.relativePaths(md5).first(), QqCachePaths.familyPath(root, family!!))
         }
         assertNull(QqCachePaths.md5Family("not-a-md5"))
         assertNull(QqCachePaths.md5Family("g".repeat(32)))

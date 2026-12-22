@@ -18,7 +18,6 @@ enum class NavDestination(
     @StringRes val labelRes: Int,
     val outlinedIcon: ImageVector,
     val filledIcon: ImageVector,
-    val showInBottomBar: Boolean = true,
 ) {
     Dashboard(
         route = "dashboard",
@@ -46,8 +45,6 @@ enum class NavDestination(
     );
 
     companion object {
-        val bottomBarEntries: List<NavDestination> = entries.filter { it.showInBottomBar }
-
         fun fromRoute(route: String?): NavDestination =
             entries.firstOrNull { it.route == route } ?: Dashboard
     }

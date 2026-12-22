@@ -244,19 +244,6 @@ object QqSourceStatsSql {
         db.execSQL("DROP TABLE temp.qq_sender_cards")
     }
 
-    /** 重建第 1、2 步一次做完（测试与小库用；仓库里由 QqSourceStatsBuilder 分段执行）：补齐分类、刷新名称、群名片与搜索文本 */
-    fun rebuildNames(db: SupportSQLiteDatabase) {
-        db.execSQL(ENSURE_CACHE_ROW)
-        val existing = db.long("SELECT COALESCE(MAX(id), 0) FROM qq_source_facets")
-        FacetKind.entries.forEach { kind ->
-            insertFacets(db, kind, "", null)
-            refreshFacets(db, kind, 0, existing)
-        }
-        db.execSQL("DELETE FROM qq_source_members")
-        mergeMembers(db, 0, db.long("SELECT COALESCE(MAX(rowid), 0) FROM qq_origins"))
-        updateSenderSearchText(db, touchedOnly = false)
-    }
-
     /** 关联表涉及的图片 id 范围（第 3 步的进度按它算） */
     const val LINKED_IMAGE_RANGE = "SELECT COALESCE(MIN(image_id), 0), COALESCE(MAX(image_id), 0) FROM image_qq_origins"
 

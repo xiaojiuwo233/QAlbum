@@ -19,7 +19,6 @@ import com.xjw.qalbum.qq.QqSentPreviewLinker
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.service.cleanup.rules.RuleSql
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,27 +141,22 @@ class CleanupRuleQueryTest {
 
         val range = CleanupRule.TimeRange(now - 4 * 365 * day, now - 2 * 365 * day, "那段时间")
         assertEquals(setOf(oldRep), ids(range))
-        val days = db.cleanupRuleDao().observeDays(RuleSql.days(range.where(0, now), range.scope)).first()
+        val days = db.cleanupRuleDao().days(RuleSql.days(range.where(0, now), range.scope))
         assertEquals(computeDateBucket(now - 3 * 365 * day), days.single().bucketKey)
         assertEquals(2 * mb + 320_000, days.single().bytes)
     }
 
     @Test
-    fun pagingByIdAndDayRangeSelection() = runBlocking {
+    fun timelineOrderAndDayRangeSelection() = runBlocking {
         val thumbs = (1..5).map { insert(family()[2], "chatthumb", "thumbnail_trash", 10_000L * it, age = 40 + it) }
         val part = CleanupRule.Thumbnails.where(30, now)
         val dao = db.cleanupRuleDao()
-        val first = dao.ids(RuleSql.idsAfter(part, 0, 2))
-        val second = dao.ids(RuleSql.idsAfter(part, first.last(), 2))
-        val third = dao.ids(RuleSql.idsAfter(part, second.last(), 2))
-        assertEquals(thumbs, first + second + third)
-
         // 时间线顺序：新的在前
         val page = db.query(RuleSql.page(part, RuleScope.FILE)).use { c -> buildList { while (c.moveToNext()) add(c.getLong(c.getColumnIndexOrThrow("id"))) } }
         assertEquals(thumbs, page)
         val dayStart = now - 43 * day
         assertEquals(listOf(thumbs[2]), dao.ids(RuleSql.idsBetween(part, dayStart, dayStart + 1)))
-        assertEquals(5, dao.observeBuckets(RuleSql.buckets(part)).first().sumOf { it.count })
+        assertEquals(5, dao.buckets(RuleSql.buckets(part)).sumOf { it.count })
     }
 
     @Test
@@ -307,7 +301,7 @@ class CleanupRuleQueryTest {
     }
 
     private suspend fun ids(rule: CleanupRule, option: Int = rule.defaultOption): Set<Long> =
-        db.cleanupRuleDao().ids(RuleSql.idsAfter(rule.where(option, now), 0, 1_000)).toSet()
+        db.cleanupRuleDao().ids(RuleSql.ids(rule.where(option, now))).toSet()
 
     private suspend fun stats(rule: CleanupRule, option: Int = rule.defaultOption): RuleStats =
         db.cleanupRuleDao().stats(RuleSql.stats(rule.where(option, now), rule.scope))

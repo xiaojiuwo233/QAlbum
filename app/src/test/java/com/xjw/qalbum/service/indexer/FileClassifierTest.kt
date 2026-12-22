@@ -16,7 +16,6 @@ class FileClassifierTest {
         name = name,
         size = size,
         lastModified = mtime,
-        isDirectory = false,
     )
 
     private fun row(
@@ -42,7 +41,6 @@ class FileClassifierTest {
         val rows = listOf(row("Cache_a", 1, status = "archived"), row("Cache_b", 2, status = "archived"))
         val r = FileClassifier.classify(listOf(file("Cache_b")), rows)
         assertEquals(listOf(1L), r.missingIds)
-        assertEquals(1, r.unchangedCount)
         assertTrue(r.newFiles.isEmpty() && r.changedFiles.isEmpty() && r.reviveIds.isEmpty())
     }
 
@@ -66,9 +64,8 @@ class FileClassifierTest {
     }
 
     @Test
-    fun `完全未变化的文件只计数,不产生任何写操作`() {
+    fun `完全未变化的文件不产生任何写操作`() {
         val r = FileClassifier.classify(listOf(file("Cache_a")), listOf(row("Cache_a", 1)))
-        assertEquals(1, r.unchangedCount)
         assertTrue(r.newFiles.isEmpty())
         assertTrue(r.changedFiles.isEmpty())
         assertTrue(r.reviveIds.isEmpty())

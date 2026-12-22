@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -186,7 +185,6 @@ internal fun RadioOptionItem(
     title: String,
     subtitle: String?,
     onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
 ) {
     SegmentedListItem(
         position = position,
@@ -195,12 +193,11 @@ internal fun RadioOptionItem(
         leading = { RadioButton(selected = selected, onClick = null) },
         headline = { Text(title) },
         supporting = subtitle?.let { { Text(it) } },
-        trailing = trailing,
     )
 }
 
 /** 状态的语气：决定图标与颜色 */
-internal enum class StatusTone { GOOD, WARNING, ERROR, NEUTRAL, BUSY }
+internal enum class StatusTone { GOOD, WARNING, ERROR, BUSY }
 
 /** 状态行：前面一个带色调的状态图标，后面可放一个操作按钮 */
 @Composable
@@ -217,7 +214,7 @@ internal fun StatusItem(
         StatusTone.GOOD -> colors.primaryContainer to colors.onPrimaryContainer
         StatusTone.WARNING -> colors.tertiaryContainer to colors.onTertiaryContainer
         StatusTone.ERROR -> colors.errorContainer to colors.onErrorContainer
-        StatusTone.NEUTRAL, StatusTone.BUSY -> colors.surfaceContainerHighest to colors.onSurfaceVariant
+        StatusTone.BUSY -> colors.surfaceContainerHighest to colors.onSurfaceVariant
     }
     SegmentedListItem(
         position = position,
@@ -229,8 +226,7 @@ internal fun StatusItem(
                     when (tone) {
                         StatusTone.GOOD -> Icons.Outlined.CheckCircle
                         StatusTone.WARNING -> Icons.Outlined.WarningAmber
-                        StatusTone.ERROR -> Icons.Outlined.ErrorOutline
-                        else -> Icons.Outlined.Info
+                        else -> Icons.Outlined.ErrorOutline
                     },
                     containerColor = container,
                     contentColor = content,

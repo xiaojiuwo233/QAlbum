@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FloatingToolbarColors
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -32,7 +31,6 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
@@ -52,10 +50,6 @@ fun SelectionTopBar(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     unit: String = "张",
-    colors: TopAppBarColors = TopAppBarDefaults.topAppBarColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-    ),
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     TopAppBar(
@@ -78,7 +72,10 @@ fun SelectionTopBar(
             }
         },
         actions = actions,
-        colors = colors,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
     )
 }
 
@@ -90,8 +87,6 @@ fun SelectionTopBar(
 fun FloatingActionToolbar(
     visible: Boolean,
     modifier: Modifier = Modifier,
-    colors: FloatingToolbarColors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-    applyNavigationBarPadding: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -106,9 +101,9 @@ fun FloatingActionToolbar(
     ) {
         HorizontalFloatingToolbar(
             expanded = true,
-            colors = colors,
+            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
             modifier = Modifier
-                .then(if (applyNavigationBarPadding) Modifier.navigationBarsPadding() else Modifier)
+                .navigationBarsPadding()
                 .padding(bottom = 16.dp),
             content = content,
         )
@@ -122,7 +117,6 @@ fun ToolbarIconAction(
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    tint: Color = Color.Unspecified,
 ) {
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
@@ -130,11 +124,7 @@ fun ToolbarIconAction(
         state = rememberTooltipState(),
     ) {
         IconButton(onClick = onClick, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
-            if (tint == Color.Unspecified) {
-                Icon(icon, contentDescription = label)
-            } else {
-                Icon(icon, contentDescription = label, tint = tint)
-            }
+            Icon(icon, contentDescription = label)
         }
     }
 }

@@ -18,7 +18,7 @@ object RecycleBinSql {
     private const val BACKUPS = """FROM original_backups b CROSS JOIN images i ON i.id = b.image_id
         WHERE b.state = 'ready' AND b.backup_path IS NOT NULL"""
 
-    private const val TRASH_COLUMNS = """i.*, q.id AS q_id, q.original_path AS q_origin, q.group_id AS q_group, q.reason AS q_reason,
+    private const val TRASH_COLUMNS = """i.*, q.original_path AS q_origin, q.group_id AS q_group, q.reason AS q_reason,
         q.quarantined_at AS q_at, q.expires_at AS q_expires, q.quarantine_path AS q_file, q.thumbnail_path AS q_thumb"""
 
     private fun query(sql: String, args: List<Any>): SupportSQLiteQuery = SimpleSQLiteQuery(sql, args.toTypedArray())
@@ -55,7 +55,7 @@ object RecycleBinSql {
     )
 
     fun trashReasons(): SupportSQLiteQuery =
-        query("SELECT q.reason AS reason, COUNT(*) AS count, COALESCE(SUM(u.bytes), 0) AS bytes $TRASH GROUP BY q.reason", emptyList())
+        query("SELECT q.reason AS reason, COUNT(*) AS count $TRASH GROUP BY q.reason", emptyList())
 
     fun trashBuckets(byDate: Boolean, reasons: List<String>?): SupportSQLiteQuery = query(
         "SELECT ${if (byDate) day("q.quarantined_at") else SizeBucketSql.key("u.bytes")} AS bucketKey, COUNT(*) AS count " +

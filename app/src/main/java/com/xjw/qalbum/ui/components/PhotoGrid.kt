@@ -484,7 +484,6 @@ fun PhotoTile(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     badges: PhotoBadges = PhotoBadges(),
-    contentScale: ContentScale = ContentScale.Crop,
     showImage: Boolean = true,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
     sharedScope: SharedTransitionScope? = null,
@@ -519,7 +518,7 @@ fun PhotoTile(
             AsyncImage(
                 model = ImageRequest.Builder(context).data(model).crossfade(true).build(),
                 contentDescription = image.filename,
-                contentScale = contentScale,
+                contentScale = ContentScale.Crop,
                 // 记下解码好的小图在内存缓存里的 key：看图页拿它当占位图
                 onSuccess = { state -> state.result.memoryCacheKey?.let { TileImageKeys.put(image.id, it) } },
                 modifier = Modifier

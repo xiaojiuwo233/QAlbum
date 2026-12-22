@@ -91,13 +91,10 @@ fun sharedAxisXPopExit(slideSpec: FiniteAnimationSpec<IntOffset>, fadeSpec: Fini
  * 配合 [androidx.compose.foundation.clickable] 等使用的 [interactionSource]。
  */
 @Composable
-fun Modifier.pressScale(
-    interactionSource: InteractionSource,
-    pressedScale: Float = 0.97f,
-): Modifier {
+fun Modifier.pressScale(interactionSource: InteractionSource): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
+        targetValue = if (pressed) 0.97f else 1f,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "pressScale",
     )

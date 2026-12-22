@@ -26,8 +26,6 @@ datastore = "1.1.2"
 # 迁移目标：material3 1.5.0 stable 发布后，与 AGP 9 + compileSdk 37 一并升级并换回稳定通道 BOM；
 # 在此之前冻结本 BOM 不做顺手 bump（alpha 通道无 API/行为稳定性保证，且全局 opt-in 使受影响面不可见）
 composeBom = "2025.12.00"
-# androidx.compose.material3.adaptive 是独立 group，最新稳定 1.2.0
-adaptive = "1.2.0"
 material = "1.12.0"
 
 # Room
@@ -61,8 +59,6 @@ firebaseCrashlyticsPlugin = "3.0.8"
 junit = "4.13.2"
 androidxTestExt = "1.2.1"
 espresso = "3.7.0"
-testRunner = "1.2.0"
-testMonitor = "1.7.2"
 
 [libraries]
 # AndroidX core
@@ -82,18 +78,12 @@ androidx-compose-bom = { group = "androidx.compose", name = "compose-bom-alpha",
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
-androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
 androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 
 # Material Components for Android — 仅用于 XML 主题 Theme.Material3.* 桥接
 google-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
-# material3 / material3-window-size-class 由 compose-bom-alpha 管理版本，不显式声明
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
-androidx-compose-material3-window-size = { group = "androidx.compose.material3", name = "material3-window-size-class" }
-androidx-compose-material3-adaptive = { group = "androidx.compose.material3.adaptive", name = "adaptive", version.ref = "adaptive" }
-androidx-compose-material3-adaptive-layout = { group = "androidx.compose.material3.adaptive", name = "adaptive-layout", version.ref = "adaptive" }
-androidx-compose-material3-adaptive-navigation = { group = "androidx.compose.material3.adaptive", name = "adaptive-navigation", version.ref = "adaptive" }
 
 # Room
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
@@ -135,16 +125,12 @@ firebase-crashlytics = { group = "com.google.firebase", name = "firebase-crashly
 # 测试
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExt" }
-androidx-test-ext-junit-ktx = { group = "androidx.test.ext", name = "junit-ktx", version.ref = "androidxTestExt" }
 androidx-test-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
-androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "testRunner" }
-androidx-test-monitor = { group = "androidx.test", name = "monitor", version.ref = "testMonitor" }
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-android-library = { id = "com.android.library", version.ref = "agp" }
 androidx-room = { id = "androidx.room", version.ref = "room" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

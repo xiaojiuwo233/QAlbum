@@ -6,7 +6,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
-import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
@@ -45,8 +44,6 @@ data class QqSourceFacet(
 }
 
 data class QqSourceCounts(
-    val total: Int,
-    val totalBytes: Long,
     val shared: Int,
     val protectedCount: Int,
     val removable: Int,
@@ -61,8 +58,6 @@ data class QqArchiveCounts(
     val thumbBytes: Long,
     val shared: Int,
 )
-
-data class QqScopeStats(val count: Int, val bytes: Long)
 
 /** 全部已关联图片的汇总；[dirty] 为真表示正在等待 / 进行整体重建 */
 data class QqSourceSummary(
@@ -301,9 +296,6 @@ interface QqSourceDao {
     fun pagingScope(query: SupportSQLiteQuery): PagingSource<Int, ImageEntity>
 
     @RawQuery(observedEntities = [ImageEntity::class, QqImageContextEntity::class])
-    fun observeScopeStats(query: SupportSQLiteQuery): Flow<QqScopeStats>
-
-    @RawQuery(observedEntities = [ImageEntity::class, QqImageContextEntity::class])
     fun observeBuckets(query: SupportSQLiteQuery): Flow<List<ImageDao.BucketCountRow>>
 
     @RawQuery
@@ -462,10 +454,6 @@ interface QqSourceDao {
         GROUP BY o.conversation_key, o.sender_key ORDER BY messageTime DESC""")
     fun observeImageOrigins(imageId: Long): Flow<List<QqOriginDetails>>
 
-    /** 账号的图片来源总数（增量读取后也是全部，不只是这次新读到的） */
-    @Query("SELECT COUNT(*) FROM qq_origins WHERE account_key = :accountKey")
-    suspend fun originCount(accountKey: String): Int
-
     // ---- 读取水位（增量读取） ----
 
     @Query("SELECT * FROM qq_read_marks WHERE account_key = :accountKey")
@@ -567,11 +555,6 @@ object QqScopeSql {
         return query("SELECT i.* FROM images i WHERE $w ORDER BY ${order.sql(stacked(content, stacked))}", args)
     }
 
-    fun stats(ids: QqScopeIds, content: QqContent): SupportSQLiteQuery {
-        val (w, args) = where(ids, setOf(content))
-        return query("SELECT COUNT(*) AS count, COALESCE(SUM(i.size), 0) AS bytes FROM images i WHERE $w", args)
-    }
-
     fun dateBuckets(ids: QqScopeIds, content: QqContent, stacked: Boolean): SupportSQLiteQuery {
         val (w, args) = browse(ids, content, stacked)
         return query("SELECT i.date_bucket AS bucketKey, COUNT(*) AS count FROM images i WHERE $w GROUP BY i.date_bucket", args)
@@ -623,8 +606,7 @@ object QqScopeSql {
         val (w, whereArgs) = olderThan(where(ids, set), before)
         val (sharedSql, sharedArgs) = shared(ids)
         val removable = "(NOT $PROTECTED AND (${if (includeShared) 1 else 0} OR NOT $sharedSql))"
-        val sql = """SELECT COUNT(*) AS total, COALESCE(SUM(i.size), 0) AS totalBytes,
-            COALESCE(SUM(CASE WHEN $sharedSql THEN 1 ELSE 0 END), 0) AS shared,
+        val sql = """SELECT COALESCE(SUM(CASE WHEN $sharedSql THEN 1 ELSE 0 END), 0) AS shared,
             COALESCE(SUM(CASE WHEN $PROTECTED THEN 1 ELSE 0 END), 0) AS protectedCount,
             COALESCE(SUM(CASE WHEN $removable THEN 1 ELSE 0 END), 0) AS removable,
             COALESCE(SUM(CASE WHEN $removable THEN i.size ELSE 0 END), 0) AS removableBytes

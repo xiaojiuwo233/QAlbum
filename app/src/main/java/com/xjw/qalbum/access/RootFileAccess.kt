@@ -1,6 +1,5 @@
 package com.xjw.qalbum.access
 
-import com.topjohnwu.superuser.CallbackList
 import com.topjohnwu.superuser.Shell
 import com.topjohnwu.superuser.io.SuFile
 import com.topjohnwu.superuser.io.SuFileInputStream
@@ -8,14 +7,9 @@ import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.domain.model.FileInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.trySendBlocking
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.InputStream
-import java.util.concurrent.Executor
 
 /**
  * Root 模式文件访问实现（基于 libsu）
@@ -53,26 +47,6 @@ class RootFileAccess : FileAccessProvider {
         val q = dir.shellSingleQuote()
         Shell.cmd("test -d $q && test -r $q && test -x $q").exec().isSuccess
     }
-
-    override suspend fun canWriteDir(dir: String): Boolean = withContext(Dispatchers.IO) {
-        val f = SuFile(dir)
-        f.isDirectory && f.canWrite()
-    }
-
-    override fun listFiles(dir: String): Flow<FileInfo> = channelFlow {
-        // 一条 find+stat 批量命令逐行回调发射：SuFile 的 length()/lastModified()/isDirectory
-        // 每条目各一次 root shell 串行往返（N 文件 3N 次），大目录分钟级起；这里与 Shizuku 同构
-        val cmd = "find ${dir.shellSingleQuote()} -mindepth 1 -maxdepth 1 " +
-            "-exec stat -c '%f|%s|%Y|%n' {} + 2>/dev/null"
-        val callback = object : CallbackList<String>(Executor { it.run() }) {
-            override fun onAddElement(line: String) {
-                // 缓冲满则阻塞 gobbler 线程形成背压；collector 取消后发送失败，忽略即可
-                parseShellStatLine(line)?.let { trySendBlocking(it) }
-            }
-        }
-        // exec 阻塞至命令结束且输出收集完毕（运行在 IO dispatcher）
-        Shell.cmd(cmd).to(callback).exec()
-    }.flowOn(Dispatchers.IO)
 
     override suspend fun readFile(path: String): InputStream = withContext(Dispatchers.IO) {
         SuFileInputStream.open(SuFile(path))
@@ -122,37 +96,11 @@ class RootFileAccess : FileAccessProvider {
             name = f.name,
             size = f.length(),
             lastModified = f.lastModified(),
-            isDirectory = f.isDirectory,
         )
     }
 
     override suspend fun deleteFile(path: String): Boolean = withContext(Dispatchers.IO) {
         SuFile(path).delete()
-    }
-
-    override suspend fun deleteFiles(paths: List<String>): BooleanArray = withContext(Dispatchers.IO) {
-        if (paths.isEmpty()) return@withContext BooleanArray(0)
-        val result = BooleanArray(paths.size)
-        var base = 0
-        for (chunk in paths.chunked(SHELL_DELETE_CHUNK)) {
-            // 整批一条命令走 libsu 常驻 shell：脚本内逐项 rm 回报，避免每文件一次往返
-            val script = buildBatchDeleteScript(chunk)
-            var parsed = parseBatchResultLines(runScriptOut(script), chunk.size)
-            if (parsed == null) {
-                // 输出行数不符=结果丢失（shell 中途死亡/输出被截断），rm -f 幂等：重跑同一
-                // 脚本复核，已删的会回报成功，避免「文件已删、DB 却不标 deleted」的幽灵行
-                Timber.w("Root deleteFiles: 结果行数不符，重跑复核（chunk=${chunk.size}）")
-                parsed = parseBatchResultLines(runScriptOut(script), chunk.size)
-            }
-            // 复核仍不符：该块保持 false（保守记失败），交上层重试
-            parsed?.copyInto(result, base)
-            base += chunk.size
-        }
-        result
-    }
-
-    override suspend fun moveFile(src: String, dst: String): Boolean = withContext(Dispatchers.IO) {
-        SuFile(src).renameTo(SuFile(dst))
     }
 
     override suspend fun moveFileNoReplace(src: String, dst: String): Boolean = withContext(Dispatchers.IO) {
@@ -173,25 +121,6 @@ class RootFileAccess : FileAccessProvider {
             false
         }
     }
-
-    override suspend fun moveFiles(pairs: List<Pair<String, String>>): BooleanArray =
-        withContext(Dispatchers.IO) {
-            if (pairs.isEmpty()) return@withContext BooleanArray(0)
-            val result = BooleanArray(pairs.size)
-            var base = 0
-            for (chunk in pairs.chunked(SHELL_MOVE_CHUNK)) {
-                // 整批一条命令：同分区 mv 即 rename，秒级完成；避免每张一次 renameTo 往返
-                var parsed = parseBatchResultLines(runScriptOut(buildBatchMoveScript(chunk)), chunk.size)
-                if (parsed == null) {
-                    // mv 不幂等，结果丢失时不能重跑；用只读脚本按「源已不在且目标已在」复核
-                    Timber.w("Root moveFiles: 结果行数不符，按存在性复核（chunk=${chunk.size}）")
-                    parsed = parseBatchResultLines(runScriptOut(buildBatchMoveVerifyScript(chunk)), chunk.size)
-                }
-                parsed?.copyInto(result, base)
-                base += chunk.size
-            }
-            result
-        }
 
     /** 在 libsu 常驻 root shell 执行脚本，返回 stdout 各行拼接（失败返回空串） */
     private fun runScriptOut(script: String): String =

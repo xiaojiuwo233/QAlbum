@@ -51,7 +51,7 @@ class QqSourceStatsTest {
         val thumb = insert(photoThumb, "chatthumb", 10)
         val other = insert(sharedImg, "chatimg", 200)
         insert("$CHATPIC/temp/unlinked", "temp", 50)
-        rebuildInTwoSteps()
+        QqSourceStatsBuilder(db, linkRows = 2).rebuild {}
 
         val group = sources.facetId(0, "g1")!!
         val private = sources.facetId(0, "p1")!!
@@ -98,11 +98,10 @@ class QqSourceStatsTest {
         assertEquals(listOf(newThumb), ids(QqScopeSql.page(groupScope, QqContent.THUMBNAILS, QqScopeOrder.SIZE_DESC, stacked = false)))
         assertEquals(listOf(image), ids(QqScopeSql.page(QqScopeIds(group, alice), QqContent.IMAGES, QqScopeOrder.DATE_ASC, stacked = false)))
         assertEquals(listOf(other, image), ids(QqScopeSql.page(QqScopeIds(), QqContent.IMAGES, QqScopeOrder.SIZE_DESC, stacked = false)))
-        // total, totalBytes, shared, protected, removable, removableBytes
-        assertEquals(listOf(2L, 350L, 1L, 0L, 1L, 250L), row(QqScopeSql.counts(groupScope, setOf(QqContent.IMAGES), includeShared = false), 6))
+        // shared, protected, removable, removableBytes
+        assertEquals(listOf(1L, 0L, 1L, 250L), row(QqScopeSql.counts(groupScope, setOf(QqContent.IMAGES), includeShared = false), 4))
         assertEquals(listOf(other), ids(QqScopeSql.removableIds(groupScope, setOf(QqContent.IMAGES), false, 0, 99, 10)))
         assertEquals(listOf(image, other, newThumb), ids(QqScopeSql.removableIds(groupScope, QqContent.entries.toSet(), true, 0, 99, 10)))
-        assertEquals(listOf(1L, 20L), row(QqScopeSql.stats(QqScopeIds(senderId = bob), QqContent.THUMBNAILS), 2))
     }
 
     @Test
@@ -173,11 +172,8 @@ class QqSourceStatsTest {
         assertEquals(values.sorted(), values)
         assertTrue(values.last() > 0.99f && values.last() <= 1f)
 
-        val sql = db.openHelper.writableDatabase
-        QqSourceStatsSql.clearDerived.forEach(sql::execSQL)
-        QqSourceStatsSql.rebuildNames(sql)
-        QqSourceStatsSql.contextsInRange(sql, 0, Long.MAX_VALUE)
-        QqSourceStatsSql.recount.forEach(sql::execSQL)
+        QqSourceStatsSql.clearDerived.forEach(db.openHelper.writableDatabase::execSQL)
+        QqSourceStatsBuilder(db).rebuild {}
         assertEquals(snapshot(), stepped)
     }
 
@@ -230,15 +226,6 @@ class QqSourceStatsTest {
     private fun links(path: String): Int = db.int("SELECT COUNT(*) FROM image_qq_origins l JOIN images i ON i.id = l.image_id WHERE i.path = ?", path)
 
     private fun links(id: Long): Int = db.int("SELECT COUNT(*) FROM image_qq_origins WHERE image_id = $id")
-
-    /** 与仓库的分段重建相同的三步，第二步分成两段 */
-    private fun rebuildInTwoSteps() {
-        val sql = db.openHelper.writableDatabase
-        QqSourceStatsSql.rebuildNames(sql)
-        QqSourceStatsSql.contextsInRange(sql, 0, 2)
-        QqSourceStatsSql.contextsInRange(sql, 2, Long.MAX_VALUE)
-        QqSourceStatsSql.recount.forEach(sql::execSQL)
-    }
 
     private fun assertFacet(id: Long, images: Long, imageBytes: Long, thumbs: Long, thumbBytes: Long) =
         assertEquals(listOf(images, imageBytes, thumbs, thumbBytes), row("SELECT image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets WHERE id = $id", 4))

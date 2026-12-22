@@ -8,7 +8,6 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.ImageQqOriginEntity
 import com.xjw.qalbum.data.db.entity.QqOriginEntity
 import com.xjw.qalbum.data.db.entity.QqSourceCacheEntity
-import kotlinx.coroutines.flow.Flow
 
 /**
  * 清理规则的查询（SQL 由 RuleSql 按规则拼出，作用在别名为 i 的 images 上）。
@@ -20,17 +19,8 @@ interface CleanupRuleDao {
     @RawQuery(observedEntities = [ImageEntity::class, ImageQqOriginEntity::class, QqOriginEntity::class, QqSourceCacheEntity::class])
     fun paging(query: SupportSQLiteQuery): PagingSource<Int, ImageEntity>
 
-    @RawQuery(observedEntities = [ImageEntity::class, ImageQqOriginEntity::class, QqOriginEntity::class, QqSourceCacheEntity::class])
-    fun observeStats(query: SupportSQLiteQuery): Flow<RuleStats>
-
     @RawQuery
     suspend fun stats(query: SupportSQLiteQuery): RuleStats
-
-    @RawQuery(observedEntities = [ImageEntity::class, ImageQqOriginEntity::class, QqOriginEntity::class, QqSourceCacheEntity::class])
-    fun observeBuckets(query: SupportSQLiteQuery): Flow<List<ImageDao.BucketCountRow>>
-
-    @RawQuery(observedEntities = [ImageEntity::class])
-    fun observeDays(query: SupportSQLiteQuery): Flow<List<RuleDayRow>>
 
     /** 分组计数与按天汇总的一次性查询（经 StatsCache 缓存） */
     @RawQuery

@@ -376,12 +376,10 @@ private fun MetricCard(
 private fun DashboardCard(
     title: String,
     icon: ImageVector,
-    modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
@@ -389,8 +387,7 @@ private fun DashboardCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))
-                Text(title, style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f))
-                trailing?.invoke()
+                Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
             }
             Spacer(Modifier.height(16.dp))
             content()
@@ -567,15 +564,6 @@ private fun mapSourceLabel(source: String): String = when (source) {
     "chatthumb" -> "缩略图 chatthumb"
     "temp" -> "转码图 Temp"
     else -> source.ifBlank { "其他" }
-}
-
-/**
- * 进度环下方的紧凑计数：100 万以上取整万，1 万以上一位小数万，其余原样，避免在环宽内换行。
- */
-private fun compactCount(n: Int): String = when {
-    n >= 1_000_000 -> "${n / 10_000}万"
-    n >= 10_000 -> "%.1f万".format(n / 10_000f)
-    else -> n.toString()
 }
 
 /** 扫描进度的文字（概览与设置的扫描页共用）；[automatic] 为后台定时的自动扫描时标出来，免得以为是自己点的 */

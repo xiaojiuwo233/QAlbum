@@ -115,8 +115,8 @@ class QqSourceImporterTest {
         val counts = db.qqSourceDao().queryCounts(
             QqScopeSql.counts(QqScopeIds(conversationId = group), setOf(QqContent.IMAGES), includeShared = true, before = CleanupRule.monthsBefore(now, 3)),
         )
-        assertEquals(4, counts.total)
-        assertEquals(6, db.qqSourceDao().queryCounts(QqScopeSql.counts(QqScopeIds(conversationId = group), setOf(QqContent.IMAGES), true)).total)
+        assertEquals(4, counts.removable)
+        assertEquals(6, db.qqSourceDao().queryCounts(QqScopeSql.counts(QqScopeIds(conversationId = group), setOf(QqContent.IMAGES), true)).removable)
 
         // QQ 里删掉 Alice 那条消息，再完整读取一次：那张图成了「聊天记录已删除」
         messages { it.execSQL("DELETE FROM group_msg_table WHERE \"40001\" = 1") }
@@ -444,7 +444,7 @@ class QqSourceImporterTest {
         java.security.MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private suspend fun ids(rule: CleanupRule, option: Int): Set<Long> =
-        db.cleanupRuleDao().ids(RuleSql.idsAfter(rule.where(option, now), 0, 1_000)).toSet()
+        db.cleanupRuleDao().ids(RuleSql.ids(rule.where(option, now))).toSet()
 
     private fun conversationKey() = opaqueKey(account.key, "conversation", "2", "1001")
 

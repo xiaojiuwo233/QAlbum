@@ -42,7 +42,7 @@ class QqPictureCodecTest {
 
     @Test
     fun `读出图片类型与原图标记`() {
-        val pictures = QqPictureCodec.decode(message(element(1, picType = 2000, original = true), element(2)))
+        val pictures = QqPictureCodec.decodeElements(message(element(1, picType = 2000, original = true), element(2))).pictures
         assertEquals(listOf(2000, 0), pictures.map { it.picType })
         assertEquals(listOf(true, false), pictures.map { it.original })
         // 没写子类型字段：未知
@@ -60,7 +60,7 @@ class QqPictureCodecTest {
                 values.forEach { out.writeInt64(QqPictureCodec.PIC_SUB_TYPE_FIELD, it) }
                 summary?.let { out.writeByteArray(QqPictureCodec.SUMMARY_FIELD, it.toByteArray()) }
             }
-            return QqPictureCodec.decode(message(element)).single().picSubType
+            return QqPictureCodec.decodeElements(message(element)).pictures.single().picSubType
         }
         assertEquals(-1, subType())
         assertEquals(0, subType(0))
@@ -112,11 +112,11 @@ class QqPictureCodecTest {
         assertEquals("f416dec20bb16068e35841cfc616573f1e2833123bd1fdefb834b420b994898b", opaqueKey("account", "sender", "u_alice"))
         assertEquals("d41d8cd98f00b204e9800998ecf8427e", md5Hex(""))
         // 消息里的 MD5：16 个字节，或 32 位十六进制文本（转成小写）
-        fun md5Of(value: ByteArray) = QqPictureCodec.decode(message(encode { out ->
+        fun md5Of(value: ByteArray) = QqPictureCodec.decodeElements(message(encode { out ->
             out.writeUInt64(45001, 1)
             out.writeInt32(45002, 2)
             out.writeByteArray(45406, value)
-        })).single().md5s.single()
+        })).pictures.single().md5s.single()
         val bytes = ByteArray(16) { (0xf0 + it).toByte() }
         assertEquals("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", md5Of(bytes))
         assertEquals("00ff".repeat(8), md5Of("00FF".repeat(8).toByteArray()))

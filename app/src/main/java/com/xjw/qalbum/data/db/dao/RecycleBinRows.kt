@@ -10,7 +10,6 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
  */
 data class TrashUnit(
     @Embedded val image: ImageEntity,
-    @ColumnInfo(name = "q_id") val quarantineId: Long,
     @ColumnInfo(name = "q_origin") val originalPath: String,
     @ColumnInfo(name = "q_group") val groupId: String?,
     @ColumnInfo(name = "q_reason") val reason: String,
@@ -30,5 +29,5 @@ data class BackupUnit(
     @ColumnInfo(name = "b_size") val originalSize: Long,
 )
 
-/** 回收站里按删除原因的张数与大小 */
-data class TrashReasonRow(val reason: String, val count: Int, val bytes: Long)
+/** 回收站里按删除原因的张数 */
+data class TrashReasonRow(val reason: String, val count: Int)

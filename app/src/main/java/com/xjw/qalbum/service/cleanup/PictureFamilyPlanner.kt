@@ -64,7 +64,6 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
         private val lookedUp = HashSet<String>()
         private val familyQueue = ArrayDeque<Long>()
         private val pathQueue = ArrayDeque<String>()
-        private val queriedPaths = HashSet<String>()
         private var uncertain = false
 
         private fun find(node: String): String {
@@ -92,7 +91,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
             val known = owner[path]
             if (known == null) {
                 owner[path] = node
-                if (queriedPaths.add(path)) pathQueue += path
+                pathQueue += path
             } else if (known != node) {
                 union(known, node)
             }
@@ -272,7 +271,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                     unavailable || assets.isEmpty() -> PictureFileGroup.Block.UNAVAILABLE
                     else -> null
                 }
-                groups += PictureFileGroup(key, chosen, assets, paths.size > 1, block)
+                groups += PictureFileGroup(key, chosen, assets, block)
             }
             return groups
         }

@@ -13,13 +13,13 @@ data class LogEntry(
 )
 
 /** 日志级别，char 与 logcat / [Log] 优先级对齐。 */
-enum class LogLevel(val char: Char, val priority: Int, val label: String) {
-    V('V', Log.VERBOSE, "详细"),
-    D('D', Log.DEBUG, "调试"),
-    I('I', Log.INFO, "信息"),
-    W('W', Log.WARN, "警告"),
-    E('E', Log.ERROR, "错误"),
-    A('A', Log.ASSERT, "崩溃"),
+enum class LogLevel(val char: Char, val priority: Int) {
+    V('V', Log.VERBOSE),
+    D('D', Log.DEBUG),
+    I('I', Log.INFO),
+    W('W', Log.WARN),
+    E('E', Log.ERROR),
+    A('A', Log.ASSERT),
     ;
 
     companion object {

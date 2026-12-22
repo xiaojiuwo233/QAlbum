@@ -9,7 +9,6 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.dao.QqArchiveCounts
-import com.xjw.qalbum.data.db.dao.QqScopeStats
 import com.xjw.qalbum.data.db.dao.QqSourceCounts
 import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
@@ -199,11 +198,6 @@ class QqSourceBrowseViewModel(
     /** 当前范围（含二级筛选）的分类统计：筛选时取该成员 / 会话的最新聚合，否则为整个分类 */
     val currentFacet: StateFlow<QqSourceFacet?> = combine(baseFacet, options, filter) { base, list, selected ->
         if (selected == null) base else list?.firstOrNull { it.id == selected.id } ?: selected
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    /** 当前范围在当前内容下的数量与占用 */
-    val stats: StateFlow<QqScopeStats?> = combine(currentFacet, content) { facet, kind ->
-        facet?.let { QqScopeStats(it.countOf(kind), it.bytesOf(kind)) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val browseKey: Flow<BrowseKey> =
@@ -415,7 +409,7 @@ class QqSourceBrowseViewModel(
         val generation = ++countsGeneration
         viewModelScope.launch {
             val counts = if (request.contents.isEmpty()) {
-                QqSourceCounts(0, 0, 0, 0, 0, 0)
+                QqSourceCounts(0, 0, 0, 0)
             } else {
                 dao.queryCounts(QqScopeSql.counts(request.ids, request.contents, request.includeShared, request.before))
             }

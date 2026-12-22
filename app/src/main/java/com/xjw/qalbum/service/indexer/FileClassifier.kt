@@ -22,7 +22,6 @@ object FileClassifier {
         val missingIds: List<Long>,
         /** 未变化的 (文件, 行) 配对 —— 深度校验时用来复核 mime */
         val unchangedPairs: List<Pair<FileInfo, ScanRow>>,
-        val unchangedCount: Int,
     )
 
     /**
@@ -39,7 +38,6 @@ object FileClassifier {
         val reviveIds = ArrayList<Long>()
         val retireTerminalIds = ArrayList<Long>()
         val unchangedPairs = if (collectUnchanged) ArrayList<Pair<FileInfo, ScanRow>>() else null
-        var unchangedCount = 0
 
         val seenPaths = HashSet<String>(fsFiles.size * 2)
         for (f in fsFiles) {
@@ -57,7 +55,6 @@ object FileClassifier {
                 row.status == STATUS_QUARANTINE_PENDING || row.status == STATUS_RESTORE_PENDING -> Unit
                 row.size != f.size || row.mtime != f.lastModified -> changedFiles.add(f)
                 else -> {
-                    unchangedCount++
                     // 同内容回归的 missing 行只需恢复
                     if (row.status == STATUS_MISSING) reviveIds.add(row.id)
                     unchangedPairs?.add(f to row)
@@ -79,7 +76,6 @@ object FileClassifier {
             retireTerminalIds = retireTerminalIds,
             missingIds = missingIds,
             unchangedPairs = unchangedPairs.orEmpty(),
-            unchangedCount = unchangedCount,
         )
     }
 

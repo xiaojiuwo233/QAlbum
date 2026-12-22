@@ -61,7 +61,6 @@ class FileOpsTreeTest {
             assertEquals(OsConstants.EACCES, dirs.errno)
             assertEquals(denied.path, files.dir)
             assertNull(files.files)
-            assertEquals(OsConstants.EACCES, files.errno)
             transport.close()
         } finally {
             Os.chmod(denied.path, 0x1C0)

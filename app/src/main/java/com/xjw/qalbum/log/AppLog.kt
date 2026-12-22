@@ -103,8 +103,6 @@ object AppLog {
         }
     }
 
-    val isReady: Boolean get() = initialized
-
     /**
      * 详细日志（日志页菜单里开）：开着时原样记录 uid、QQ 数据库路径等；关着（默认）时写入、查看、导出都先经
      * [LogRedactor] 去掉。启动时设置还没读出来就按关着处理。

@@ -352,7 +352,6 @@ fun ArchiveScreen(
     viewModel: GalleryViewModel = koinViewModel(),
 ) {
     val items = viewModel.archiveTimeline.collectAsLazyPagingItems()
-    val archiveVisible by viewModel.archiveVisible.collectAsState()
     val deleteProgress by viewModel.deleteProgress.collectAsState()
     val directory by viewModel.archiveDirectory.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()

@@ -99,9 +99,6 @@ class OriginalCompressor(
 
         /** PNG 压缩后存成 JPEG（文件名不变，QQ 按内容解码） */
         val fromPng: Boolean get() = image.mime == "image/png"
-
-        /** 省下的比例（0~1） */
-        val savedRatio: Float get() = if (image.size > 0) savedBytes.toFloat() / image.size else 0f
     }
 
     /** 一张图的对比结果 */

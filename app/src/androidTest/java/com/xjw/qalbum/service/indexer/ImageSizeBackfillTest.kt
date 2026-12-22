@@ -83,10 +83,12 @@ class ImageSizeBackfillTest {
         val moved = picture(2048, 1536)
         val id = insert(File(root, "elsewhere/Cache_9"), width = 512, height = 384)
         db.exec("UPDATE images SET status = 'quarantined', path = 'qalbum-internal://quarantine/$id' WHERE id = $id")
-        db.cleanupDao().insertQuarantine(
-            QuarantineEntity(
-                imageId = id, originalPath = File(root, "elsewhere/Cache_9").path, quarantinePath = moved.path,
-                reason = "test", size = moved.length(), quarantinedAt = 1, expiresAt = Long.MAX_VALUE,
+        db.cleanupDao().insertQuarantineAll(
+            listOf(
+                QuarantineEntity(
+                    imageId = id, originalPath = File(root, "elsewhere/Cache_9").path, quarantinePath = moved.path,
+                    reason = "test", size = moved.length(), quarantinedAt = 1, expiresAt = Long.MAX_VALUE,
+                ),
             ),
         )
 
@@ -106,9 +108,9 @@ class ImageSizeBackfillTest {
         run()
 
         val dao = db.originalBackupDao()
-        assertEquals(2560 to 1600, dao.getById(withBackup)!!.let { it.originalWidth to it.originalHeight })
-        assertEquals(0 to 0, dao.getById(impossible)!!.let { it.originalWidth to it.originalHeight })
-        assertEquals(800 to 600, dao.getById(plausible)!!.let { it.originalWidth to it.originalHeight })
+        assertEquals(2560 to 1600, dao.getByImageId(withBackup)!!.let { it.originalWidth to it.originalHeight })
+        assertEquals(0 to 0, dao.getByImageId(impossible)!!.let { it.originalWidth to it.originalHeight })
+        assertEquals(800 to 600, dao.getByImageId(plausible)!!.let { it.originalWidth to it.originalHeight })
     }
 
     @Test
@@ -158,7 +160,7 @@ class ImageSizeBackfillTest {
 
     private suspend fun record(backupPath: String?, original: Pair<Int, Int>, compressed: Pair<Int, Int>): Long {
         val image = insert(picture(compressed.first, compressed.second), compressed.first, compressed.second)
-        return db.originalBackupDao().insert(
+        db.originalBackupDao().insert(
             OriginalBackupEntity(
                 imageId = image, path = "/qq/$image", backupPath = backupPath,
                 originalSize = 1_000_000, originalMtime = 1, originalWidth = original.first, originalHeight = original.second,
@@ -166,6 +168,7 @@ class ImageSizeBackfillTest {
                 createdAt = 1, expiresAt = Long.MAX_VALUE, state = "ready",
             ),
         )
+        return image
     }
 
     /** 只会读宽高的传输：在本进程里解析文件头 */

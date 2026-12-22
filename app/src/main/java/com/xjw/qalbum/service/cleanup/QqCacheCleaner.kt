@@ -35,8 +35,8 @@ class QqCacheCleaner(
 
     data class Child(val name: String, val directory: Boolean, val files: Long, val bytes: Long)
 
-    /** 清空的结果：删掉的文件数与大小、没删掉的项数、不允许清的路径数 */
-    data class Report(val files: Long, val bytes: Long, val failed: Long, val refused: Int)
+    /** 清空的结果：删掉的大小、没删掉的项数、不允许清的路径数 */
+    data class Report(val bytes: Long, val failed: Long, val refused: Int)
 
     suspend fun mode(): AccessMode = accessManager.current().getAccessMode()
 
@@ -76,7 +76,7 @@ class QqCacheCleaner(
         }
         Timber.i("QQ cache cleared: dirs=%d files=%d bytes=%d failed=%d refused=%d", paths.size, files, bytes, failed, refused)
         analytics?.qqCacheCleared(paths.size, files, bytes, failed, refused, elapsedMs(started))
-        Report(files, bytes, failed, refused)
+        Report(bytes, failed, refused)
     }
 
     /** 连上特权进程执行 [block]；连接中途断了（服务进程被回收）就重连再做一遍（统计、清空都可以重做） */

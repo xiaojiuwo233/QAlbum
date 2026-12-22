@@ -6,7 +6,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import androidx.room.Update
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -48,32 +47,6 @@ interface ImageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(image: ImageEntity): Long
 
-    @Update
-    suspend fun update(image: ImageEntity)
-
-    @Query("UPDATE images SET status = :status WHERE id = :id")
-    suspend fun updateStatus(id: Long, status: String)
-
-    /** 批量改状态（移入回收站时一批标记 quarantined，避免逐条事务各自 fsync）；调用方分块控制变量上限。 */
-    @Query("UPDATE images SET status = :status WHERE id IN (:ids)")
-    suspend fun updateStatusByIds(ids: List<Long>, status: String)
-
-    /**
-     * 守卫版批量改状态：仅迁移仍处于 [fromStatus] 的行，拒绝改写 deleted/quarantined 等
-     * 已被其他路径迁走的行（并发场景下用装载快照回写必须走此版本）。返回生效行数。
-     */
-    @Query("UPDATE images SET status = :status WHERE id IN (:ids) AND status = :fromStatus")
-    suspend fun updateStatusByIdsFrom(ids: List<Long>, status: String, fromStatus: String): Int
-
-    /** 直接永久删除路径（原位删除，行必为 active/missing）用的无守卫标记。回收站/缩略图清空必须走 [markDeletedFromStatus]。 */
-    @Query("""
-        UPDATE images
-        SET status = 'deleted', deleted_at = :deletedAt,
-            path = 'qalbum-internal://deleted/' || id
-        WHERE id IN (:ids)
-    """)
-    suspend fun markDeleted(ids: List<Long>, deletedAt: Long)
-
     /**
      * 守卫版批量标记 deleted：仅当行仍处于 [fromStatus]（'quarantined' / 'thumbnail_trash'）时生效。
      * 清空回收站逐页 purge 期间用户点了恢复时，已恢复为 active 的行不会被拿着旧页快照的
@@ -86,13 +59,6 @@ interface ImageDao {
         WHERE id IN (:ids) AND status = :fromStatus
     """)
     suspend fun markDeletedFromStatus(ids: List<Long>, deletedAt: Long, fromStatus: String): Int
-
-    /** 文件移动前的原子 claim：同时重验归档，真实 path 暂时保留以阻止扫描重复插入。 */
-    @Query("""
-        UPDATE images SET status = 'quarantine_pending'
-        WHERE id IN (:ids) AND status = 'active' AND is_protected = 0
-    """)
-    suspend fun markQuarantinePending(ids: List<Long>): Int
 
     /** 文件已安置后释放真实 path，让相同 Cache 路径的新内容可作为新图片入库。 */
     @Query("""
@@ -140,9 +106,6 @@ interface ImageDao {
     """)
     suspend fun retireTerminalPaths(ids: List<Long>): Int
 
-    @Query("UPDATE images SET last_seen = :ts WHERE id = :id")
-    suspend fun touchLastSeen(id: Long, ts: Long)
-
     // ---- 扫描（目录剪枝管线）----
 
     /**
@@ -170,7 +133,7 @@ interface ImageDao {
     /**
      * 磁盘上已消失的活跃图片（含已归档的）→ missing（图库查询只认 active，幽灵记录自动从图库消失；
      * 归档标记 is_protected 保留，文件回来复活后由扫描结束时的归档同步重新隐藏）。
-     * `last_seen < :scanStart` 守卫：回收站恢复会在成功事务内 touchLastSeen（恢复时刻），
+     * `last_seen < :scanStart` 守卫：回收站恢复会在成功事务内把 last_seen 写成恢复时刻，
      * 进行中的扫描批次拿的是恢复前的文件快照，不得把刚恢复的行覆盖成 missing。
      */
     @Query("UPDATE images SET status = 'missing' WHERE id IN (:ids) AND status IN ('active', 'thumbnail_trash', 'archived') AND last_seen < :scanStart")
@@ -362,33 +325,6 @@ interface ImageDao {
         WHERE source_type = 'chatthumb' AND status = 'thumbnail_trash'
     """)
     suspend fun thumbnailTrashSummary(): ThumbnailTrashSummary
-
-    @Query("""
-        SELECT COUNT(*) FROM images
-        WHERE source_type = 'chatthumb' AND status = 'thumbnail_trash'
-    """)
-    suspend fun countThumbnailTrash(): Int
-
-    /**
-     * 缩略图回收站分页拉取（keyset 分页，id 升序游标）：一键清理时逐页取，每页 ≤ [limit] 行，
-     * 单次 cursor 远低于 CursorWindow 2MB 上限，避免早期 `listThumbnailTrash()` 一次性 `SELECT *`
-     * 全量物化导致 `Couldn't read row N, col 0 from CursorWindow` 崩溃。删成功的行 status 改为
-     * 'deleted' 后自然从后续页排除，故固定从 id 升序推进不漏不重。
-     */
-    @Query("""
-        SELECT * FROM images
-        WHERE source_type = 'chatthumb' AND status = 'thumbnail_trash' AND id > :afterId
-        ORDER BY id ASC
-        LIMIT :limit
-    """)
-    suspend fun listThumbnailTrashPaged(afterId: Long, limit: Int): List<ImageEntity>
-
-    /** 在给定 id 集合里筛出仍处于缩略图回收站的行（多选删除用）；调用方需分块传入 */
-    @Query("""
-        SELECT * FROM images
-        WHERE source_type = 'chatthumb' AND status = 'thumbnail_trash' AND id IN (:ids)
-    """)
-    suspend fun getThumbnailTrashByIds(ids: List<Long>): List<ImageEntity>
 
     data class ThumbnailTrashSummary(
         val count: Int,
@@ -605,14 +541,6 @@ interface ImageDao {
     """)
     suspend fun stackedIdsBySize(low: Long, high: Long): List<Long>
 
-    @Query("""
-        SELECT * FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb'
-        ORDER BY mtime DESC
-        LIMIT :limit
-    """)
-    fun observeRecent(limit: Int = 50): Flow<List<ImageEntity>>
-
     // ---- 仪表盘统计 ----
 
     /** 主图库图片数（不含 chatthumb 缩略图） */
@@ -674,14 +602,14 @@ interface ImageDao {
     """)
     suspend fun familyMembers(group: Long): List<ImageEntity>
 
-    /** 删除确认用：所选图片的路径、大小、家族与是否已归档 */
+    /** 删除确认用：所选图片的大小、家族与是否已归档 */
     @Query("""
-        SELECT id, path, size, variant_group AS variantGroup, is_protected AS isArchived
+        SELECT id, size, variant_group AS variantGroup, is_protected AS isArchived
         FROM images WHERE id IN (:ids)
     """)
     suspend fun deleteFactRows(ids: List<Long>): List<DeleteFactRow>
 
-    data class DeleteFactRow(val id: Long, val path: String, val size: Long, val variantGroup: Long?, val isArchived: Boolean)
+    data class DeleteFactRow(val id: Long, val size: Long, val variantGroup: Long?, val isArchived: Boolean)
 
     /** 这些家族的现存版本（大小用于「连同其他版本」的合计）；[archived] 时也算归档隐藏的版本 */
     @Query("""SELECT id, variant_group AS variantGroup, size FROM images WHERE variant_group IN (:groups)
@@ -784,15 +712,7 @@ interface ImageDao {
     /** 归档页：每张图只取一个版本；[sort] 是 SourceSort 的序号（0 新到旧、1 旧到新、2 大到小、3 小到大） */
     fun pagingArchiveTimeline(statuses: List<String>, sort: Int): PagingSource<Int, ImageEntity>
 
-    @Query("""
-        SELECT COUNT(*) FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses)
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-    """)
-    fun observeArchiveCount(statuses: List<String>): Flow<Int>
-
-    /** 同上的一次性查询（清理页经 StatsCache 缓存） */
+    /** 归档的张数（清理页经 StatsCache 缓存） */
     @Query("""
         SELECT COUNT(*) FROM images i
         WHERE i.is_protected = 1 AND i.status IN (:statuses)
@@ -862,20 +782,6 @@ interface ImageDao {
               AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
     """)
     suspend fun archiveIdsBySize(statuses: List<String>, low: Long, high: Long): List<Long>
-
-    @Query("""
-        SELECT * FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND id IN (:ids)
-    """)
-    suspend fun getByIds(ids: List<Long>): List<ImageEntity>
-
-    /** 隔离事务内重验最终保护状态；与 markQuarantinePending 同一事务使用。 */
-    @Query("""
-        SELECT * FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND id IN (:ids)
-          AND is_protected = 0
-    """)
-    suspend fun getCleanupEligibleByIds(ids: List<Long>): List<ImageEntity>
 }
 
 /** 归档按家族更新时每块的 id 数（:ids 在语句里出现两次，须在 SQLite 变量上限的一半以内） */

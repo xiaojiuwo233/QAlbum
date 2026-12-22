@@ -77,7 +77,6 @@ class ShellScanTransport(
             name = path.substringAfterLast('/'),
             size = size,
             lastModified = mtimeSec * 1000L,
-            isDirectory = false,
         )
     }
 

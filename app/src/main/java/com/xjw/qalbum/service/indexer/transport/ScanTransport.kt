@@ -14,10 +14,10 @@ data class DirStat(
 )
 
 /**
- * [ScanTransport.listFiles] 里一个目录的结果。[files] 为 null 表示这个目录读不了（[errno]，多半是权限不够：
+ * [ScanTransport.listFiles] 里一个目录的结果。[files] 为 null 表示这个目录读不了（多半是权限不够：
  * Shizuku 读不了 QQ 只给自己开权限的目录），不能当成空目录，否则里面的图会全被标成 missing。
  */
-class DirListing(val dir: String, val files: List<FileInfo>?, val errno: Int = 0)
+class DirListing(val dir: String, val files: List<FileInfo>?)
 
 /**
  * 扫描专用传输层：把「列目录 / 列文件 / 批量读文件头」从具体通道

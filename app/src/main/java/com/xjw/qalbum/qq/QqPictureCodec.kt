@@ -101,8 +101,6 @@ object QqPictureCodec {
     /** 解析规则的版本：子类型等新读出的字段要重新完整读取一次，旧来源才补得上 */
     const val PARSE_VERSION = 2
 
-    fun decode(blob: ByteArray): List<QqPictureElement> = decodeElements(blob).pictures
-
     internal fun decodeElements(blob: ByteArray, stats: QqPictureFieldStats? = null): QqDecodedElements {
         require(blob.size <= MAX_MESSAGE_BYTES) { "消息段过大" }
         val input = CodedInputStream.newInstance(blob)
@@ -337,12 +335,6 @@ object QqCachePaths {
 
     /** 这张图各 MD5 的家族键（去重，按 MD5 的顺序） */
     fun families(picture: QqPictureElement): List<Long> = picture.md5s.mapNotNull(::md5Family).distinct()
-
-    /** 家族 [family] 在 [root] 下的 chatimg 路径（同一家族的其他路径由 [familyPaths] 推出） */
-    fun familyPath(root: String, family: Long): String {
-        val name = "Cache_" + java.lang.Long.toString(family, 16)
-        return "${root.trimEnd('/')}/chatimg/${name.takeLast(3)}/$name"
-    }
 
     /**
      * 家族 [family] 在三个缓存目录里的（分桶目录, 文件名前缀）：同一家族的文件都在这三个目录里，文件名以前缀开头

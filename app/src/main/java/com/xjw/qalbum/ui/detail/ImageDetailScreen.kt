@@ -19,7 +19,6 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -99,7 +98,6 @@ import org.koin.compose.koinInject
 fun ImageDetailScreen(
     imageId: Long,
     onBack: () -> Unit,
-    contentPadding: PaddingValues = PaddingValues(0.dp),
     archiveOnly: Boolean = false,
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
@@ -126,8 +124,7 @@ fun ImageDetailScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .padding(contentPadding),
+            .background(Color.Black),
     ) {
         when (val s = state) {
             ImageDetailState.Loading -> CenteredLoading()

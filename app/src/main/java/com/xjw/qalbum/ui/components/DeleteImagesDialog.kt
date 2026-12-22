@@ -33,7 +33,7 @@ import com.xjw.qalbum.ui.common.formatBytes
 import org.koin.compose.koinInject
 
 /**
- * 删除图片的确认：默认「移入回收站」（可恢复），[onPermanent] 不为 null 时另有「永久删除」（错误色）。
+ * 删除图片的确认：默认「移入回收站」（可恢复），另有「永久删除」（错误色）。
  *
  * 只在用得上时才出现选项：所选图片还有其他版本（原图 / 预览图 / 缩略图）时显示「连同其他版本」，
  * 其中有其他聊天也在用的图片时显示「包括共用的 N 张」；已归档的一行带过。
@@ -45,11 +45,10 @@ fun DeleteImagesDialog(
     imageIds: Collection<Long>,
     onDismiss: () -> Unit,
     onTrash: (PictureDeleteOptions) -> Unit,
-    onPermanent: ((PictureDeleteOptions) -> Unit)? = null,
+    onPermanent: (PictureDeleteOptions) -> Unit,
     sourceScope: QqSourceScope? = null,
     initialOptions: PictureDeleteOptions = PictureDeleteOptions(),
     noun: String = "图片",
-    note: String? = null,
     includeArchived: Boolean = false,
 ) {
     val manager = koinInject<QuarantineManager>()
@@ -95,11 +94,11 @@ fun DeleteImagesDialog(
                     current.protectedCount > 0 -> "已归档的 ${current.protectedCount} 张不会删除"
                     else -> null
                 }
-                (listOfNotNull(hint, note)).forEach { line ->
+                if (hint != null) {
                     Text(
-                        line,
+                        hint,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (line == current?.accessError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (hint == current?.accessError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -107,13 +106,11 @@ fun DeleteImagesDialog(
         confirmButton = { TextButton(onClick = { onTrash(options) }, enabled = ready) { Text("移入回收站") } },
         dismissButton = {
             Row {
-                if (onPermanent != null) {
-                    TextButton(
-                        onClick = { onPermanent(options) },
-                        enabled = ready,
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) { Text("永久删除") }
-                }
+                TextButton(
+                    onClick = { onPermanent(options) },
+                    enabled = ready,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("永久删除") }
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
         },

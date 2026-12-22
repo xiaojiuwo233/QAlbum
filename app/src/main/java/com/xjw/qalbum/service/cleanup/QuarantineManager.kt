@@ -42,7 +42,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -229,7 +228,7 @@ class QuarantineManager(
         renames: LinkedPictureOperations.RenameState = LinkedPictureOperations.RenameState(),
     ): LinkedPictureOperations = LinkedPictureOperations(
         db,bound,rootDir,inFlight,
-        thumbnail={ image -> generateThumbnail(bound,AtomicBoolean(true),provider,image) },
+        thumbnail={ image -> generateThumbnail(bound,provider,image) },
         timer=timer,
         renames=renames,
     )
@@ -237,33 +236,14 @@ class QuarantineManager(
     /** 各访问方式下改名能不能移进回收站（Root 先去掉目录的配额标记；Shizuku 确认移不进后直接复制） */
     private val renameStates = ConcurrentHashMap<com.xjw.qalbum.domain.model.AccessMode, LinkedPictureOperations.RenameState>()
 
-    /** 把指定图片移到回收站（单张；批量走 [quarantineBatch]）。非 active 的图直接返回 false。 */
-    suspend fun quarantine(imageId: Long, reason: String): Boolean =
-        quarantineBatch(listOf(imageId to reason)) == 1
-
     /**
      * 批量移入回收站。每块先持久化 pending 日志并在同一事务重验归档，再处理文件。
      * 文件成功后把日志转 ready、图片转 quarantined；失败项恢复 active。任何崩溃点都有日志可对账。
      */
     suspend fun quarantineBatch(
         items: List<Pair<Long, String>>,
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         options: PictureDeleteOptions = PictureDeleteOptions(),
-    ): Int = quarantinePictures(items.map { it.first },options,items.firstOrNull()?.second.orEmpty(),onProgress=onProgress).selectedProcessed
-
-    /** 直接从原位置永久删除，不进入回收站。 */
-    suspend fun deletePermanently(imageId: Long): Boolean =
-        deletePermanentlyBatch(listOf(imageId)) == 1
-
-    /**
-     * 批量从原位置永久删除（图库多选「永久删除」用）：原文件走 provider 批量 deleteFiles
-     * （AIDL 原生批删，不逐张起 shell 进程），删成功的批量标记 deleted。返回成功删除的张数。
-     */
-    suspend fun deletePermanentlyBatch(imageIds: List<Long>): Int = deletePicturesPermanently(imageIds,PictureDeleteOptions()).selectedProcessed
-
-    /** 从回收站恢复；从归档里删除的图恢复后回到归档（按设置重新隐藏） */
-    suspend fun restore(quarantineId: Long): Boolean =
-        (restoreRecord(quarantineId).outcome == RestoreOutcome.RESTORED).also { restored -> if (restored) runCatching { archive.sync() } }
+    ): Int = quarantinePictures(items.map { it.first },options,items.firstOrNull()?.second.orEmpty()).selectedProcessed
 
     /**
      * 批量恢复的结果：恢复了的组里全部图片的 id、恢复了的组（回收站记录 id，每组一条）、原位置已经有文件没有恢复的组
@@ -501,14 +481,6 @@ class QuarantineManager(
         } finally {
             if (staging.exists()) runCatching { staging.delete() }
         }
-    }
-
-    /** 立即从回收站永久删除单条（不可恢复）。批量走 [purgeByRecords]。 */
-    suspend fun purge(quarantineId: Long): Boolean = withContext(Dispatchers.IO) {
-        val record = cleanupDao.getQuarantineById(quarantineId) ?: return@withContext false
-        if (record.state != STATE_READY) return@withContext false
-        val members=record.groupId?.let { cleanupDao.getQuarantineGroup(it) }?:listOf(record)
-        purgeIndividualRecords(members).size==members.size
     }
 
     /**
@@ -824,7 +796,7 @@ class QuarantineManager(
 
     /**
      * 定位待清除的回收站文件。存量旧记录重建文件名必须用**无状态过滤**的 [ImageDao.getById]：
-     * 回收站行 status='quarantined'，带 active 过滤的 getByIds 恒查不到，会导致旧记录的文件
+     * 回收站行 status='quarantined'，带 active 过滤的查询查不到它，会导致旧记录的文件
      * 永远删不掉却被清了记录。返回 null = 图片行已不存在、无法定位；调用方必须保留记录。
      */
     private suspend fun locateQuarantineFile(record: QuarantineEntity): File? {
@@ -835,29 +807,17 @@ class QuarantineManager(
         return quarantineFileOf(record, image)
     }
 
-    /**
-     * 打开原图读取流：AIDL fd 直读优先（每图一次 binder 往返），binder 失效后整轮降级
-     * provider。返回 null = 文件本身打不开（provider 也读不到，不再重试）；provider 通道
-     * 的失败按异常抛出，由调用方处理。
-     */
-    private suspend fun openSourceStream(
-        bound: BoundFileOps?,
-        aidlAlive: AtomicBoolean,
-        provider: FileAccessProvider,
-        path: String,
-    ): InputStream? {
-        if (bound != null && aidlAlive.get()) {
-            try {
-                val pfd = bound.callWithTimeout(
-                    onAbandoned = { pfd: ParcelFileDescriptor? -> pfd?.close() },
-                ) { it.openRead(path) }
-                return pfd?.let { ParcelFileDescriptor.AutoCloseInputStream(it) }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                aidlAlive.set(false)
-                Timber.w(t, "AIDL openRead 失效，本轮剩余读取降级 provider：$path")
-            }
+    /** 打开原图读取流：特权服务给 fd 直读，服务断开时改用 provider。返回 null = 文件打不开 */
+    private suspend fun openSourceStream(bound: BoundFileOps, provider: FileAccessProvider, path: String): InputStream? {
+        try {
+            val pfd = bound.callWithTimeout(
+                onAbandoned = { pfd: ParcelFileDescriptor? -> pfd?.close() },
+            ) { it.openRead(path) }
+            return pfd?.let { ParcelFileDescriptor.AutoCloseInputStream(it) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Timber.w(t, "AIDL openRead 失效，改用 provider：$path")
         }
         return provider.readFile(path)
     }
@@ -868,14 +828,13 @@ class QuarantineManager(
      * 超过 [THUMB_SOURCE_MAX] 的超大图直接跳过，避免整读进内存的瞬时堆压力。
      */
     private suspend fun generateThumbnail(
-        bound: BoundFileOps?,
-        aidlAlive: AtomicBoolean,
+        bound: BoundFileOps,
         provider: FileAccessProvider,
         image: ImageEntity,
     ): String? {
         if (image.size > THUMB_SOURCE_MAX) return null
         return try {
-            val bytes = openSourceStream(bound, aidlAlive, provider, image.path)
+            val bytes = openSourceStream(bound, provider, image.path)
                 ?.use { it.readUpTo(THUMB_SOURCE_MAX) }
                 ?: return null
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }

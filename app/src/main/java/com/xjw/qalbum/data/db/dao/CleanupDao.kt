@@ -17,22 +17,9 @@ interface CleanupDao {
 
     // ---- 回收站 ----
 
-    @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertQuarantine(item: QuarantineEntity): Long
-
     /** 批量插入回收站记录（移入回收站时一批写入，避免逐条事务各自 fsync）。 */
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertQuarantineAll(items: List<QuarantineEntity>): List<Long>
-
-    /**
-     * 回收站列表分页（UI 用 Paging3）。早期 observeQuarantine() 全量 `SELECT *` 把整张 quarantine
-     * （每行含多个 path 文本，10 列 ~1.2KB/行）一次性物化，积累上千项就撞 CursorWindow 2MB 崩
-     * `Couldn't read row N, col 0`。
-     */
-    @Query("""SELECT q.* FROM quarantine q WHERE q.state='ready'
-        AND (q.group_id IS NULL OR q.id=(SELECT MIN(s.id) FROM quarantine s WHERE s.group_id=q.group_id AND s.state='ready'))
-        ORDER BY q.quarantined_at DESC""")
-    fun pagingQuarantine(): PagingSource<Int, QuarantineEntity>
 
     @Query("SELECT COUNT(DISTINCT COALESCE(group_id,'legacy:'||id)) FROM quarantine WHERE state='ready'")
     suspend fun countQuarantine(): Int
@@ -70,10 +57,6 @@ interface CleanupDao {
     /** 多组的全部记录（批量清理用）；调用方分块控制变量上限 */
     @Query("SELECT * FROM quarantine WHERE group_id IN (:groupIds) ORDER BY id")
     suspend fun getQuarantineGroups(groupIds: List<String>): List<QuarantineEntity>
-
-    @Query("""SELECT COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM quarantine
-        WHERE state='ready' AND (id=:id OR (:groupId IS NOT NULL AND group_id=:groupId))""")
-    fun observeGroupStats(id: Long, groupId: String?): Flow<QuarantineStatsRow>
 
     @Query("UPDATE quarantine SET state = 'ready', thumbnail_path = :thumbnailPath WHERE id = :id")
     suspend fun markQuarantineReady(id: Long, thumbnailPath: String?)

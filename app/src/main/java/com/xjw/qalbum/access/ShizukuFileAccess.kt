@@ -8,9 +8,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
@@ -55,37 +52,6 @@ class ShizukuFileAccess : FileAccessProvider {
         return runShellExit("test -d $q && test -r $q && test -x $q") == 0
     }
 
-    override suspend fun canWriteDir(dir: String): Boolean {
-        if (!isAvailable()) return false
-        val q = "'${dir.escape()}'"
-        return runShellExit("test -d $q && test -w $q && test -x $q") == 0
-    }
-
-    override fun listFiles(dir: String): Flow<FileInfo> = flow {
-        if (!isAvailable()) return@flow
-        // 单目录列举：stat 一次性拿元信息（%f 原始 mode 用于目录判定，不依赖 GNU find -printf）；
-        // stdout 逐行流式解析发射——数十万文件的大目录绝不能整读成单个 String
-        val process = invokeNewProcess(
-            arrayOf(
-                "sh", "-c",
-                "find '${dir.escape()}' -mindepth 1 -maxdepth 1 -exec stat -c '%f|%s|%Y|%n' {} + 2>/dev/null",
-            )
-        ) ?: return@flow
-        try {
-            process.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    parseShellStatLine(line)?.let { emit(it) }
-                }
-            }
-            process.waitFor()
-        } finally {
-            try {
-                process.destroy()
-            } catch (_: Throwable) {
-            }
-        }
-    }.flowOn(Dispatchers.IO)
-
     override suspend fun readFile(path: String): InputStream = withContext(Dispatchers.IO) {
         if (!isAvailable()) throw AccessException("Shizuku 不可用")
         val process = invokeNewProcess(arrayOf("sh", "-c", "cat '${path.escape()}' 2>/dev/null"))
@@ -122,7 +88,7 @@ class ShizukuFileAccess : FileAccessProvider {
     override suspend fun getFileInfo(path: String): FileInfo? {
         if (!isAvailable()) return null
         val out = runShell(
-            "stat -c '%f|%s|%Y|%n' '${path.escape()}' 2>/dev/null"
+            "stat -c '%s|%Y|%n' '${path.escape()}' 2>/dev/null"
         ).lineSequence().firstOrNull() ?: return null
         return parseShellStatLine(out)
     }
@@ -130,33 +96,6 @@ class ShizukuFileAccess : FileAccessProvider {
     override suspend fun deleteFile(path: String): Boolean {
         if (!isAvailable()) return false
         return runShellExit("rm -f '${path.escape()}'") == 0
-    }
-
-    override suspend fun deleteFiles(paths: List<String>): BooleanArray {
-        if (paths.isEmpty()) return BooleanArray(0)
-        if (!isAvailable()) return BooleanArray(paths.size) // 全部失败
-        val result = BooleanArray(paths.size)
-        var base = 0
-        for (chunk in paths.chunked(SHELL_DELETE_CHUNK)) {
-            // 整批一次起进程：脚本内逐项 rm 回报，避免每文件一次 newProcess
-            val script = buildBatchDeleteScript(chunk)
-            var parsed = parseBatchResultLines(runShell(script), chunk.size)
-            if (parsed == null) {
-                // 输出行数不符=结果丢失（进程中途被杀/流读取失败），rm -f 幂等：重跑同一
-                // 脚本复核，已删的会回报成功，避免「文件已删、DB 却不标 deleted」的幽灵行
-                Timber.w("Shizuku deleteFiles: 结果行数不符，重跑复核（chunk=${chunk.size}）")
-                parsed = parseBatchResultLines(runShell(script), chunk.size)
-            }
-            // 复核仍不符：该块保持 false（保守记失败），交上层重试
-            parsed?.copyInto(result, base)
-            base += chunk.size
-        }
-        return result
-    }
-
-    override suspend fun moveFile(src: String, dst: String): Boolean {
-        if (!isAvailable()) return false
-        return runShellExit("mv '${src.escape()}' '${dst.escape()}'") == 0
     }
 
     override suspend fun moveFileNoReplace(src: String, dst: String): Boolean {
@@ -172,24 +111,6 @@ class ShizukuFileAccess : FileAccessProvider {
             "[ \"\$(stat -c %u -- $quotedDst)\" = \"\${o%%:*}\" ] || chown \"\$o\" -- $quotedDst 2>/dev/null || chmod 666 -- $quotedDst 2>/dev/null; " +
             "exit 0"
         return runShellExit(script) == 0
-    }
-
-    override suspend fun moveFiles(pairs: List<Pair<String, String>>): BooleanArray {
-        if (pairs.isEmpty()) return BooleanArray(0)
-        if (!isAvailable()) return BooleanArray(pairs.size)
-        val result = BooleanArray(pairs.size)
-        var base = 0
-        for (chunk in pairs.chunked(SHELL_MOVE_CHUNK)) {
-            var parsed = parseBatchResultLines(runShell(buildBatchMoveScript(chunk)), chunk.size)
-            if (parsed == null) {
-                // mv 不幂等，结果丢失时不能重跑；用只读脚本按「源已不在且目标已在」复核
-                Timber.w("Shizuku moveFiles: 结果行数不符，按存在性复核（chunk=${chunk.size}）")
-                parsed = parseBatchResultLines(runShell(buildBatchMoveVerifyScript(chunk)), chunk.size)
-            }
-            parsed?.copyInto(result, base)
-            base += chunk.size
-        }
-        return result
     }
 
     // ---- 内部实现 ----

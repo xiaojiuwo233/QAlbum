@@ -11,7 +11,8 @@ data class QqSourceAccountEntity(
     @PrimaryKey @ColumnInfo(name = "account_key") val accountKey: String,
     @ColumnInfo(name = "display_name") val displayName: String,
     @ColumnInfo(name = "imported_at") val importedAt: Long,
-    @ColumnInfo(name = "picture_count") val pictureCount: Int,
+    /** 不再使用，保留列以免迁移 */
+    @ColumnInfo(name = "picture_count") val pictureCount: Int = 0,
 )
 
 // 一张缓存图片可来自多个消息、群聊、发送人或 QQ 账号。

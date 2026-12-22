@@ -60,8 +60,8 @@ class RecycleBinQueryTest {
 
         // 按原因筛选；原因统计按组
         assertEquals(listOf(old.rep), units(SourceSort.DATE_DESC, listOf("旧图片")).map { it.image.id })
-        val reasons = db.cleanupDao().observeTrashReasons(RecycleBinSql.trashReasons()).first().associate { it.reason to (it.count to it.bytes) }
-        assertEquals(mapOf("旧图片" to (1 to 2_220_000L), "QQ 缩略图" to (1 to 30_000L), "用户批量删除" to (1 to 500_000L)), reasons)
+        val reasons = db.cleanupDao().observeTrashReasons(RecycleBinSql.trashReasons()).first().associate { it.reason to it.count }
+        assertEquals(mapOf("旧图片" to 1, "QQ 缩略图" to 1, "用户批量删除" to 1), reasons)
 
         // 一组里的各个版本，大的在前
         assertEquals(listOf("chatraw", "chatimg", "chatthumb"), db.cleanupDao().trashUnits(RecycleBinSql.trashMembers(old.group!!)).map { it.image.sourceType })
@@ -121,11 +121,13 @@ class RecycleBinQueryTest {
                 else -> paths[2]
             }
             val id = db.imageDao().insert(imageRow(path, type, size, at - 100 * day, "quarantined"))
-            db.cleanupDao().insertQuarantine(
-                QuarantineEntity(
-                    imageId = id, originalPath = path, quarantinePath = "/data/trash/${families}_$id", thumbnailPath = null,
-                    reason = reason, size = size, quarantinedAt = at, expiresAt = at + 30 * day, state = state,
-                    groupId = token, fileCount = files.size,
+            db.cleanupDao().insertQuarantineAll(
+                listOf(
+                    QuarantineEntity(
+                        imageId = id, originalPath = path, quarantinePath = "/data/trash/${families}_$id", thumbnailPath = null,
+                        reason = reason, size = size, quarantinedAt = at, expiresAt = at + 30 * day, state = state,
+                        groupId = token, fileCount = files.size,
+                    ),
                 ),
             )
             if (size > top) {

@@ -53,21 +53,14 @@ class CompressionCoordinator(
     sealed interface Session {
         val quality: Int
 
-        /** 选中的图里能压缩的张数与总大小 */
+        /** 选中的图里能压缩的张数 */
         val eligible: Int
-        val eligibleBytes: Long
 
-        /** 选中的图里不能压缩的张数（动图、PNG、缩略图、已压缩过的） */
-        val skipped: Int
-
-        data class Preparing(
-            override val quality: Int, override val eligible: Int, override val eligibleBytes: Long, override val skipped: Int,
-            val done: Int, val total: Int,
-        ) : Session
+        data class Preparing(override val quality: Int, override val eligible: Int, val done: Int, val total: Int) : Session
 
         /** [remaining]：只压了样张时，应用后要在后台压缩的其余图片 */
         data class Review(
-            override val quality: Int, override val eligible: Int, override val eligibleBytes: Long, override val skipped: Int,
+            override val quality: Int, override val eligible: Int, val eligibleBytes: Long, val skipped: Int,
             val entries: List<Entry>, val remaining: List<Long>, val maxSide: Int,
         ) : Session {
             val sampled: Boolean get() = remaining.isNotEmpty()
@@ -225,7 +218,7 @@ class CompressionCoordinator(
         val (current, gen) = synchronized(lock) {
             val current = plan ?: return
             generation++
-            _session.value = Session.Preparing(quality, current.eligible, current.eligibleBytes, current.skipped, 0, current.targets.size)
+            _session.value = Session.Preparing(quality, current.eligible, 0, current.targets.size)
             current to generation
         }
         job?.cancel()
@@ -233,7 +226,7 @@ class CompressionCoordinator(
             val started = System.nanoTime()
             val previews = tasks.track("压缩对比", cancellable = false) {
                 compressor.prepare(current.targets, quality, current.maxSide) { done ->
-                    publish(gen, Session.Preparing(quality, current.eligible, current.eligibleBytes, current.skipped, done, current.targets.size))
+                    publish(gen, Session.Preparing(quality, current.eligible, done, current.targets.size))
                 }
             }
             val entries = previews.map { Entry(it, checked = it is Preview.Ready) } + current.unavailable.map { Entry(it, checked = false) }

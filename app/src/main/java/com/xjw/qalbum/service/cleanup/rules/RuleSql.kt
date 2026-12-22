@@ -53,8 +53,4 @@ object RuleSql {
     /** 右上角全选：全部命中项 */
     fun ids(part: SqlPart): SupportSQLiteQuery =
         query("SELECT i.id FROM images i WHERE ${part.sql} ORDER BY i.mtime DESC, i.id DESC", part.args)
-
-    /** 按 id 分页取出（keyset） */
-    fun idsAfter(part: SqlPart, afterId: Long, limit: Int): SupportSQLiteQuery =
-        query("SELECT i.id FROM images i WHERE ${part.sql} AND i.id > ? ORDER BY i.id LIMIT ?", part.args + afterId + limit)
 }

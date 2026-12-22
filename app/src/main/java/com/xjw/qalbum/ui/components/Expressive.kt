@@ -9,7 +9,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +45,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
@@ -146,34 +145,29 @@ fun SegmentedGroup(
     }
 }
 
-/** 分段列表项：标准 [ListItem] 包进分段外形容器，点击 / 长按带涟漪与按压形变 */
+/** 分段列表项：标准 [ListItem] 包进分段外形容器，点击带涟漪与按压形变 */
 @Composable
 fun SegmentedListItem(
     position: SegmentPosition,
     headline: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     selected: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
-    overline: (@Composable () -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     interactionSource: MutableInteractionSource? = null,
 ) {
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = animatedSegmentShape(position, emphasized = pressed || selected)
-    val targetColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else containerColor
+    val targetColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer
     val color by animateColorAsState(targetColor, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "segColor")
     val contentColor = contentColorFor(targetColor).takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.onSurface
-    val clickable = onClick != null || onLongClick != null
     Surface(shape = shape, color = color, contentColor = contentColor, modifier = modifier.fillMaxWidth()) {
         ListItem(
             headlineContent = headline,
-            overlineContent = overline,
             supportingContent = supporting,
             leadingContent = leading,
             trailingContent = trailing,
@@ -184,13 +178,12 @@ fun SegmentedListItem(
                 trailingIconColor = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                 supportingColor = if (selected) contentColor.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
             ),
-            modifier = if (clickable) {
-                Modifier.combinedClickable(
+            modifier = if (onClick != null) {
+                Modifier.clickable(
                     interactionSource = interaction,
                     indication = ripple(),
                     enabled = enabled,
-                    onClick = { onClick?.invoke() },
-                    onLongClick = onLongClick,
+                    onClick = onClick,
                 )
             } else {
                 Modifier
@@ -208,7 +201,6 @@ fun SegmentedNavigationItem(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     subtitle: String? = null,
-    trailingText: String? = null,
     iconContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     iconContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
 ) {
@@ -219,18 +211,7 @@ fun SegmentedNavigationItem(
         headline = { Text(title) },
         supporting = subtitle?.let { { Text(it) } },
         leading = icon?.let { { ShapeIcon(it, containerColor = iconContainerColor, contentColor = iconContentColor) } },
-        trailing = {
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                if (trailingText != null) {
-                    Text(
-                        trailingText,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
-            }
-        },
+        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null) },
     )
 }
 
@@ -243,26 +224,20 @@ fun SegmentedSwitchItem(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    subtitleColor: Color? = null,
     icon: ImageVector? = null,
-    enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
 ) {
     SegmentedListItem(
         position = position,
         modifier = modifier,
-        enabled = enabled,
-        onClick = { if (enabled) onCheckedChange(!checked) },
+        onClick = { onCheckedChange(!checked) },
         headline = { Text(title) },
-        supporting = subtitle?.let {
-            { Text(it, color = subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant) }
-        },
+        supporting = subtitle?.let { { Text(it) } },
         leading = leading ?: icon?.let { { Icon(it, contentDescription = null) } },
         trailing = {
             Switch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                enabled = enabled,
                 thumbContent = if (checked) {
                     { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
                 } else {
@@ -278,14 +253,13 @@ fun SegmentedSwitchItem(
 fun SegmentedCard(
     position: SegmentPosition,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(10.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
         shape = animatedSegmentShape(position),
-        color = containerColor,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -343,13 +317,9 @@ fun ShapeIcon(
 
 /** 返回按钮：按压时形变的标准图标按钮 */
 @Composable
-fun BackButton(onClick: () -> Unit, tint: Color = Color.Unspecified) {
+fun BackButton(onClick: () -> Unit) {
     IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
-        Icon(
-            Icons.AutoMirrored.Outlined.ArrowBack,
-            contentDescription = "返回",
-            tint = if (tint == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else tint,
-        )
+        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
     }
 }
 
@@ -426,12 +396,9 @@ fun LoadingState(modifier: Modifier = Modifier, label: String? = null) {
     }
 }
 
-/**
- * 波浪进度条：[fraction] 为 null 时不确定进度；确定进度时数值变化平滑过渡。
- * 常驻显示的静态进度传 [moving] = false：波纹不再流动（流动是逐帧动画，页面停留期间会一直重绘）。
- */
+/** 波浪进度条：[fraction] 为 null 时不确定进度；确定进度时数值变化平滑过渡 */
 @Composable
-fun WavyProgress(fraction: Float?, modifier: Modifier = Modifier, moving: Boolean = true) {
+fun WavyProgress(fraction: Float?, modifier: Modifier = Modifier) {
     if (fraction == null) {
         LinearWavyProgressIndicator(modifier = modifier.fillMaxWidth())
     } else {
@@ -443,7 +410,6 @@ fun WavyProgress(fraction: Float?, modifier: Modifier = Modifier, moving: Boolea
         LinearWavyProgressIndicator(
             progress = { animated },
             modifier = modifier.fillMaxWidth(),
-            waveSpeed = if (moving) WavyProgressIndicatorDefaults.LinearDeterminateWavelength else 0.dp,
         )
     }
 }

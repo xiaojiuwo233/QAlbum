@@ -3,7 +3,6 @@ package com.xjw.qalbum.data.repository
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
-import androidx.paging.PagingSource
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.paging.RefreshGate
@@ -36,7 +35,7 @@ class ImageRepository(
      * 开启占位：网格从一开始就知道总数，快速滚动条可以直接拖到任意位置；跳得远时（超过 [JUMP_THRESHOLD]）
      * 不再逐页加载过去，而是在目标位置重新加载。
      */
-    fun timelinePager(sort: GallerySort, stacked: Boolean, gate: RefreshGate? = null): Flow<PagingData<ImageEntity>> {
+    fun timelinePager(sort: GallerySort, stacked: Boolean, gate: RefreshGate): Flow<PagingData<ImageEntity>> {
         val factory = when (sort) {
             GallerySort.DATE_DESC -> { { imageDao.pagingActiveTimeline(stacked) } }
             GallerySort.DATE_ASC -> { { imageDao.pagingActiveTimelineByDateAsc(stacked) } }
@@ -55,12 +54,12 @@ class ImageRepository(
                 enablePlaceholders = true,
                 jumpThreshold = JUMP_THRESHOLD,
             ),
-            pagingSourceFactory = gated(gate, factory),
+            pagingSourceFactory = gate.gated(factory),
         ).flow
     }
 
     /** 归档页：每张图一格；[statuses] 见 ArchiveManager.statusesOf */
-    fun archiveTimelinePager(statuses: List<String>, sort: SourceSort, gate: RefreshGate? = null): Flow<PagingData<ImageEntity>> {
+    fun archiveTimelinePager(statuses: List<String>, sort: SourceSort, gate: RefreshGate): Flow<PagingData<ImageEntity>> {
         return Pager(
             config = PagingConfig(
                 pageSize = 50,
@@ -70,13 +69,9 @@ class ImageRepository(
                 enablePlaceholders = true,
                 jumpThreshold = JUMP_THRESHOLD,
             ),
-            pagingSourceFactory = gated(gate) { imageDao.pagingArchiveTimeline(statuses, sort.ordinal) },
+            pagingSourceFactory = gate.gated { imageDao.pagingArchiveTimeline(statuses, sort.ordinal) },
         ).flow
     }
-
-    /** 给了闸门就包一层：批量操作期间网格保持原样，结束后统一刷新 */
-    private fun gated(gate: RefreshGate?, factory: () -> PagingSource<Int, ImageEntity>): () -> PagingSource<Int, ImageEntity> =
-        gate?.gated(factory) ?: factory
 
     fun observeTimelineDateBucketCounts(stacked: Boolean): Flow<Map<Long, Int>> =
         imageDao.observeTimelineDateBucketCounts(stacked).map { rows -> rows.toBucketCountMap() }.throttleLatest()
@@ -162,12 +157,6 @@ class ImageRepository(
 
     suspend fun getById(id: Long): ImageEntity? = imageDao.getById(id)
 
-    /** 按 id 取图；分块查询，避免 id 过多触及 SQLite 变量上限（调用方均按 id 重映，不依赖顺序）。 */
-    suspend fun getByIds(ids: List<Long>): List<ImageEntity> =
-        if (ids.isEmpty()) emptyList()
-        else if (ids.size <= SQL_IDS_CHUNK) imageDao.getByIds(ids)
-        else ids.chunked(SQL_IDS_CHUNK).flatMap { imageDao.getByIds(it) }
-
     /** 同一张图的全部现存版本（原图 / 预览图 / 缩略图） */
     suspend fun familyMembers(group: Long): List<ImageEntity> = imageDao.familyMembers(group)
 
@@ -178,14 +167,10 @@ class ImageRepository(
     fun observeCleanedStats(): Flow<ImageDao.CleanedStatsRow> = imageDao.observeCleanedStats().calmDuringBulkWrites()
     fun observeCleanedStatsSince(since: Long): Flow<ImageDao.CleanedStatsRow> = imageDao.observeCleanedStatsSince(since).calmDuringBulkWrites()
     fun observeSourceBreakdown(): Flow<List<ImageDao.SourceBreakdownRow>> = imageDao.observeSourceBreakdown().throttleLatest()
-    fun observeArchiveCount(statuses: List<String>): Flow<Int> = imageDao.observeArchiveCount(statuses).throttleLatest()
     fun observeThumbnailTrashSummary(): Flow<ImageDao.ThumbnailTrashSummary> =
         imageDao.observeThumbnailTrashSummary().calmDuringBulkWrites()
 
     companion object {
-        /** 单条 IN 查询里 id 的安全上限（远低于 SQLite 999/32766 变量限制） */
-        private const val SQL_IDS_CHUNK = 900
-
         /** 详情页时间线窗口默认半径（锚点前后各取的 id 数），滑动耗尽再续页 */
         const val TIMELINE_WINDOW_RADIUS = 500
 

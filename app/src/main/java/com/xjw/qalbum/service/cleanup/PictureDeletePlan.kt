@@ -51,7 +51,7 @@ internal data class PictureAsset(
 )
 
 internal data class PictureFileGroup(
-    val key: String, val selectedIds: Set<Long>, val assets: List<PictureAsset>, val linked: Boolean, val blocked: Block? = null,
+    val key: String, val selectedIds: Set<Long>, val assets: List<PictureAsset>, val blocked: Block? = null,
 ) { enum class Block { PROTECTED, SHARED, UNAVAILABLE } }
 
 /** [bytes] 处理掉的文件大小（统计用） */

@@ -36,7 +36,6 @@ fun <T> ConnectedChoiceRow(
     label: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: (T) -> Boolean = { true },
     icon: ((T) -> ImageVector)? = null,
 ) {
     Row(
@@ -48,7 +47,6 @@ fun <T> ConnectedChoiceRow(
             ToggleButton(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
-                enabled = enabled(option),
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()

@@ -22,7 +22,6 @@ import kotlinx.coroutines.launch
 fun StaggeredEntrance(
     index: Int,
     modifier: Modifier = Modifier,
-    stepMillis: Long = 45L,
     content: @Composable () -> Unit,
 ) {
     val offset = remember { Animatable(1f) }
@@ -31,7 +30,7 @@ fun StaggeredEntrance(
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val distance = with(LocalDensity.current) { 24.dp.toPx() }
     LaunchedEffect(Unit) {
-        delay(index.coerceAtMost(10) * stepMillis)
+        delay(index.coerceAtMost(10) * 45L)
         launch { offset.animateTo(0f, spatial) }
         alpha.animateTo(1f, effects)
     }

@@ -16,10 +16,7 @@ import rikka.shizuku.Shizuku
  */
 enum class ShizukuState { NotInstalled, NotRunning, PermissionDenied, Granted }
 
-data class ShizukuStatus(
-    val state: ShizukuState,
-    val versionCode: Int = 0,
-)
+data class ShizukuStatus(val state: ShizukuState)
 
 /** 探测一次 Shizuku 当前状态，不依赖回调 */
 fun probeShizuku(context: Context): ShizukuStatus {
@@ -35,11 +32,7 @@ fun probeShizuku(context: Context): ShizukuStatus {
             ShizukuStatus(ShizukuState.NotRunning)
         } else {
             val granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-            val version = runCatching { Shizuku.getVersion() }.getOrDefault(0)
-            ShizukuStatus(
-                state = if (granted) ShizukuState.Granted else ShizukuState.PermissionDenied,
-                versionCode = version,
-            )
+            ShizukuStatus(if (granted) ShizukuState.Granted else ShizukuState.PermissionDenied)
         }
     } catch (t: Throwable) {
         // 已确认安装：API 异常按「服务未启动」归类
@@ -48,7 +41,7 @@ fun probeShizuku(context: Context): ShizukuStatus {
 }
 
 /** 主动向 Shizuku 申请权限。结果通过 [Shizuku.OnRequestPermissionResultListener] 回调，不阻塞调用方 */
-fun requestShizukuPermission(requestCode: Int = REQ_CODE) {
+fun requestShizukuPermission() {
     try {
         if (Shizuku.isPreV11()) {
             // 兼容老版本：使用 ContextCompat 模式
@@ -56,7 +49,7 @@ fun requestShizukuPermission(requestCode: Int = REQ_CODE) {
             return
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            Shizuku.requestPermission(requestCode)
+            Shizuku.requestPermission(REQ_CODE)
         }
     } catch (_: Throwable) {
         // 没装/没起服务时 Shizuku.requestPermission 可能抛 IllegalStateException
