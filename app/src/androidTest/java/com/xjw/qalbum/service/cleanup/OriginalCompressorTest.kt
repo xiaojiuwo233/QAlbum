@@ -3,6 +3,8 @@ package com.xjw.qalbum.service.cleanup
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
+import android.os.DeadObjectException
+import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.TestSettings
@@ -10,8 +12,10 @@ import com.xjw.qalbum.appContext
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.exec
+import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsImpl
-import com.xjw.qalbum.fileops.inProcessFiles
+import com.xjw.qalbum.fileops.IFileOps
+import com.xjw.qalbum.fileops.InProcessFileOps
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator.Session
 import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
@@ -99,6 +103,26 @@ class OriginalCompressorTest {
         assertNull(db.originalBackupDao().getByImageId(id))
         val restored = db.imageDao().getById(id)!!
         assertEquals(listOf(before.size.toLong(), 2048L, 1536L, 2L), listOf(restored.size, restored.width.toLong(), restored.height.toLong(), restored.optimized.toLong()))
+    }
+
+    /** QQ 清掉了压缩后的文件（连同空目录），扫描把它标为不在了：备份照样能放回去 */
+    @Test
+    fun theOriginalComesBackAfterQqRemovedTheCompressedFile() = runBlocking {
+        val (file, id) = original(2048, 1536)
+        val before = file.readBytes()
+        val compressor = compressor()
+        assertEquals(1, compressor.compress(listOf(id), QUALITY, MAX_SIDE).compressed)
+        backups += File(db.originalBackupDao().getByImageId(id)!!.backupPath!!)
+        file.parentFile!!.deleteRecursively()
+        db.exec("UPDATE images SET status = 'missing' WHERE id = $id")
+        // 还原到一半进程没了：对账不能把备份当成没用的删掉
+        db.exec("UPDATE original_backups SET state = 'restoring'")
+        compressor.reconcile()
+
+        assertTrue(compressor.restore(id))
+        assertArrayEquals(before, file.readBytes())
+        assertEquals("active" to before.size.toLong(), db.imageDao().getById(id)!!.let { it.status to it.size })
+        assertNull(db.originalBackupDao().getByImageId(id))
     }
 
     @Test
@@ -387,6 +411,35 @@ class OriginalCompressorTest {
     }
 
     @Test
+    fun changingQualityKeepsUncheckedPicturesUnchecked() = runBlocking {
+        val coordinator = coordinator()
+        val ids = (1..2).map { original(1024, 768).second }
+        coordinator.start(ids)
+        coordinator.awaitReview()
+        coordinator.toggle(ids[0])
+        coordinator.setQuality(50)
+        assertEquals(listOf(ids[1]), coordinator.awaitReview { it.quality == 50 }.chosen.map { it.image.id })
+    }
+
+    @Test
+    fun aFailureWhilePreparingClosesTheReview() = runBlocking {
+        val (_, first) = original(1024, 768)
+        val (broken, second) = original(1024, 768)
+        // 压到第二张时文件访问断开
+        val files = object : IFileOps by InProcessFileOps() {
+            override fun openRead(path: String): ParcelFileDescriptor? =
+                if (path == broken.path) throw DeadObjectException() else FileOpsImpl.openRead(path)
+        }
+        val coordinator = coordinator(files)
+        val message = async { coordinator.messages.first() }
+        yield()
+        coordinator.start(listOf(first, second))
+        assertTrue(withTimeout(30_000) { message.await() }.startsWith("压缩失败"))
+        assertNull(coordinator.session.value)
+        assertTrue(previewDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
     fun largeSelectionsCompressSamplesAndListUnsupportedOnes() = runBlocking {
         val coordinator = coordinator()
         val many = (1..CompressionCoordinator.FULL_LIMIT + 5).map { original(320, 240).second }
@@ -413,16 +466,16 @@ class OriginalCompressorTest {
         const val MAX_SIDE = 1024
     }
 
-    private fun compressor() = OriginalCompressor(
-        appContext, db, GlobalContext.get().get(), GlobalContext.get().get(), settings, bindOverride = { inProcessFiles() },
+    private fun compressor(files: IFileOps = InProcessFileOps()) = OriginalCompressor(
+        appContext, db, GlobalContext.get().get(), GlobalContext.get().get(), settings, bindOverride = { BoundFileOps(files) {} },
     )
 
     /** 先对比再替换的流程（不保留原图） */
-    private suspend fun coordinator(): CompressionCoordinator {
+    private suspend fun coordinator(files: IFileOps = InProcessFileOps()): CompressionCoordinator {
         settings.setCompressKeepOriginal(false)
         val koin = GlobalContext.get()
         val scope = testSettings.scope
-        val compressor = compressor()
+        val compressor = compressor(files)
         val tasks = BackgroundTasks(appContext)
         val quarantine = QuarantineManager(appContext, koin.get(), db, db.imageDao(), db.cleanupDao(), settings, koin.get(), ArchiveManager(db, settings, scope))
         return CompressionCoordinator(db, compressor, CleanupRunner(quarantine, compressor, tasks, scope), settings, tasks, scope)

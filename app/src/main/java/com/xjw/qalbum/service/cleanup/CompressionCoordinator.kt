@@ -15,6 +15,7 @@ import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.common.formatBytes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 /**
  * 压缩的统一入口：图库、看图页、清理规则、聊天来源都走这里。
@@ -94,6 +96,9 @@ class CompressionCoordinator(
     /** 每次重新压缩（换质量）或结束对比都加一：过期的压缩结果不再显示、直接删掉 */
     private var generation = 0
 
+    /** 对比页上取消勾选的图：换个质量重新压缩后仍然不勾 */
+    private var unchecked = emptySet<Long>()
+
     /** 压缩这些图（只处理其中能压缩的） */
     fun start(ids: Collection<Long>) {
         if (ids.isEmpty() || demo?.blocks() == true) return
@@ -126,6 +131,7 @@ class CompressionCoordinator(
             val targets = if (eligible.size <= FULL_LIMIT) eligible else sample(eligible)
             val chosen = targets.map { it.id }.toSet()
             synchronized(lock) {
+                unchecked = emptySet()
                 plan = Plan(
                     targets = targets,
                     remaining = eligible.map { it.id }.filterNot { it in chosen },
@@ -156,9 +162,9 @@ class CompressionCoordinator(
     fun toggle(imageId: Long) {
         synchronized(lock) {
             val review = _session.value as? Session.Review ?: return
-            _session.value = review.copy(
-                entries = review.entries.map { if (it.preview.image.id == imageId && it.prepared != null) it.copy(checked = !it.checked) else it },
-            )
+            val entry = review.entries.firstOrNull { it.preview.image.id == imageId && it.prepared != null } ?: return
+            unchecked = if (entry.checked) unchecked + imageId else unchecked - imageId
+            _session.value = review.copy(entries = review.entries.map { if (it === entry) it.copy(checked = !it.checked) else it })
         }
     }
 
@@ -215,21 +221,36 @@ class CompressionCoordinator(
     }
 
     private fun prepare(quality: Int) {
-        val (current, gen) = synchronized(lock) {
+        val (current, gen, skip) = synchronized(lock) {
             val current = plan ?: return
             generation++
             _session.value = Session.Preparing(quality, current.eligible, 0, current.targets.size)
-            current to generation
+            Triple(current, generation, unchecked)
         }
         job?.cancel()
         job = appScope.launch {
             val started = System.nanoTime()
-            val previews = tasks.track("压缩对比", cancellable = false) {
-                compressor.prepare(current.targets, quality, current.maxSide) { done ->
-                    publish(gen, Session.Preparing(quality, current.eligible, done, current.targets.size))
+            val previews = try {
+                tasks.track("压缩对比", cancellable = false) {
+                    compressor.prepare(current.targets, quality, current.maxSide) { done ->
+                        publish(gen, Session.Preparing(quality, current.eligible, done, current.targets.size))
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 存储写满、文件访问断开：收起对比页，不一直停在「正在压缩」
+                Timber.w(e, "Compress: prepare failed")
+                synchronized(lock) {
+                    if (gen != generation) return@launch
+                    plan = null
+                    _session.value = null
+                }
+                _messages.tryEmit("压缩失败，请检查存储空间和文件访问后重试")
+                return@launch
             }
-            val entries = previews.map { Entry(it, checked = it is Preview.Ready) } + current.unavailable.map { Entry(it, checked = false) }
+            val entries = previews.map { Entry(it, checked = it is Preview.Ready && it.image.id !in skip) } +
+                current.unavailable.map { Entry(it, checked = false) }
             val review = Session.Review(quality, current.eligible, current.eligibleBytes, current.skipped, entries, current.remaining, current.maxSide)
             // 期间换了质量或撤销：这批结果作废
             if (!publish(gen, review)) {

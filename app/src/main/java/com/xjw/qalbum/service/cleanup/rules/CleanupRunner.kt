@@ -14,6 +14,7 @@ import com.xjw.qalbum.ui.common.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,10 +26,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
- * 批量处理用户选中的图片：移入回收站或直接压缩，每批 [PAGE] 张。跑在 App 级作用域并登记为后台任务
+ * 批量处理用户选中的图片：移入回收站每批 [PAGE] 张，直接压缩一次一张。跑在 App 级作用域并登记为后台任务
  * （通知栏显示进度，离开页面、切到后台都不中断）；一次跑一个，后来的排队。
  */
 class CleanupRunner(
@@ -69,7 +71,8 @@ class CleanupRunner(
         enqueue(ruleId, "压缩原图", RuleAction.COMPRESS, ids.toList(), { totals, result, ms ->
             analytics?.compressed(from, ids.size, totals.done, totals.failed, totals.skipped, totals.saved, ms, quality, maxSide, null, result)
         }) { page, progress ->
-            val outcome = compressor.compress(page, quality, maxSide, progress)
+            // 一次一张，做完手上这张才停：中途停止时已经替换的都算进结果
+            val outcome = withContext(NonCancellable) { compressor.compress(page, quality, maxSide, progress) }
             Step(done = outcome.compressed, saved = outcome.savedBytes, skipped = outcome.skipped, failed = outcome.failed)
         }
     }
@@ -169,7 +172,7 @@ class CleanupRunner(
         }
         report(0)
         try {
-            for (page in ids.chunked(PAGE)) {
+            for (page in ids.chunked(if (action == RuleAction.COMPRESS) 1 else PAGE)) {
                 currentCoroutineContext().ensureActive()
                 // 没有文件访问（未授权、Shizuku 中途断开）：停下说明原因，不把整批记成「未处理」
                 quarantine.fileAccessError()?.let { error ->

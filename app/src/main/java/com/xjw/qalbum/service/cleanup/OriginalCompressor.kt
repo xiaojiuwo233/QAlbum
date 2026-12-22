@@ -15,7 +15,6 @@ import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsClient
 import com.xjw.qalbum.fileops.FileOpsImpl
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -148,8 +147,8 @@ class OriginalCompressor(
                     }
                     onProgress(index + 1)
                 }
-            } catch (e: CancellationException) {
-                // 换了质量或撤销：已经压好的临时文件一并删掉
+            } catch (e: Exception) {
+                // 换了质量、撤销，或者中途出错：已经压好的临时文件一并删掉
                 discard(previews.mapNotNull { (it as? Preview.Ready)?.prepared })
                 throw e
             }
@@ -333,20 +332,23 @@ class OriginalCompressor(
 
     // ---- 还原 / 删除备份 ----
 
-    /** 还原原图：备份写回原位置，替换压缩后的文件；压缩记录随之删除 */
+    /** 还原原图：备份写回原位置，替换压缩后的文件（已经没了就直接放回去）；压缩记录随之删除 */
     suspend fun restore(imageId: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             val record = backups.getByImageId(imageId)?.takeIf { it.state == STATE_READY && it.backupPath != null }
                 ?: return@withLock false
             withBound { bound ->
-                val state = bound.callWithTimeout { it.statFiles(arrayOf(record.path)) }.firstOrNull()?.split('|')
-                if (state == null || state.size != 4 || state[0] != "S" || state[1].toLongOrNull() != record.compressedSize) {
-                    return@withBound false
+                val state = bound.callWithTimeout { it.statFiles(arrayOf(record.path)) }.first().split('|')
+                val stamp = when {
+                    state[0] == "S" && state[1].toLongOrNull() == record.compressedSize -> state[3]
+                    // 压缩后的文件已经被 QQ 清掉：原图直接放回原位置（图在回收站里时路径已经让出，不算）
+                    state[0] == "M" && images.getById(imageId)?.path == record.path -> ""
+                    else -> return@withBound false
                 }
                 if (backups.markRestoring(record.id) != 1) return@withBound false
                 val code = try {
                     bound.callWithTimeout(timeoutMs = REPLACE_TIMEOUT_MS) {
-                        it.restoreFileChecked(record.backupPath!!, record.path, state[3], record.originalMtime)
+                        it.restoreFileChecked(record.backupPath!!, record.path, stamp, record.originalMtime)
                     }
                 } catch (e: Exception) {
                     Timber.w(e, "Compress: restore failed for $imageId")
@@ -373,6 +375,7 @@ class OriginalCompressor(
                 record.imageId, record.originalSize, record.originalWidth, record.originalHeight,
                 NOT_WORTH, record.originalMime ?: JPEG, record.compressedSize, record.originalMtime,
             )
+            images.reviveByIds(listOf(record.imageId))
             backups.delete(record.id)
         }
     }
@@ -389,10 +392,10 @@ class OriginalCompressor(
         purge(imageIds.mapNotNull { backups.getByImageId(it) }.filter { it.state == STATE_READY && it.backupPath != null })
 
     suspend fun purgeAll(onProgress: (Int) -> Unit = {}): Int {
+        val last = backups.lastId()
         var afterId = 0L
         var purged = 0
         while (true) {
-        val last = backups.lastId()
             val page = backups.listReady(afterId, PURGE_CHUNK, last)
             if (page.isEmpty()) break
             afterId = page.last().id
@@ -458,7 +461,8 @@ class OriginalCompressor(
                                     finishRestore(record)
                                     record.backupPath?.let { path -> runCatching { bound.callWithTimeout { it.deleteFiles(arrayOf(path)) } } }
                                 }
-                                record.compressedSize -> backups.rollbackRestoring(record.id)
+                                // 还没写回去（原位置本来就可能没有文件）：备份留着，可以再还原
+                                null, record.compressedSize -> backups.rollbackRestoring(record.id)
                                 else -> discard(bound, record)
                             }
                         }
