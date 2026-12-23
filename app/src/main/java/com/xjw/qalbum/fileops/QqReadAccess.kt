@@ -9,7 +9,6 @@ import android.system.OsConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -53,38 +52,22 @@ internal object QqReadAccess {
         return expected
     }
 
+    /** 各数据库与 WAL 的大小、位置与修改时间，不含不存在的 */
     fun state(userId: Int, account: String): String {
         val result = JSONObject()
-        files.forEach { name ->
+        for (name in databases.flatMap { listOf(it, "$it-wal") }) {
             val file = source(userId, account, name)
             val stat = try {
                 Os.lstat(file.path)
             } catch (e: ErrnoException) {
-                if (e.errno != OsConstants.ENOENT) throw e
-                null
+                if (e.errno == OsConstants.ENOENT) continue
+                throw e
             }
-            if (stat == null) result.put(name, JSONObject.NULL) else {
-                require(OsConstants.S_ISREG(stat.st_mode)) { "QQ 数据库不是普通文件" }
-                val modified = if (Build.VERSION.SDK_INT >= 27) "${stat.st_mtim.tv_sec}:${stat.st_mtim.tv_nsec}" else stat.st_mtime.toString()
-                val changed = if (Build.VERSION.SDK_INT >= 27) "${stat.st_ctim.tv_sec}:${stat.st_ctim.tv_nsec}" else stat.st_ctime.toString()
-                val state = JSONObject().put("size", stat.st_size).put("inode", stat.st_ino)
-                    .put("device", stat.st_dev).put("mtime", modified).put("ctime", changed)
-                if (Build.VERSION.SDK_INT < 27) {
-                    // Android 8.0 的修改时间只精确到秒，另用内容摘要判断同一秒内的写入
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
-                    FileInputStream(fd).use { input ->
-                        val buffer = ByteArray(128 * 1024)
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            digest.update(buffer, 0, n)
-                        }
-                    }
-                    state.put("fingerprint", digest.digest().joinToString("") { "%02x".format(it) })
-                }
-                result.put(name, state)
-            }
+            require(OsConstants.S_ISREG(stat.st_mode)) { "QQ 数据库不是普通文件" }
+            // Android 8.0 的 StructStat 只精确到秒，改用 stat 命令
+            val modified = if (Build.VERSION.SDK_INT >= 27) "${stat.st_mtim.tv_sec}:${stat.st_mtim.tv_nsec}"
+            else ProcessBuilder("/system/bin/stat", "-c", "%y", file.path).start().inputStream.bufferedReader().use { it.readText().trim() }
+            result.put(name, JSONObject().put("size", stat.st_size).put("inode", stat.st_ino).put("device", stat.st_dev).put("mtime", modified))
         }
         return result.toString()
     }
@@ -106,7 +89,7 @@ internal object QqReadAccess {
     private fun pinChecked(userId: Int, account: String, name: String): Int {
         require(name in databases)
         val shm = source(userId, account, "$name-shm")
-        if (!shm.isFile || !qqRunning()) return PIN_NOT_NEEDED
+        if (!shm.isFile || !qqRunning(userId)) return PIN_NOT_NEEDED
         // 先释放同一文件上次没释放的，同一进程内的 fcntl 锁不能重叠
         pins.entries.filter { it.value.first == shm.path }.forEach { unpin(it.key) }
         val pin = WalCheckpointPin.acquire(shm, PIN_TIMEOUT_MS) ?: return PIN_BUSY
@@ -120,18 +103,19 @@ internal object QqReadAccess {
         pins.remove(handle)?.second?.close()
     }
 
-    /** QQ 的主进程或子进程在运行 */
-    private fun qqRunning(): Boolean = File("/proc").listFiles()?.any { dir ->
+    /** 这个用户的 QQ 主进程或子进程在运行 */
+    private fun qqRunning(userId: Int): Boolean = File("/proc").listFiles()?.any { dir ->
         if (!dir.name.all(Char::isDigit)) return@any false
         val name = runCatching { File(dir, "cmdline").readBytes() }.getOrNull()
             ?.let { String(it).substringBefore('\u0000') } ?: return@any false
-        name == QQ_PACKAGE || name.startsWith("$QQ_PACKAGE:")
+        (name == QQ_PACKAGE || name.startsWith("$QQ_PACKAGE:")) &&
+            runCatching { Os.stat(dir.path).st_uid / UIDS_PER_USER }.getOrNull() == userId
     } == true
 
     /** 强制停止 QQ，返回值见 IFileOps.forceStopQq */
     fun forceStop(userId: Int): Int {
         root(userId)
-        if (!qqRunning()) return 0
+        if (!qqRunning(userId)) return 0
         val process = ProcessBuilder("/system/bin/cmd", "activity", "force-stop", "--user", userId.toString(), QQ_PACKAGE)
             .redirectErrorStream(true)
             .start()
@@ -144,7 +128,7 @@ internal object QqReadAccess {
         }
         // 等进程退出
         repeat(20) {
-            if (!qqRunning()) return 1
+            if (!qqRunning(userId)) return 1
             Thread.sleep(100)
         }
         return -1
@@ -160,6 +144,7 @@ internal object QqReadAccess {
     const val PIN_FAILED = -2
 
     private const val QQ_PACKAGE = "com.tencent.mobileqq"
+    private const val UIDS_PER_USER = 100_000
     private const val PIN_TIMEOUT_MS = 10_000L
     private const val PIN_LIFETIME_MINUTES = 10L
     private const val FORCE_STOP_TIMEOUT_SECONDS = 10L

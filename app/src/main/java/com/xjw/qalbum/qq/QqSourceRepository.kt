@@ -189,21 +189,23 @@ class QqSourceRepository(
                 // 这次写入的内容都在这个位置之后
                 val baseline = readBaseline()
                 bound = reader.bind()
+                // 图片目录在哪个系统用户下，就读哪个用户的 QQ
+                val root = settings.chatpicPath.first()
+                val userId = QqStorageRoots.fromChatpic(root).userId
                 if (forceStopQq) {
                     _progress.value = QqSourceProgress("强制停止 QQ")
                     // 停不下来也继续读，由复制时核对
-                    val stopped = try { reader.forceStopQq(bound) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                    val stopped = try { reader.forceStopQq(bound, userId) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
                     Timber.i("QQ force-stopped before reading: ok=%s", stopped)
                 }
                 stage = "account_catalog"
                 _progress.value = QqSourceProgress("读取 QQ 账号目录")
-                val accounts = reader.accounts(bound)
+                val accounts = reader.accounts(bound, userId)
                 check(accounts.isNotEmpty()) { "QQ 未缓存可读取的账号数据库" }
                 accountCount = accounts.size
                 // 账号目录与 uid 只记在详细日志里
                 if (AppLog.detailed) Timber.i("QQ accounts: %s", accounts.joinToString { "${it.key} uid=${it.uid}" })
                 settings.setQqSourcesComplete(false)
-                val root = settings.chatpicPath.first()
                 accounts.forEachIndexed { index, account ->
                     currentCoroutineContext().ensureActive()
                     var qqRunning = false

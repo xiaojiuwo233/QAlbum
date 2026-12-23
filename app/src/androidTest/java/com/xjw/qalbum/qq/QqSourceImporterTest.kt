@@ -298,13 +298,17 @@ class QqSourceImporterTest {
 
         // 按消息 MD5 命名的预览图，不用核对
         val shown = image(QqCachePaths.relativePaths(hex(photo))[0], "chatimg", sent + 400, 720, 540)
-        val contents = mapOf("$root/$previewPath" to previewBytes, "$root/$strangerPath" to ByteArray(4096) { 1 })
+        // 第一次读不了，下次再核对
+        val laterBytes = ByteArray(2048) { (it * 3).toByte() }
+        val laterPath = QqCachePaths.relativePaths(md5Of(laterBytes))[0]
+        val later = image(laterPath, "chatimg", sent + 600, 720, 540)
+        val contents = mutableMapOf("$root/$previewPath" to previewBytes, "$root/$strangerPath" to ByteArray(4096) { 1 })
         val opened = mutableListOf<String>()
         val self = db.qqSourceDao().facetId(1, opaqueKey(account.key, "sender", account.uid))!!
         val linker = QqSentPreviewLinker(db) { path -> opened += path; contents[path]?.inputStream() }
         assertEquals(1, linker.link(listOf(self)))
         // 只核对没关联任何消息的
-        assertEquals(setOf("$root/$previewPath", "$root/$strangerPath"), opened.toSet())
+        assertEquals(setOf("$root/$previewPath", "$root/$strangerPath", "$root/$laterPath"), opened.toSet())
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_image_contexts WHERE image_id = $preview"))
         assertEquals(0, db.int("SELECT COUNT(*) FROM qq_image_contexts WHERE image_id = $stranger"))
         // 并进原图那一家
@@ -317,10 +321,13 @@ class QqSourceImporterTest {
         val deleted = ids(CleanupRule.DeletedChats, 0)
         assertTrue(preview !in deleted && raw !in deleted)
         assertTrue(stranger in deleted)
-        // 再读一次不会重复核对
+        // 核对过的不再重复
+        contents["$root/$laterPath"] = laterBytes
         opened.clear()
+        assertEquals(1, linker.link(listOf(self)))
+        assertEquals(listOf("$root/$laterPath"), opened)
+        assertEquals(setOf(preview, later), ids(CleanupRule.SentPreviews, 0))
         assertEquals(0, linker.link(listOf(self)))
-        assertTrue(opened.isEmpty())
         // 预览重新入库后，扫描结束时并回原图那一家
         db.exec("UPDATE images SET variant_group = ${QqCachePaths.familyKey("$root/$previewPath")} WHERE id = $preview")
         QqSentPreviewLinker.mergeFamilies(db)

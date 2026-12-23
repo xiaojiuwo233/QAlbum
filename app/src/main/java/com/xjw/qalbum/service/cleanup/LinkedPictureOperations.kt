@@ -83,7 +83,7 @@ internal class LinkedPictureOperations(
                     val token=UUID.randomUUID().toString()
                     for(image in rows) {
                         drafts+=QuarantineEntity(imageId=image.id,originalPath=image.path,quarantinePath=File(directory,"${token}_${image.id}_${image.filename}").path,
-                            thumbnailPath=null,reason=reason,ocrSummary=null,size=image.size,quarantinedAt=now,expiresAt=expiresAt,
+                            thumbnailPath=null,reason=reason,size=image.size,quarantinedAt=now,expiresAt=expiresAt,
                             state="pending",groupId=token,fileCount=rows.size,sourceStamp=item.group.assets.first { it.path==image.path }.stamp)
                         owners+=item
                     }

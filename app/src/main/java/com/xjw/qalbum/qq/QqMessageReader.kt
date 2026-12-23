@@ -95,10 +95,11 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
             }
         }
 
+        // [ids] 从小到大
         suspend fun consumeIds(ids: List<Long>) {
-            val batch = readRows(ids.sorted())
+            val batch = readRows(ids)
             stats = QqMessageReadStats(stats.inspected + ids.size, stats.skipped + batch.skipped,
-                stats.unreadable + batch.unreadable, stats.incompleteTable, maxOf(stats.maxRowid, ids.max()))
+                stats.unreadable + batch.unreadable, stats.incompleteTable, maxOf(stats.maxRowid, ids.last()))
             consume(batch.rows, stats)
         }
 
@@ -142,7 +143,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
                     }
                 } catch (_: SQLiteDatabaseCorruptException) { return stats.copy(incompleteTable = true) }
                 if (ids.isEmpty()) return stats.copy(incompleteTable = true)
-                consumeIds(ids)
+                consumeIds(ids.asReversed())
                 before = ids.last()
             }
         }

@@ -126,9 +126,9 @@ class ScanPipeline(
             val rootPrefix = "$root/"
             // 跳过的目录不参与比对，不能算消失
             val deniedPrefixes = deniedSources.keys.map { "$it/" }
-            val snapshots = dirSnapshotDao.listAll().filter { snapshot ->
-                snapshot.dirPath.startsWith(rootPrefix) && deniedPrefixes.none { snapshot.dirPath.startsWith(it) }
-            }
+            // 换过图片目录时，旧目录里的图不再属于图库
+            val (known, elsewhere) = dirSnapshotDao.listAll().partition { it.dirPath.startsWith(rootPrefix) }
+            val snapshots = known.filter { snapshot -> deniedPrefixes.none { snapshot.dirPath.startsWith(it) } }
 
             // 一个目录也没列到，可能是存储没挂载或路径填错，不能当成全部消失
             if (fsDirs.isEmpty()) {
@@ -155,7 +155,8 @@ class ScanPipeline(
             val toScan = if (mode == ScanMode.INCREMENTAL) dirDiff.toScan else fsDirs
 
             // ---- 消失的目录：里面的图标成已消失 ----
-            if (dirDiff.deletedDirPaths.isNotEmpty()) {
+            val goneDirs = dirDiff.deletedDirPaths + elsewhere.map { it.dirPath }
+            if (goneDirs.isNotEmpty()) {
                 // 大半目录同时消失：可能是重装过 QQ，也可能是没列全，所以再列一遍。
                 // shell 分不出读不了和空目录，一律中止
                 val vanished = dirDiff.deletedDirPaths.size
@@ -174,7 +175,7 @@ class ScanPipeline(
                     }
                 }
                 // 分块提交，避免长时间占住写锁
-                for (chunk in dirDiff.deletedDirPaths.chunked(VANISHED_DIR_TX_CHUNK)) {
+                for (chunk in goneDirs.chunked(VANISHED_DIR_TX_CHUNK)) {
                     db.withTransaction {
                         for (dir in chunk) {
                             imageDao.markMissingInPathRange("$dir/", "${dir}0", startedAt)
@@ -183,7 +184,7 @@ class ScanPipeline(
                     }
                     send(ScanProgress.Enumerating(fsDirs.size))
                 }
-                Timber.i("ScanPipeline: ${dirDiff.deletedDirPaths.size} dirs vanished, rows marked missing")
+                Timber.i("ScanPipeline: ${goneDirs.size} dirs vanished, rows marked missing")
             }
 
             // ---- 分批扫描，前后相邻的批同时进行 ----

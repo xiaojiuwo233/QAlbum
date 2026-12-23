@@ -21,7 +21,7 @@ import com.xjw.qalbum.domain.model.dayKey
         Index(value = ["path"], unique = true),
         Index("variant_group"),
         Index("status"),
-        // 图库合并显示的翻页只读索引。variant_hidden 放在最前，按状态统计的查询才不会误用它
+        // 图库合并显示的清单只读索引。variant_hidden 放在最前，按状态统计的查询才不会误用它
         Index("variant_hidden", "status", "mtime"),
         Index("variant_hidden", "status", "variant_bytes"),
         // 统计只读这个索引；往统计里加列时要一起加进来，缺一列就要逐张查表

@@ -246,8 +246,8 @@ sealed class CleanupRule(val id: String) {
             return """($main
             OR EXISTS (SELECT 1 FROM qq_origin_families f CROSS JOIN qq_origins o ON o.id = f.origin_id
                 WHERE f.family = $row.variant_group AND $condition)
-            OR EXISTS (SELECT 1 FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id
-                WHERE p.path = $row.path AND $condition))"""
+            OR COALESCE($row.variant_group, -$row.id) IN (SELECT COALESCE(m.variant_group, -m.id) FROM qq_origin_paths p
+                CROSS JOIN images m ON m.path = p.path CROSS JOIN qq_origins o ON o.id = p.origin_id WHERE $condition))"""
         }
 
         /** [hasMessage] 里条件出现的次数 */

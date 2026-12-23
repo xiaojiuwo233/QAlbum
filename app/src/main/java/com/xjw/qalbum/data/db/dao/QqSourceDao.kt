@@ -453,9 +453,11 @@ object QqScopeSql {
         val (scopeSql, args) = scope(ids)
         val merged = stacked && content == QqContent.IMAGES
         // `+image_id` 先取成集合，不逐张查关联表
-        val scoped = if (all) "i.id IN (SELECT +image_id FROM qq_image_contexts)" else if (many) "+$scopeSql" else scopeSql
+        val scoped = if (all) "i.id IN (SELECT +image_id FROM qq_image_contexts)" else scopeSql
+        // 旧版 SQLite 自己选不到统计索引，直接指定
+        val images = if (many) "images i INDEXED BY index_images_stats" else "images i"
         return gridQuery(
-            "images i WHERE ${content(content, indexed = many)} AND $scoped" + if (merged) " AND +i.variant_hidden = 0" else "", args, sort,
+            "$images WHERE ${content(content, indexed = many)} AND $scoped" + if (merged) " AND +i.variant_hidden = 0" else "", args, sort,
             id = "i.id", time = "i.mtime", bytes = if (merged) "i.variant_bytes" else "i.size",
         )
     }

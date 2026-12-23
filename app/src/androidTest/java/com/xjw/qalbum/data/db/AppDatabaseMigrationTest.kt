@@ -96,13 +96,13 @@ class AppDatabaseMigrationTest {
         }
     }
 
-    /** 翻页与统计只读索引，索引里少一列就要逐张查表 */
+    /** 清单与统计只读索引，索引里少一列就要逐张查表 */
     private fun checkPlans(db: SupportSQLiteDatabase) {
-        for (key in listOf("mtime", "variant_bytes")) {
-            val plan = plan(db, "SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY $key DESC, id DESC")
-            assertTrue(plan, "COVERING INDEX index_images_variant_hidden_status_$key" in plan && "TEMP B-TREE" !in plan)
+        for (sort in SourceSort.entries) {
+            val plan = plan(db, TimelineSql.index(sort, stacked = true).sql)
+            assertTrue(plan, "COVERING INDEX index_images_variant_hidden_status_${if (sort.byDate) "mtime" else "variant_bytes"}" in plan && "TEMP B-TREE" !in plan)
         }
-        // 规则的查询不走翻页的索引，否则要按时间顺序逐张查表
+        // 规则的查询不走图库的索引，否则要按时间顺序逐张查表
         val rule = plan(db, "SELECT i.* FROM images i WHERE ${CleanupRule.PICTURE} ORDER BY i.mtime DESC, i.id DESC")
         assertFalse(rule, "index_images_variant_hidden" in rule)
 
@@ -115,8 +115,7 @@ class AppDatabaseMigrationTest {
             "SELECT source_type, COUNT(*), SUM(size) FROM images WHERE status = 'active' AND source_type <> 'chatthumb' GROUP BY source_type",
             "SELECT COUNT(*), SUM(size) FROM images WHERE source_type = 'chatthumb' AND status = 'thumbnail_trash'",
             "SELECT COUNT(*), SUM(size) FROM images WHERE status = 'deleted' AND deleted_at >= 1",
-            "SELECT date_bucket, COUNT(*) FROM images WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0 GROUP BY date_bucket",
-        )
+        ) + SourceSort.entries.map { TimelineSql.index(it, stacked = false).sql }
         // 全部来源与图多的群
         val sources = QqContent.entries.flatMap { content ->
             SourceSort.entries.flatMap { sort ->

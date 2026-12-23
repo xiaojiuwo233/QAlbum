@@ -282,6 +282,10 @@ class CleanupRuleQueryTest {
         message(null, chatType = 1, picType = 1000, path = rawC)
         db.linkSources()
         assertEquals(setOf(plain), ids(CleanupRule.GroupOld, 3))
+        // 私聊消息按路径指向同一张图的预览图，也算出现过
+        message(null, chatType = 1, picType = 1000, path = familyPaths(md5D)[0])
+        db.linkSources()
+        assertEquals(emptySet<Long>(), ids(CleanupRule.GroupOld, 3))
     }
 
     /** 一条按路径关联的来源，[daysAgo] 天前发的，[seenAt] 是最近一次读到的时间 */

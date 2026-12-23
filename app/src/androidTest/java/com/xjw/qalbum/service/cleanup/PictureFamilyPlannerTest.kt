@@ -123,6 +123,17 @@ class PictureFamilyPlannerTest {
     }
 
     @Test
+    fun anEmptyFileLeftByQqDoesNotBlockThePicture() = runBlocking {
+        val (img, _, thumb) = paths(md5(12))
+        val imgId = file(img)!!
+        thumb.parentFile!!.mkdirs()
+        thumb.createNewFile()
+        val group = plan(listOf(imgId)).single()
+        assertNull(group.blocked)
+        assertEquals(setOf(img.name), group.files())
+    }
+
+    @Test
     fun sharedPicturesFollowConversationsAndSenders() = runBlocking {
         val shared = file(paths(md5(6))[0])!!
         origin(md5(6), "group", "alice")

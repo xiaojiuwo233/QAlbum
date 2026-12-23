@@ -255,6 +255,8 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                     val mtime = parts[2].toLongOrNull()
                     if (size == null || mtime == null) { unavailable = true; continue }
                     val old = rows[path]
+                    // 扫描不收空文件
+                    if (old == null && size == 0L) continue
                     if (old != null && (old.size != size || old.mtime != mtime || old.status == "missing")) { unavailable = true; continue }
                     assets += PictureAsset(old?.id, path, old?.sourceType ?: cacheType(path) ?: "unknown", size, mtime, parts[3])
                 }

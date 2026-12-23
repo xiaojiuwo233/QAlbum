@@ -9,7 +9,9 @@ import com.xjw.qalbum.appContext
 import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.domain.model.ScanProgress
 import com.xjw.qalbum.fileops.inProcessFiles
+import com.xjw.qalbum.exec
 import com.xjw.qalbum.int
+import com.xjw.qalbum.long
 import com.xjw.qalbum.service.indexer.transport.AidlScanTransport
 import com.xjw.qalbum.service.indexer.transport.DirStat
 import com.xjw.qalbum.service.indexer.transport.ImageProbe
@@ -78,7 +80,7 @@ class ScanPipelineTest {
 
     private fun aidl(): ScanTransport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
 
-    private fun scan(pipeline: ScanPipeline = pipeline()): ScanProgress =
+    private fun scan(pipeline: ScanPipeline = pipeline(), root: File = this.root): ScanProgress =
         runBlocking { pipeline.scan(root.path, ScanMode.FULL).last() }
 
     private fun active(file: File): Int = db.int("SELECT COUNT(*) FROM images WHERE path = ? AND status = 'active'", file.path)
@@ -117,6 +119,34 @@ class ScanPipelineTest {
         // 要用户更换访问方式，不重试
         assertTrue(failed.needsUser)
         assertEquals(1, active(a))
+    }
+
+    @Test
+    fun changingTheFolderReplacesThePicturesUntilItIsChangedBack() {
+        val a = picture("chatimg/abc/Cache_a")
+        scan()
+        val other = File(base, "other/chatpic")
+        val b = File(other, "chatraw/xyz/Cache_b").apply { parentFile!!.mkdirs(); writeBytes(solidJpeg(8, 8)) }
+        scan(root = other)
+        assertEquals(listOf(0, 1), listOf(a, b).map(::active))
+        scan()
+        assertEquals(listOf(1, 0), listOf(a, b).map(::active))
+    }
+
+    @Test
+    fun aPictureDownloadedAgainIsSeenFromThen() {
+        val a = picture("chatimg/abc/Cache_a")
+        val b = picture("chatimg/abc/Cache_b")
+        scan()
+        db.exec("UPDATE images SET first_seen = 1000")
+        a.delete()
+        scan()
+        assertEquals(listOf(0, 1), listOf(a, b).map(::active))
+        picture("chatimg/abc/Cache_a").setLastModified(1_700_000_000_000L)
+        b.setLastModified(1_700_000_000_000L)
+        scan()
+        assertEquals(listOf(1, 1), listOf(a, b).map(::active))
+        assertEquals(listOf(true, false), listOf(a, b).map { db.long("SELECT first_seen FROM images WHERE path = ?", it.path) > 1000 })
     }
 
     @Test

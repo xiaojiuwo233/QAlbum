@@ -28,12 +28,15 @@ class QqSentPreviewLinkerTest {
     }
 
     @Test
-    fun `宽高比一致比时间近几百毫秒更优先`() {
-        val pairs = listOf(
+    fun `宽高比不同的不是同一张图`() {
+        val candidates = listOf(
             candidate(1, 2_000, "portrait", 1_900, rawShape = 3 to 4),
             candidate(1, 2_000, "landscape", 1_100),
-        ).pairs()
-        assertEquals(mapOf(1L to "landscape"), pairs)
+            // 长图缩小后短边只有几十像素，取整的误差较大
+            candidate(1, 2_000, "long", 1_000).copy(previewWidth = 43, previewHeight = 1_200, rawWidth = 1_080, rawHeight = 30_900),
+            candidate(1, 2_000, "unknown", 1_000).copy(previewWidth = 0, previewHeight = 0),
+        )
+        assertEquals(listOf("landscape", "long", "unknown"), candidates.filter(QqSentPreviewLinker::sameShape).map { it.rawPath })
     }
 
     @Test
@@ -55,11 +58,5 @@ class QqSentPreviewLinkerTest {
             ),
         )
         assertEquals(mapOf(1L to "raw", 2L to "raw"), raws)
-    }
-
-    @Test
-    fun `不知道尺寸也能配上`() {
-        val pairs = listOf(candidate(1, 1_000, "raw", 900).copy(previewWidth = 0, previewHeight = 0)).pairs()
-        assertEquals(mapOf(1L to "raw"), pairs)
     }
 }

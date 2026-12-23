@@ -27,39 +27,38 @@ internal class QqSentPreviewLinker(
     suspend fun link(selfSenders: List<Long>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
         if (selfSenders.isEmpty()) return 0
         val dao = db.qqSourceDao()
-        val candidates = dao.sentPreviewCandidates(selfSenders, BEFORE_MS, AFTER_MS)
+        val candidates = dao.sentPreviewCandidates(selfSenders, BEFORE_MS, AFTER_MS).filter(::sameShape)
         if (candidates.isEmpty()) {
             mergeFamilies(db)
             return 0
         }
         val previews = candidates.distinctBy { it.previewId }
-        val verified = HashSet<Long>()
+        val named = HashMap<Long, Boolean>()
         previews.forEachIndexed { index, candidate ->
             currentCoroutineContext().ensureActive()
-            if (namedByOwnContent(candidate.previewPath)) verified += candidate.previewId
+            namedByOwnContent(candidate.previewPath)?.let { named[candidate.previewId] = it }
             onProgress(index + 1, previews.size)
         }
-        val raws = rawsOf(candidates.filter { it.previewId in verified })
+        val raws = rawsOf(candidates.filter { named[it.previewId] == true })
         val now = System.currentTimeMillis()
         db.withTransaction {
-            dao.putPreviewChecks(previews.map { QqPreviewCheckEntity(it.previewPath, it.previewSize, raws[it.previewId], now) })
+            // 读不了的不记，下次再核对
+            dao.putPreviewChecks(previews.filter { it.previewId in named }.map { QqPreviewCheckEntity(it.previewPath, it.previewSize, raws[it.previewId], now) })
         }
         // 并进原图那一家，触发器随之关联到原图的消息
         mergeFamilies(db)
-        Timber.i("QQ sent previews: candidates=%d verified=%d", previews.size, verified.size)
+        Timber.i("QQ sent previews: candidates=%d readable=%d paired=%d", previews.size, named.size, raws.size)
         return raws.size
     }
 
-    private suspend fun namedByOwnContent(path: String): Boolean {
-        val md5 = try {
-            open(path)?.use(::digest) ?: return false
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.w(e, "QQ sent preview unreadable")
-            return false
-        }
-        return path.endsWith("/" + QqCachePaths.relativePaths(md5).first())
+    /** 文件名是否按自己的内容命名，读不了时为 null */
+    private suspend fun namedByOwnContent(path: String): Boolean? = try {
+        open(path)?.use { input -> digest(input)?.let { path.endsWith("/" + QqCachePaths.relativePaths(it).first()) } ?: false }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "QQ sent preview unreadable")
+        null
     }
 
     private fun digest(input: InputStream): String? {
@@ -81,7 +80,6 @@ internal class QqSentPreviewLinker(
         const val BEFORE_MS = 10_000L
         const val AFTER_MS = 2_000L
         private const val MAX_BYTES = 32L * 1024 * 1024
-        private const val SHAPE_PENALTY_MS = 30_000L
 
         /** 把预览并进原图那一家，并重算两边的家族。每次扫描后都要执行：重新入库的预览家族键会按路径重算 */
         suspend fun mergeFamilies(db: AppDatabase) {
@@ -97,7 +95,7 @@ internal class QqSentPreviewLinker(
             Timber.i("QQ sent previews merged into their pictures: %d", moves.size)
         }
 
-        /** 每张预览配一张原图：时间越近越好，宽高比不一致的排在后面。先一对一配，配不上的取得分最好的 */
+        /** 每张预览配一张原图，时间越近越好。先一对一配，配不上的取得分最好的 */
         fun rawsOf(candidates: List<QqPreviewCandidate>): Map<Long, String> {
             val chosen = pair(candidates).associate { it.previewId to it.rawPath }.toMutableMap()
             candidates.groupBy { it.previewId }.forEach { (preview, options) ->
@@ -120,16 +118,16 @@ internal class QqSentPreviewLinker(
 
         private fun score(candidate: QqPreviewCandidate): Long {
             val gap = candidate.previewTime - candidate.rawTime
-            return (if (gap >= 0) gap else -gap * 4) + if (sameShape(candidate)) 0 else SHAPE_PENALTY_MS
+            return if (gap >= 0) gap else -gap * 4
         }
 
-        /** 宽高比相差 3% 以内；读不到宽高时不比较 */
-        private fun sameShape(candidate: QqPreviewCandidate): Boolean {
+        /** 宽高比相差 5% 以内，否则不会是同一张图；读不到宽高时不比较 */
+        fun sameShape(candidate: QqPreviewCandidate): Boolean {
             val (pw, ph, rw, rh) = listOf(candidate.previewWidth, candidate.previewHeight, candidate.rawWidth, candidate.rawHeight)
             if (pw <= 0 || ph <= 0 || rw <= 0 || rh <= 0) return true
             val a = pw.toLong() * rh
             val b = ph.toLong() * rw
-            return abs(a - b) * 100 <= maxOf(a, b) * 3
+            return abs(a - b) * 20 <= maxOf(a, b)
         }
     }
 }

@@ -146,7 +146,7 @@ interface ImageDao {
     suspend fun fixMimeType(id: Long, mime: String, isAnimated: Boolean)
 
     /**
-     * 按扫描结果更新。读不到宽高（0）且内容没变时保留原值，内容变了就清掉压缩状态。
+     * 按扫描结果更新。读不到宽高（0）且内容没变时保留原值，内容变了就清掉压缩状态；消失后重新下载的从这次扫描算起。
      * 已删除与回收站里的行不能改：前者的大小计入「已清理」，后者的路径由回收站管理
      */
     @Query("""
@@ -156,6 +156,7 @@ interface ImageDao {
             mtime = :mtime,
             date_bucket = CAST(strftime('%Y', :mtime / 1000, 'unixepoch', 'localtime') AS INTEGER) * 1000
                 + CAST(strftime('%j', :mtime / 1000, 'unixepoch', 'localtime') AS INTEGER),
+            first_seen = CASE WHEN status = 'missing' THEN :lastSeen ELSE first_seen END,
             last_seen = :lastSeen,
             mime = :mime,
             is_animated = :isAnimated,

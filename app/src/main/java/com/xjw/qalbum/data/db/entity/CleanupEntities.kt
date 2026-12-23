@@ -21,6 +21,7 @@ data class QuarantineEntity(
     @ColumnInfo(name = "quarantine_path") val quarantinePath: String,
     @ColumnInfo(name = "thumbnail_path") val thumbnailPath: String? = null,
     @ColumnInfo(name = "reason") val reason: String,
+    /** 已不用，下次改表时去掉 */
     @ColumnInfo(name = "ocr_summary") val ocrSummary: String? = null,
     @ColumnInfo(name = "size") val size: Long,
     @ColumnInfo(name = "quarantined_at") val quarantinedAt: Long,
