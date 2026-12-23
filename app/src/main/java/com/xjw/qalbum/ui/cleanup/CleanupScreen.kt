@@ -520,7 +520,7 @@ internal fun RunningCard(running: CleanupRunner.Running, onCancel: () -> Unit, m
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (running.action == RuleAction.COMPRESS) "正在压缩原图" else "正在清理：${running.title}",
+                        "正在${running.title}",
                         style = MaterialTheme.typography.titleMediumEmphasized,
                     )
                     Text(

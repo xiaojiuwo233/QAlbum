@@ -40,7 +40,7 @@ class CleanupRunner(
     private val analytics: Analytics? = null,
 ) {
     /** 正在执行的任务；[ruleId] 是发起的规则，其他入口为 null */
-    data class Running(val ruleId: String?, val title: String, val action: RuleAction, val done: Int, val total: Int)
+    data class Running(val ruleId: String?, val title: String, val done: Int, val total: Int)
 
     private val _running = MutableStateFlow<Running?>(null)
     val running: StateFlow<Running?> = _running.asStateFlow()
@@ -157,7 +157,7 @@ class CleanupRunner(
         val started = System.nanoTime()
         var result = "ok"
         fun report(position: Int) {
-            _running.value = Running(ruleId, title, action, position, total)
+            _running.value = Running(ruleId, title, position, total)
             handle.update(detail = progressText(action, position, total), done = position.toLong(), total = total.toLong())
         }
         report(0)

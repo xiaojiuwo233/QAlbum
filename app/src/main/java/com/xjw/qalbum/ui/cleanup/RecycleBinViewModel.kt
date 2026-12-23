@@ -173,21 +173,19 @@ class RecycleBinViewModel(
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 
-    /** 回收站里的图显示移入时生成的缩略图 */
+    /** 回收站里的图显示移入时生成的缩略图；原图备份显示压缩后的图片，它已不在原位置时才读备份 */
     fun tileModel(photo: GalleryTimelineItem.Photo): Any = when (val tag = photo.tag) {
         is TrashUnit -> photo.image.fileAt(tag.thumbnail ?: tag.file)
-        else -> originalModel(photo.image, tag, tile = true)
+        is BackupUnit -> if (tag.image.status in listOf("active", "archived")) ImageEntityModel(tag.image, tile = true) else photo.image.fileAt(tag.file)
+        else -> ImageEntityModel(photo.image, tile = true)
     }
 
-    /** 回收站里的图读回收站里的文件；[tag] 见 [rows] */
+    /** 看图时读回收站或备份里的文件；[tag] 见 [rows] */
     fun viewerModel(image: ImageEntity, tag: Any?): Any = when (tag) {
         is TrashUnit -> image.fileAt(tag.file)
-        else -> originalModel(image, tag, tile = false)
+        is BackupUnit -> image.fileAt(tag.file)
+        else -> ImageEntityModel(image)
     }
-
-    /** 压缩前的原图显示压缩后的图片，它已不在原位置时读备份 */
-    private fun originalModel(image: ImageEntity, tag: Any?, tile: Boolean): Any =
-        if (tag is BackupUnit && image.status != "active" && image.status != "archived") image.fileAt(tag.file) else ImageEntityModel(image, tile)
 
     private fun ImageEntity.fileAt(path: String) = FileAccessPath(path, demoSeed, width, height)
 
@@ -397,7 +395,8 @@ class RecycleBinViewModel(
 
 // 已移走的图片行存的是内部路径，显示时换回原位置
 internal fun TrashUnit.display(): ImageEntity = image.copy(path = originalPath, variantCount = files, variantBytes = bytes)
-private fun BackupUnit.display(): ImageEntity = image.copy(path = originalPath)
+private fun BackupUnit.display(): ImageEntity =
+    image.copy(path = originalPath, size = originalSize, width = originalWidth, height = originalHeight)
 
 /** 删除原因的显示名，相近的合成一类 */
 internal fun trashReasonLabel(reason: String): String = when (reason) {

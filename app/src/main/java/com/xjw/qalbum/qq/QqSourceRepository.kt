@@ -302,7 +302,7 @@ class QqSourceRepository(
                 Timber.i("QQ source read: copy=%dms import=%dms stats=%dms previews=%dms total=%dms",
                     copyMs, importMs, statsMs, previewsMs, System.currentTimeMillis() - readStart)
                 val summary = if (successful == 0) failures.joinToString("；").ifBlank { "没有可读取的图片来源" } else
-                    (if (fullPass) "已读取" else "已读取新消息：") + "$successful 个账号、$pictures 条图片来源" +
+                    (if (fullPass) "已读取 " else "已读取新消息：") + "$successful 个账号、$pictures 条图片来源" +
                         (if (failed > 0) "；$failed 个账号读取失败" else "") +
                         (if (skipped > 0) "；$skipped 条无法解析" else "") +
                         (if (unreadable > 0) "；$unreadable 条无法读取" else "") +

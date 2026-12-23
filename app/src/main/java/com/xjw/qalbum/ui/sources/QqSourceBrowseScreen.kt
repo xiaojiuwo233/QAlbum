@@ -852,12 +852,11 @@ private fun ScopeTrashDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = counts != null && counts.removable > 0 && !running) {
-                Text(
-                    if (counts == null) "统计中…" else "移入回收站",
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+            TextButton(
+                onClick = onConfirm,
+                enabled = counts != null && counts.removable > 0 && !running,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(if (counts == null) "统计中…" else "移入回收站") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
