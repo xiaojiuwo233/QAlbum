@@ -15,6 +15,7 @@ import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.common.formatBytes
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -91,6 +92,9 @@ class CompressionCoordinator(
     private var ruleId: String? = null
     private var job: Job? = null
 
+    /** 正在核对选中的图，选得多时要一会儿 */
+    private val starting = AtomicBoolean()
+
     /** 换质量或结束对比时加一，过期的结果直接丢掉 */
     private var generation = 0
 
@@ -100,66 +104,75 @@ class CompressionCoordinator(
     /** 压缩这些图里能压缩的；[ruleId] 是发起的规则，后台压缩时由那一页显示进度 */
     fun start(ids: Collection<Long>, ruleId: String? = null) {
         if (ids.isEmpty() || demo?.blocks() == true) return
+        if (_session.value != null || !starting.compareAndSet(false, true)) {
+            _messages.tryEmit("请先完成当前的压缩对比")
+            return
+        }
         appScope.launch {
-            if (_session.value != null) {
-                _messages.tryEmit("请先完成当前的压缩对比")
-                return@launch
+            try {
+                review(ids, ruleId)
+            } finally {
+                starting.set(false)
             }
-            val dao = db.imageDao()
-            val eligible = ArrayList<Long>()
-            var eligibleBytes = 0L
-            // 张数不多时列出不能压缩的图及原因
-            val unavailable = ArrayList<Preview.Unavailable>()
-            var skipped = 0
-            // 选中的可能有几十万张，逐批判断，不都留在内存里
-            for (page in ids.distinct().chunked(SQL_CHUNK)) {
-                val rows = dao.getAnyByIds(page).associateBy { it.id }
-                for (image in page.mapNotNull(rows::get)) {
-                    val reason = compressor.unsupportedReason(image)
-                    if (reason == null) {
-                        eligible += image.id
-                        eligibleBytes += image.size
-                    } else if (++skipped <= FULL_LIMIT) {
-                        unavailable += Preview.Unavailable(image, reason)
-                    }
+        }
+    }
+
+    /** 逐张核对能不能压缩，再压出样张 */
+    private suspend fun review(ids: Collection<Long>, ruleId: String?) {
+        val dao = db.imageDao()
+        val eligible = ArrayList<Long>()
+        var eligibleBytes = 0L
+        // 张数不多时列出不能压缩的图及原因
+        val unavailable = ArrayList<Preview.Unavailable>()
+        var skipped = 0
+        // 选中的可能有几十万张，逐批判断，不都留在内存里
+        for (page in ids.distinct().chunked(SQL_CHUNK)) {
+            val rows = dao.getAnyByIds(page).associateBy { it.id }
+            for (image in page.mapNotNull(rows::get)) {
+                val reason = compressor.unsupportedReason(image)
+                if (reason == null) {
+                    eligible += image.id
+                    eligibleBytes += image.size
+                } else if (++skipped <= FULL_LIMIT) {
+                    unavailable += Preview.Unavailable(image, reason)
                 }
             }
-            if (eligible.isEmpty()) {
-                _messages.tryEmit(
-                    unavailable.singleOrNull()?.let { "无法压缩：${it.reason}" }
-                        ?: "所选图片均无法压缩，仅支持未压缩过的 JPEG、PNG 原图",
-                )
-                return@launch
-            }
-            val quality = settings.compressQuality.first()
-            val maxSide = settings.compressMaxSide.first()
-            if (!settings.compressCompare.first()) {
-                runner.compress(eligible, quality, maxSide, ruleId, from = "direct")
-                _messages.tryEmit(if (eligible.size == 1) "正在压缩…" else "正在后台压缩 ${eligible.size} 张")
-                return@launch
-            }
-            compressor.accessError()?.let { error ->
-                _messages.tryEmit(error)
-                return@launch
-            }
-            // 张数多时均匀取几张样张
-            val chosen = if (eligible.size <= FULL_LIMIT) eligible else List(SAMPLE_SIZE) { eligible[it * eligible.size / SAMPLE_SIZE] }
-            val targets = dao.getAnyByIds(chosen).sortedBy { chosen.indexOf(it.id) }
-            synchronized(lock) {
-                unchecked = emptySet()
-                plan = Plan(
-                    targets = targets,
-                    remaining = eligible.filterNot(chosen.toSet()::contains),
-                    unavailable = if (eligible.size + skipped <= FULL_LIMIT) unavailable else emptyList(),
-                    eligible = eligible.size,
-                    eligibleBytes = eligibleBytes,
-                    skipped = skipped,
-                    maxSide = maxSide,
-                )
-                this@CompressionCoordinator.ruleId = ruleId
-            }
-            prepare(quality)
         }
+        if (eligible.isEmpty()) {
+            _messages.tryEmit(
+                unavailable.singleOrNull()?.let { "无法压缩：${it.reason}" }
+                    ?: "所选图片均无法压缩，仅支持未压缩过的 JPEG、PNG 原图",
+            )
+            return
+        }
+        val quality = settings.compressQuality.first()
+        val maxSide = settings.compressMaxSide.first()
+        if (!settings.compressCompare.first()) {
+            runner.compress(eligible, quality, maxSide, ruleId, from = "direct")
+            _messages.tryEmit(if (eligible.size == 1) "正在压缩…" else "正在后台压缩 ${eligible.size} 张")
+            return
+        }
+        compressor.accessError()?.let { error ->
+            _messages.tryEmit(error)
+            return
+        }
+        // 张数多时均匀取几张样张
+        val chosen = if (eligible.size <= FULL_LIMIT) eligible else List(SAMPLE_SIZE) { eligible[it * eligible.size / SAMPLE_SIZE] }
+        val targets = dao.getAnyByIds(chosen).sortedBy { chosen.indexOf(it.id) }
+        synchronized(lock) {
+            unchecked = emptySet()
+            plan = Plan(
+                targets = targets,
+                remaining = eligible.filterNot(chosen.toSet()::contains),
+                unavailable = if (eligible.size + skipped <= FULL_LIMIT) unavailable else emptyList(),
+                eligible = eligible.size,
+                eligibleBytes = eligibleBytes,
+                skipped = skipped,
+                maxSide = maxSide,
+            )
+            this.ruleId = ruleId
+        }
+        prepare(quality)
     }
 
     fun setQuality(quality: Int) {

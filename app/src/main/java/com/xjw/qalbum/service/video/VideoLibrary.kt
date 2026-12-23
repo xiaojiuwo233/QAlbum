@@ -135,32 +135,27 @@ class VideoLibrary(
             val existing = dao.bySource(source).associateBy { it.path }
             val inserts = ArrayList<VideoEntity>()
             val changed = ArrayList<VideoEntity>()
-            val same = ArrayList<Long>()
             for (video in videos) {
                 val old = existing[video.path]
-                when {
-                    old == null -> inserts += VideoEntity(path = video.path, source = source, size = video.size, mtime = video.mtime, seenAt = now)
-                    old.size != video.size || old.mtime != video.mtime ->
-                        changed += VideoEntity(id = old.id, path = video.path, source = source, size = video.size, mtime = video.mtime, seenAt = now)
-                    else -> same += old.id
-                }
+                if (old != null && old.size == video.size && old.mtime == video.mtime) continue
+                val row = VideoEntity(id = old?.id ?: 0, path = video.path, source = source, size = video.size, mtime = video.mtime, seenAt = now)
+                if (old == null) inserts += row else changed += row
             }
             inserts.chunked(SQL_CHUNK).forEach { dao.insertAll(it) }
             if (changed.isNotEmpty()) dao.updateAll(changed)
-            same.chunked(SQL_CHUNK).forEach { dao.touch(it, now) }
-            if (complete) dao.deleteUnseen(source, now)
+            if (complete) {
+                val found = videos.mapTo(HashSet()) { it.path }
+                existing.values.filter { it.path !in found }.map { it.id }.chunked(SQL_CHUNK).forEach { dao.deleteByIds(it) }
+            }
         }
     }
 
     /** 补上 [sources] 里没读过的时长与尺寸，返回个数 */
     internal suspend fun fillMetadata(bound: BoundFileOps, sources: List<String> = sourcesOf(true)): Int {
-        val tried = HashSet<Long>()
-        while (true) {
-            val batch = dao.pendingMetadata(sources, METADATA_BATCH).filter { it.id !in tried }
-            if (batch.isEmpty()) break
+        val pending = dao.pendingMetadata(sources)
+        for (batch in pending.chunked(METADATA_BATCH)) {
             val read = batch.map { video ->
                 currentCoroutineContext().ensureActive()
-                tried += video.id
                 video to openWith(bound, video.path)?.use { VideoProbe.meta(it.fileDescriptor) }
             }
             // 一批一起写，页面不必每个都刷新
@@ -170,7 +165,7 @@ class VideoLibrary(
                 }
             }
         }
-        return tried.size
+        return pending.size
     }
 
     /** 只读打开视频，应用读不到时经特权进程；打不开时为 null */

@@ -34,7 +34,6 @@ import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.CHATPIC
-import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
@@ -175,7 +174,7 @@ class UiTest {
         // 400 张图删到 120 张，每两张一个日期标题
         val before: List<GalleryTimelineItem> = (0L until 400L).map(::photo)
         val after: List<GalleryTimelineItem> = (240L until 360L).chunked(2).flatMapIndexed { day, ids ->
-            listOf(GalleryTimelineItem.Header("day-$day", "第 $day 天", TimelineSection.Day(day.toLong(), day + 1L))) + ids.map(::photo)
+            listOf(GalleryTimelineItem.Header(day.toLong(), "第 $day 天")) + ids.map(::photo)
         }
         val data = MutableStateFlow(PagingData.from(before))
         lateinit var grid: LazyGridState

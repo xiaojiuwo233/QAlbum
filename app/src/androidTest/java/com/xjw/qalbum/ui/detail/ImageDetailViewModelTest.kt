@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -98,19 +99,41 @@ class ImageDetailViewModelTest {
         val after = model.await { current.id == second.img }
         assertEquals(listOf(third.raw, second.img, first.raw), after.ids)
         assertTrue(after.current.isArchived)
-        // 归档照常显示时只更新标记
-        withContext(Dispatchers.Main) { model.toggleArchive() }
-        assertEquals(after.ids, model.await { !current.isArchived }.ids)
+        // 归档照常显示时只更新标记。上一次操作可能还在收尾，没被接受就再点一次
+        val unarchived = withTimeout(10_000) {
+            generateSequence { }.firstNotNullOf {
+                withContext(Dispatchers.Main) { model.toggleArchive() }
+                withTimeoutOrNull(500) { model.await { !current.isArchived } }
+            }
+        }
+        assertEquals(after.ids, unarchived.ids)
+    }
+
+    @Test
+    fun theArchivePageAlsoStaysWithTheRemainingVersion() = runBlocking {
+        val (first, second, third) = seed(3)
+        db.imageDao().archive(listOf(first.raw, second.raw, third.raw), hidden = true)
+        val model = open(second.raw, archiveOnly = true)
+        assertEquals(listOf(third.raw, second.raw, first.raw), model.await { true }.ids)
+        db.exec("UPDATE images SET status = 'quarantined' WHERE id = ${second.raw}")
+        // 没有文件访问，保存不成，只更新清单
+        withContext(Dispatchers.Main) { model.saveCurrent(null, alsoTrash = false) }
+        assertEquals(listOf(third.raw, second.img, first.raw), model.await { current.id == second.img }.ids)
     }
 
     @Test
     fun theLastPictureClosesThePage() = runBlocking {
         val (first, second) = seed(2)
         val model = open(first.raw)
-        val closed = CompletableDeferred<Unit>()
         withContext(Dispatchers.Main) { model.toggleArchive() }
         // 最后一张没了，退回前一张
         assertEquals(second.raw, model.await { ids.size == 1 }.current.id)
-        withTimeout(10_000) { while (!closed.isCompleted) withContext(Dispatchers.Main) { model.toggleArchive { closed.complete(Unit) } } }
+        // 只有一张的，归档后就没有图了
+        val only = viewModel()
+        withContext(Dispatchers.Main) { only.load(second.raw) }
+        only.await { true }
+        val closed = CompletableDeferred<Unit>()
+        withContext(Dispatchers.Main) { only.toggleArchive { closed.complete(Unit) } }
+        withTimeout(10_000) { closed.await() }
     }
 }

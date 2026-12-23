@@ -58,6 +58,7 @@ class GridPagingTest {
         assertEquals(9_999, index.counts.getValue(0L))
         assertEquals(index.ids.takeLast(9_999), index.idsIn(0L))
         assertEquals(emptyList<Long>(), index.idsIn(-1L))
+        assertEquals(listOf(101L, 0L, 0L), listOf(90_000, 90_001, 99_999).map(index::groupAt))
     }
 
     @Test
@@ -66,15 +67,15 @@ class GridPagingTest {
         val newest = ids.reversed()
         val source = source()
         val first = source.load(LoadParams.Refresh(null, 4, true)) as LoadResult.Page
-        assertEquals(newest.take(4), first.ids)
+        assertEquals(newest.take(4), first.data)
         assertEquals(listOf(null, 4, 0, 6), listOf(first.prevKey, first.nextKey, first.itemsBefore, first.itemsAfter))
         val last = source.load(LoadParams.Append(8, 3, true)) as LoadResult.Page
-        assertEquals(newest.takeLast(2), last.ids)
+        assertEquals(newest.takeLast(2), last.data)
         assertEquals(listOf(8, null, 0), listOf(last.prevKey, last.nextKey, last.itemsAfter))
-        assertEquals(newest.subList(1, 4), (source.load(LoadParams.Prepend(4, 3, true)) as LoadResult.Page).ids)
-        assertEquals(newest.take(2), (source.load(LoadParams.Prepend(2, 3, true)) as LoadResult.Page).ids)
+        assertEquals(newest.subList(1, 4), (source.load(LoadParams.Prepend(4, 3, true)) as LoadResult.Page).data)
+        assertEquals(newest.take(2), (source.load(LoadParams.Prepend(2, 3, true)) as LoadResult.Page).data)
         // 刷新时原来的位置已经超出末尾：停在最后一页
-        assertEquals(newest.takeLast(4), (source.load(LoadParams.Refresh(50, 4, true)) as LoadResult.Page).ids)
+        assertEquals(newest.takeLast(4), (source.load(LoadParams.Refresh(50, 4, true)) as LoadResult.Page).data)
         // 翻多少页都只查一遍清单
         assertEquals(1, queries.get())
     }
@@ -108,6 +109,23 @@ class GridPagingTest {
             assertEquals(headers, grid.headers())
             grid.close()
         }
+    }
+
+    @Test
+    fun headersStayUniqueWhilePicturesAreBeingCompressed() = runBlocking {
+        // 3 MB 与 2 MB 各 1500 张，按大小排列
+        db.imageDao().insertAll((1..3_000).map { imageRow(familyPaths(md5(it))[1], "chatraw", if (it <= 1_500) 3_500_000 else 2_500_000) })
+        val gate = RefreshGate()
+        val grid = Shown(gate, SourceSort.SIZE_DESC)
+        grid.settle { isNotEmpty() }
+        gate.hold {
+            // 压缩后变小，清单还是旧的：中间这一段大小交错，仍只有原来的两个标题
+            db.exec("UPDATE images SET size = 700000, variant_bytes = 700000 WHERE id % 2 = 0")
+            grid.jumpTo(1_500)
+            grid.settle { getOrNull(1_500) != null }
+            assertEquals(listOf("2 MB（1500）"), grid.headers())
+        }
+        grid.close()
     }
 
     @Test
@@ -145,7 +163,7 @@ class GridPagingTest {
                     query.bindTo(statement)
                 }
             }
-            val pages = IndexedGrid(db, gate).images(counted, sort, "images", stacked = stacked).cachedIn(scope)
+            val pages = IndexedGrid(db, gate).images(counted, sort, "images").cachedIn(scope)
             scope.launch { pages.collectLatest(presenter::collectFrom) }
         }
 
@@ -161,15 +179,13 @@ class GridPagingTest {
         return db.longs("SELECT id FROM images ORDER BY id")
     }
 
-    private fun source(): PagingSource<Int, GalleryTimelineItem.Photo> = GridPagingSource(
+    private fun source(): PagingSource<Int, Long> = GridPagingSource(
         index = {
             queries.incrementAndGet()
             db.gridIndex(gridQuery("images i", emptyList(), SourceSort.DATE_DESC, id = "i.id", time = "i.mtime", bytes = "i.size"), ::sizeGroup)
         },
-        rows = { ids -> db.imageDao().getAnyByIds(ids).associateBy({ it.id }) { GalleryTimelineItem.Photo(it) } },
+        page = { index, positions -> positions.map { index.ids[it] } },
     )
-
-    private val LoadResult.Page<Int, GalleryTimelineItem.Photo>.ids get() = data.map { it.image.id }
 
     private fun sizeGroup(value: Long) = sizeBucketId(value).let { it to sizeBucketSection(it) }
 }

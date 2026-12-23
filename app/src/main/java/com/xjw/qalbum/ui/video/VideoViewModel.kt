@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.util.Locale
+import kotlinx.coroutines.flow.drop
 
 enum class VideoFilter(val label: String, val source: String?) {
     ALL("全部", null),
@@ -104,6 +105,8 @@ class VideoViewModel(
 
     init {
         refresh()
+        // 换了图片目录
+        viewModelScope.launch { settings.chatpicPath.distinctUntilChanged().drop(1).collect { refresh() } }
         // 筛选的那类已经没有了，回到全部
         viewModelScope.launch {
             dao.observeSources().collect { rows ->
@@ -191,7 +194,7 @@ class VideoViewModel(
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
+    suspend fun sectionIds(group: Long): List<Long> = grid.sectionIds(group)
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 

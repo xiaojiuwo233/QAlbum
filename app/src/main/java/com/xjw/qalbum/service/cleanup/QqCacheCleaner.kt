@@ -13,7 +13,10 @@ import com.xjw.qalbum.fileops.FileOpsImpl
 import com.xjw.qalbum.qq.QqCacheTargets
 import com.xjw.qalbum.qq.QqStorageRoots
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
@@ -38,11 +41,14 @@ class QqCacheCleaner(
     /** [failed] 没删掉的项数，[refused] 不允许清空的路径数 */
     data class Report(val bytes: Long, val failed: Long, val refused: Int)
 
+    /** 图片目录所在的 QQ */
+    val roots: Flow<QqStorageRoots> = settings.chatpicPath.map(QqStorageRoots::fromChatpic).distinctUntilChanged()
+
     suspend fun mode(): AccessMode = accessManager.current().getAccessMode()
 
     /** 各目录的统计，文件访问没就绪时为 null */
     suspend fun scan(): List<Entry>? = withBound { bound ->
-        val roots = QqStorageRoots.fromChatpic(settings.chatpicPath.first())
+        val roots = roots.first()
         val targets = QqCacheTargets.all
         val paths = targets.map(roots::pathOf)
         val stats = paths.chunked(STAT_CHUNK).flatMap { chunk ->

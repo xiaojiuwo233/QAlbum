@@ -15,7 +15,6 @@ import com.xjw.qalbum.data.paging.gridIndex
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.domain.model.dayGroup
-import com.xjw.qalbum.domain.model.dayKey
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Header
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
@@ -35,11 +34,11 @@ import kotlinx.coroutines.withContext
 
 /** 网格里的一项 */
 sealed class GalleryTimelineItem {
-    /** 分组标题，[key] 唯一且稳定 */
-    data class Header(val key: String, val label: String, val section: TimelineSection) : GalleryTimelineItem()
+    /** 分组标题，[group] 是分组键 */
+    data class Header(val group: Long, val label: String) : GalleryTimelineItem()
 
-    /** [tag] 由页面附带，网格不读取 */
-    data class Photo(val image: ImageEntity, val tag: Any? = null) : GalleryTimelineItem()
+    /** [tag] 由页面附带，网格不读取；[group] 是所在的分组，由 [IndexedGrid] 填上 */
+    data class Photo(val image: ImageEntity, val tag: Any? = null, val group: Long = 0) : GalleryTimelineItem()
 }
 
 /**
@@ -60,21 +59,14 @@ internal class IndexedGrid(
         grid?.run { if (sort.byDate) dateDirectory(index.counts) else sizeDirectory(index.counts, sizes) }
     }
 
-    /** 图片的网格；[stacked] 为合并显示，大小按整组合计 */
-    fun images(query: SupportSQLiteQuery, sort: SourceSort, vararg tables: String, stacked: Boolean = false): Flow<PagingData<GalleryTimelineItem>> =
-        items(query, sort, *tables, sizeOf = { if (stacked) it.image.variantBytes else it.image.size }) { ids ->
-            db.imageDao().getAnyByIds(ids).associateBy({ it.id }, ::Photo)
-        }
+    /** 图片的网格 */
+    fun images(query: SupportSQLiteQuery, sort: SourceSort, vararg tables: String): Flow<PagingData<GalleryTimelineItem>> =
+        items(query, sort, *tables) { ids -> db.imageDao().getAnyByIds(ids).associateBy({ it.id }) { Photo(it) } }
 
-    /**
-     * [tables] 有变化时重新查询，[rows] 按 id 取一页。[timeOf] 与 [sizeOf] 给出分组用的时间与大小，须与 [query] 的排序一致；
-     * [note] 附在日期标题后面
-     */
+    /** [tables] 有变化时重新查询，[rows] 按 id 取一页，[note] 附在日期标题后面 */
     fun items(
         query: SupportSQLiteQuery, sort: SourceSort, vararg tables: String,
         note: (Photo) -> String? = { null },
-        timeOf: (Photo) -> Long = { it.image.mtime },
-        sizeOf: (Photo) -> Long = { it.image.size },
         rows: suspend (List<Long>) -> Map<Long, Photo>,
     ): Flow<PagingData<GalleryTimelineItem>> = channelFlow {
         shown.value = null
@@ -105,19 +97,18 @@ internal class IndexedGrid(
                         }
                     }
                 },
-                rows = rows,
+                page = { index, positions ->
+                    val found = rows(positions.map { index.ids[it] })
+                    // 分组只看清单里的位置：批量操作期间清单不变，内容却可能已经变了
+                    positions.mapNotNull { found[index.ids[it]]?.copy(group = index.groupAt(it)) }
+                },
             ).also { source = it }
-        }.flow.collect { send(it.withHeaders(sort, note, if (sort.byDate) timeOf else sizeOf)) }
+        }.flow.collect { send(it.withHeaders(sort, note)) }
     }
 
     suspend fun allIds(): Set<Long> = withContext(Dispatchers.Default) { current().ids.toHashSet() }
 
-    suspend fun sectionIds(section: TimelineSection): List<Long> = current().idsIn(
-        when (section) {
-            is TimelineSection.Day -> dayKey(section.from)
-            is TimelineSection.Size -> sizes.bucketOf(section.low)
-        },
-    )
+    suspend fun sectionIds(group: Long): List<Long> = current().idsIn(group)
 
     private suspend fun current(): GridIndex = shown.filterNotNull().first().index
 
@@ -126,19 +117,13 @@ internal class IndexedGrid(
         if (sort.byDate) dayGroup(value) else sizes.bucketOf(value).let { it to sizes.sectionOf(it) }
 
     /** 每个分组前插入标题 */
-    private fun PagingData<Photo>.withHeaders(sort: SourceSort, note: (Photo) -> String?, valueOf: (Photo) -> Long): PagingData<GalleryTimelineItem> {
-        // 相邻的图多在同一组，记住上一组
-        var group: Pair<Long, TimelineSection>? = null
-        return insertSeparators { before: Photo?, after: Photo? ->
-            if (after == null) return@insertSeparators null
-            val value = valueOf(after)
-            val (key, section) = group?.takeIf { value in it.second } ?: groupOf(value, sort).also { group = it }
-            if (before != null && valueOf(before) in section) return@insertSeparators null
-            val count = shown.value?.index?.counts?.get(key)?.let { "（$it）" }.orEmpty()
-            if (sort.byDate) Header(dayHeaderKey(key), dayLabel(value) + count + note(after)?.let { "· $it" }.orEmpty(), section)
-            else Header(sizeHeaderKey(key), sizes.labelOf(key) + count, section)
+    private fun PagingData<Photo>.withHeaders(sort: SourceSort, note: (Photo) -> String?): PagingData<GalleryTimelineItem> =
+        insertSeparators { before: Photo?, after: Photo? ->
+            if (after == null || before?.group == after.group) return@insertSeparators null
+            val name = if (sort.byDate) dayLabel(after.group) else sizes.labelOf(after.group)
+            val count = shown.value?.index?.counts?.get(after.group)?.let { "（$it）" }.orEmpty()
+            Header(after.group, name + count + (if (sort.byDate) note(after)?.let { "· $it" } else null).orEmpty())
         }
-    }
 
     private companion object {
         const val SETTLE_MS = 300L

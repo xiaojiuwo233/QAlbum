@@ -137,7 +137,9 @@ fun RulePreviewScreen(
         val images = viewModel.refreshed(preview?.items ?: return)
         preview = preview?.with(images)
     }
-    LaunchedEffect(viewModel) { viewModel.compressedChanges.collect { refreshPreview() } }
+    LaunchedEffect(viewModel) {
+        viewModel.compressedChanges.collect { ids -> if (preview?.items.orEmpty().any { it.id in ids }) refreshPreview() }
+    }
 
     // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(

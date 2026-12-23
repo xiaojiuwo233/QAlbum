@@ -91,7 +91,6 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.xjw.qalbum.data.db.entity.ImageEntity
-import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.ui.anim.sharedImage
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
@@ -132,7 +131,7 @@ fun PhotoGrid(
     minColumns: Int = 2,
     maxColumns: Int = 8,
     badges: PhotoBadges = PhotoBadges(),
-    sectionIds: (suspend (TimelineSection) -> Collection<Long>)? = null,
+    sectionIds: (suspend (group: Long) -> Collection<Long>)? = null,
     directory: ScrollDirectory? = null,
     fastScroll: Boolean = false,
     sharedScope: SharedTransitionScope? = null,
@@ -164,13 +163,13 @@ fun PhotoGrid(
     // 快速翻动时先不加载图片
     var scrubbing by remember { mutableStateOf(false) }
 
-    fun sectionKey(header: GalleryTimelineItem.Header) = header.key + "|" + header.label
+    fun sectionKey(header: GalleryTimelineItem.Header) = "${header.group}|${header.label}"
 
     fun toggleSection(header: GalleryTimelineItem.Header) {
         val query = currentSectionIds ?: return
         scope.launch {
             val key = sectionKey(header)
-            val members = sectionMembers[key] ?: query(header.section).toSet().also { sectionMembers[key] = it }
+            val members = sectionMembers[key] ?: query(header.group).toSet().also { sectionMembers[key] = it }
             if (members.isEmpty()) return@launch
             val current = currentSelected
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -339,20 +338,22 @@ fun PhotoGrid(
         ) {
             leadingContent?.invoke(this)
 
+            // 只读一次快照：跳到很远的位置时要逐项算前面有几行，每项都读 Compose 状态太慢
+            val loaded = items.itemSnapshotList
             items(
-                count = items.itemCount,
+                count = loaded.size,
                 key = { index ->
-                    when (val item = items.peekOrNull(index)) {
-                        is GalleryTimelineItem.Header -> item.key
+                    when (val item = loaded[index]) {
+                        is GalleryTimelineItem.Header -> "group-${item.group}"
                         is GalleryTimelineItem.Photo -> item.image.id
                         null -> "loading-$index"
                     }
                 },
                 span = { index ->
-                    if (items.peekOrNull(index) is GalleryTimelineItem.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+                    if (loaded[index] is GalleryTimelineItem.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
                 },
                 contentType = { index ->
-                    when (items.peekOrNull(index)) {
+                    when (loaded[index]) {
                         is GalleryTimelineItem.Header -> "header"
                         else -> "photo"
                     }
@@ -364,7 +365,7 @@ fun PhotoGrid(
                         val key = sectionKey(item)
                         val members = sectionMembers[key]
                         if (selectable && selectionMode && members == null) {
-                            LaunchedEffect(key) { sectionMembers[key] = sectionIds(item.section).toSet() }
+                            LaunchedEffect(key) { sectionMembers[key] = sectionIds(item.group).toSet() }
                         }
                         PhotoSectionHeader(
                             label = item.label,
@@ -433,10 +434,10 @@ fun PhotoGrid(
                     top = contentPadding.calculateTopPadding() + 8.dp,
                     bottom = contentPadding.calculateBottomPadding() + 8.dp,
                 ),
-                headerIndex = { key ->
+                headerIndex = { group ->
                     // 前后的占位项可能有几十万，只找已加载的
                     val snapshot = items.itemSnapshotList
-                    val index = snapshot.items.indexOfFirst { (it as? GalleryTimelineItem.Header)?.key == key }
+                    val index = snapshot.items.indexOfFirst { (it as? GalleryTimelineItem.Header)?.group == group }
                     if (index < 0) null else snapshot.placeholdersBefore + index + leadingCount()
                 },
                 onScrubbingChange = { scrubbing = it },

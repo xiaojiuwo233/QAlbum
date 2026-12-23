@@ -210,6 +210,7 @@ internal fun ZoomableImage(
     LaunchedEffect(viewport, imageSize) {
         if (viewport != measured && measured != IntSize.Zero) {
             animation?.cancel()
+            fling?.cancel()
             val (nextScale, nextOffset) = ImageZoomGeometry.resized(scale, offset, measured.toSize(), viewportSize(), content())
             scale = nextScale
             offset = nextOffset

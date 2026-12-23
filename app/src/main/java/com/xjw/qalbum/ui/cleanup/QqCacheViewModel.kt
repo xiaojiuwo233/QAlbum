@@ -55,7 +55,13 @@ class QqCacheViewModel(
     private var loadJob: Job? = null
 
     init {
-        refresh()
+        // 换了图片目录后重新统计
+        viewModelScope.launch {
+            cleaner.roots.collect {
+                touched = false
+                refresh()
+            }
+        }
     }
 
     fun refresh() {

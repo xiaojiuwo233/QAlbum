@@ -12,7 +12,6 @@ import com.xjw.qalbum.data.db.ArchiveSql
 import com.xjw.qalbum.data.db.TimelineSql
 import com.xjw.qalbum.domain.model.GallerySort
 import com.xjw.qalbum.domain.model.SourceSort
-import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.ui.components.ScrollDirectory
@@ -92,14 +91,14 @@ class GalleryViewModel(
         combine(settings.gallerySort, settings.galleryStackVariants) { sort, stacked -> sort.order to stacked }
             // 其他设置写入也会重发，不去重会重建 Pager 并回到顶部
             .distinctUntilChanged()
-            .flatMapLatest { (sort, stacked) -> timelineGrid.images(TimelineSql.index(sort, stacked), sort, "images", stacked = stacked) }
+            .flatMapLatest { (sort, stacked) -> timelineGrid.images(TimelineSql.index(sort, stacked), sort, "images") }
             .cachedIn(viewModelScope)
 
     val timelineDirectory: StateFlow<ScrollDirectory?> = timelineGrid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** 合并显示时只取代表图 */
-    suspend fun sectionIds(section: TimelineSection): List<Long> = timelineGrid.sectionIds(section)
+    suspend fun sectionIds(group: Long): List<Long> = timelineGrid.sectionIds(group)
 
     // ---- 归档页 ----
 
@@ -122,7 +121,7 @@ class GalleryViewModel(
     val archiveDirectory: StateFlow<ScrollDirectory?> = archiveGrid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    suspend fun archiveSectionIds(section: TimelineSection): List<Long> = archiveGrid.sectionIds(section)
+    suspend fun archiveSectionIds(group: Long): List<Long> = archiveGrid.sectionIds(group)
 
     val archiveVisible: StateFlow<Boolean> = settings.archiveVisible
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)

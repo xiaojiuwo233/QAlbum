@@ -11,7 +11,6 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.SourceSort
-import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator
 import com.xjw.qalbum.service.cleanup.ExternalViewTarget
@@ -88,10 +87,7 @@ class RulePreviewViewModel(
 
     val photos: Flow<PagingData<GalleryTimelineItem>> = combine(part, sort) { p, order -> Key(p, order) }
         .distinctUntilChanged()
-        .flatMapLatest { (part, sort) ->
-            // 整张图的规则按整组合计排序与分组
-            grid.images(RuleSql.index(part, rule.scope, sort), sort, *StatsCache.TABLES, stacked = rule.scope == RuleScope.PICTURE)
-        }
+        .flatMapLatest { (part, sort) -> grid.images(RuleSql.index(part, rule.scope, sort), sort, *StatsCache.TABLES) }
         .cachedIn(viewModelScope)
 
     val directory: StateFlow<ScrollDirectory?> = grid.directory
@@ -135,7 +131,7 @@ class RulePreviewViewModel(
         appScope.launch { settings.setCleanupRuleParam(rule.id, value) }
     }
 
-    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
+    suspend fun sectionIds(group: Long): List<Long> = grid.sectionIds(group)
 
     fun setSort(next: SourceSort) {
         appScope.launch { settings.setCleanupRuleSort(next) }

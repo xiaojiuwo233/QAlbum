@@ -66,7 +66,7 @@ import kotlin.math.roundToInt
 /** 快速滚动条的目录：各分组的数量、气泡文字、轨道上的刻度（与上一组相同时为 null）与标题键 */
 @Immutable
 data class ScrollDirectory(val entries: List<Entry>) {
-    data class Entry(val count: Int, val label: String, val mark: String?, val key: String? = null)
+    data class Entry(val count: Int, val label: String, val mark: String?, val group: Long = 0)
 
     val total: Int = entries.sumOf { it.count }
 
@@ -119,7 +119,7 @@ fun FastScrollbar(
     directory: ScrollDirectory?,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    headerIndex: (String) -> Int? = { null },
+    headerIndex: (group: Long) -> Int? = { null },
     onScrubbingChange: (Boolean) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
@@ -208,7 +208,7 @@ fun FastScrollbar(
     /** 跳到最终位置，等标题加载出来后对齐 */
     fun settle(value: Float) {
         val directoryNow = currentDirectory
-        val key = directoryNow?.entries?.getOrNull(directoryNow.entryAt(value))?.key
+        val group = directoryNow?.entries?.getOrNull(directoryNow.entryAt(value))?.group
         val target = targetIndex(value)
         jumps.pending = null
         jumps.job?.cancel()
@@ -216,9 +216,9 @@ fun FastScrollbar(
             if (target != gridState.firstVisibleItemIndex) gridState.scrollToItem(target)
             jumps.scrubJob?.cancel()
             currentOnScrubbing(false)
-            if (key != null) {
+            if (group != null) {
                 val exact = withTimeoutOrNull(ALIGN_TIMEOUT_MS) {
-                    snapshotFlow { currentHeaderIndex(key) }.filterNotNull().first()
+                    snapshotFlow { currentHeaderIndex(group) }.filterNotNull().first()
                 }
                 if (exact != null && exact != gridState.firstVisibleItemIndex) gridState.scrollToItem(exact)
             }

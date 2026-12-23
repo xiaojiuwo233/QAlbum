@@ -81,31 +81,47 @@ class QuarantineManager(
     /** 删除确认弹窗的数据，只查库不碰文件。[scope] 为 null 时出现在几个聊天里就算共用，否则指也出现在范围之外；[includeArchived] 时归档不算保护 */
     suspend fun deleteFacts(ids: Collection<Long>, scope: QqScopeIds? = null, includeArchived: Boolean = false): PictureDeleteFacts =
         withContext(Dispatchers.IO) {
-            val rows = ids.distinct().chunked(SQL_CHUNK).flatMap { imageDao.deleteFactRows(it) }
-            val members = rows.mapNotNullTo(HashSet()) { it.variantGroup }.chunked(SQL_CHUNK)
-                .flatMap { imageDao.familyMemberSizes(it, includeArchived) }
-            val families = members.groupBy { it.variantGroup }
-            fun protected(row: ImageDao.DeleteFactRow) = row.isArchived && !includeArchived
-            val open = rows.filterNot(::protected)
             val sources = db.qqSourceDao()
-            val sharedIds = open.map { it.id }.chunked(SQL_CHUNK).flatMapTo(HashSet()) { page ->
-                if (scope == null) sources.idsInSeveralContexts(page) else sources.idsOutsideScope(page, scope.conversationId, scope.senderId)
+            var count = 0
+            var withVersions = 0
+            var protectedCount = 0
+            var shared = 0
+            val all = DeleteSize()
+            val exclusive = DeleteSize()
+            // 选中的可能有几十万张，逐批累计
+            for (page in ids.distinct().chunked(SQL_CHUNK)) {
+                val rows = imageDao.deleteFactRows(page)
+                val families = imageDao.familyMemberSizes(rows.mapNotNull { it.variantGroup }.distinct(), includeArchived).groupBy { it.variantGroup }
+                val open = rows.filter { includeArchived || !it.isArchived }
+                val openIds = open.map { it.id }
+                val sharedIds = (if (scope == null) sources.idsInSeveralContexts(openIds)
+                    else sources.idsOutsideScope(openIds, scope.conversationId, scope.senderId)).toSet()
+                count += rows.size
+                withVersions += rows.count { row -> families[row.variantGroup].orEmpty().any { it.id != row.id } }
+                protectedCount += rows.size - open.size
+                shared += sharedIds.size
+                all.add(open, families)
+                exclusive.add(open.filterNot { it.id in sharedIds }, families)
             }
-            fun sizeOf(selected: List<ImageDao.DeleteFactRow>) = PictureDeleteFacts.Size(
-                own = selected.sumOf { it.size },
-                linked = (selected.map { it.id to it.size } + selected.mapNotNullTo(HashSet()) { it.variantGroup }
-                    .flatMap { families[it].orEmpty() }.map { it.id to it.size }).toMap().values.sum(),
-            )
-            PictureDeleteFacts(
-                count = rows.size,
-                withVersions = rows.count { row -> families[row.variantGroup].orEmpty().any { it.id != row.id } },
-                protectedCount = rows.count(::protected),
-                shared = open.count { it.id in sharedIds },
-                exclusiveSize = sizeOf(open.filterNot { it.id in sharedIds }),
-                size = sizeOf(open),
-                accessError = fileAccessError(),
-            )
+            PictureDeleteFacts(count, withVersions, protectedCount, shared, exclusive.total(), all.total(), fileAccessError())
         }
+
+    /** 所选文件自身与连同其他版本的大小，同一张图选了几个版本时只算一次 */
+    private class DeleteSize {
+        private val counted = HashSet<Long>()
+        private var own = 0L
+        private var linked = 0L
+
+        fun add(rows: List<ImageDao.DeleteFactRow>, families: Map<Long, List<ImageDao.FamilyMemberSize>>) {
+            for (row in rows) {
+                own += row.size
+                val group = row.variantGroup
+                if (group == null) linked += row.size else if (counted.add(group)) linked += families[group].orEmpty().sumOf { it.size }
+            }
+        }
+
+        fun total() = PictureDeleteFacts.Size(own, linked)
+    }
 
     /** 文件访问没就绪时返回原因 */
     suspend fun fileAccessError(): String? = withContext(Dispatchers.IO) {
@@ -294,7 +310,7 @@ class QuarantineManager(
                         // 只标记还在回收站的行，期间被恢复的不能标成已删除
                         val now = System.currentTimeMillis()
                         purged.map { it.imageId }.chunked(SQL_CHUNK).forEach { imageDao.markDeletedFromStatus(it, now, "quarantined") }
-                        purged.map { it.id }.chunked(SQL_CHUNK).forEach { cleanupDao.deleteQuarantineByIds(it) }
+                        purged.map { it.id }.chunked(SQL_CHUNK).forEach { cleanupDao.deleteQuarantineBatch(it) }
                     }
                 }
             }

@@ -29,17 +29,10 @@ interface VideoDao {
     @Update
     suspend fun updateAll(rows: List<VideoEntity>)
 
-    @Query("UPDATE videos SET seen_at = :seenAt WHERE id IN (:ids)")
-    suspend fun touch(ids: List<Long>, seenAt: Long)
-
-    /** 这次扫描没看到的，文件已不在 */
-    @Query("DELETE FROM videos WHERE source = :source AND seen_at < :since")
-    suspend fun deleteUnseen(source: String, since: Long): Int
-
     // ---- 时长与尺寸 ----
 
-    @Query("SELECT * FROM videos WHERE duration_ms < 0 AND source IN (:sources) ORDER BY mtime DESC LIMIT :limit")
-    suspend fun pendingMetadata(sources: List<String>, limit: Int): List<VideoEntity>
+    @Query("SELECT * FROM videos WHERE duration_ms < 0 AND source IN (:sources) ORDER BY mtime DESC")
+    suspend fun pendingMetadata(sources: List<String>): List<VideoEntity>
 
     @Query("UPDATE videos SET duration_ms = :durationMs, width = :width, height = :height WHERE id = :id AND size = :size AND mtime = :mtime")
     suspend fun setMetadata(id: Long, size: Long, mtime: Long, durationMs: Long, width: Int, height: Int)

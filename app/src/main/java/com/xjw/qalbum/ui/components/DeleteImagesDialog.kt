@@ -55,9 +55,11 @@ fun DeleteImagesDialog(
     val facts by produceState<PictureDeleteFacts?>(null, imageIds, sourceScope, includeArchived) {
         value = manager.deleteFacts(imageIds, sourceScope, includeArchived)
     }
-    var options by remember(imageIds) { mutableStateOf(initialOptions.copy(includeArchived = includeArchived)) }
+    var chosen by remember(imageIds) { mutableStateOf(initialOptions.copy(includeArchived = includeArchived)) }
     val count = imageIds.size
     val current = facts
+    // 没有显示「其他版本」一项时，只删选中的
+    val options = if (current?.withVersions == 0) chosen.copy(linkedVersions = false) else chosen
     val ready = current != null && current.accessError == null && current.removable(options) > 0
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -77,14 +79,14 @@ fun DeleteImagesDialog(
                     OptionRow(
                         checked = options.linkedVersions,
                         label = "连同原图、缩略图等其他版本",
-                        onChange = { options = options.copy(linkedVersions = it) },
+                        onChange = { chosen = chosen.copy(linkedVersions = it) },
                     )
                 }
                 if (current != null && current.shared > 0) {
                     OptionRow(
                         checked = options.includeShared,
                         label = if (count == 1) "包含其他聊天共用的图片" else "包含其他聊天共用的 ${current.shared} 张",
-                        onChange = { options = options.copy(includeShared = it) },
+                        onChange = { chosen = chosen.copy(includeShared = it) },
                     )
                 }
                 val hint = when {

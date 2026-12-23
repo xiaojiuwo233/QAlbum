@@ -236,7 +236,7 @@ internal class LinkedPictureOperations(
             val done = targets.filterIndexed { i, _ -> result[i] }
             db.withTransaction {
                 for (page in done.map { it.imageId }.chunked(200)) images.markDeletedFromStatus(page, System.currentTimeMillis(), "quarantined")
-                for (page in done.map { it.id }.chunked(200)) cleanup.deleteQuarantineByIds(page)
+                for (page in done.map { it.id }.chunked(200)) cleanup.deleteQuarantineBatch(page)
             }
             done.forEach { it.thumbnailPath?.let { p -> runCatching { File(p).delete() } } }
             val deleted = done.mapTo(HashSet()) { it.id }

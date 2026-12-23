@@ -21,6 +21,7 @@ import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator.Session
 import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.work.BackgroundTasks
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -478,7 +479,8 @@ class OriginalCompressorTest {
     fun compressingWithoutReviewIsShownOnTheRulePageItCameFrom() = runBlocking {
         val coordinator = coordinator()
         settings.setCompressCompare(false)
-        val running = async { runner.running.filterNotNull().first() }
+        // 只显示一瞬间，要立即收到
+        val running = async(Dispatchers.Unconfined) { runner.running.filterNotNull().first() }
         yield()
         coordinator.start(listOf(original(1024, 768).second), ruleId = "compress")
         assertEquals("compress", withTimeout(30_000) { running.await() }.ruleId)

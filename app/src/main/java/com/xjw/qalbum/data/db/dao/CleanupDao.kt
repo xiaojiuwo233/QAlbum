@@ -68,9 +68,6 @@ interface CleanupDao {
     @Query("DELETE FROM quarantine WHERE id IN (:ids)")
     suspend fun deleteQuarantineBatch(ids: List<Long>): Int
 
-    @Query("DELETE FROM quarantine WHERE id IN (:ids)")
-    suspend fun deleteQuarantineByIds(ids: List<Long>)
-
     @Query("SELECT COUNT(DISTINCT group_id) AS count, IFNULL(SUM(size), 0) AS bytes FROM quarantine WHERE state='ready'")
     fun observeQuarantineStats(): Flow<QuarantineStatsRow>
 

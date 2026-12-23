@@ -21,7 +21,6 @@ import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.SourceSort
-import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.service.cleanup.OriginalCompressor
@@ -53,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
+import kotlinx.coroutines.flow.SharedFlow
 
 /** 移入回收站的图，或压缩前保留的原图 */
 enum class BinContent { DELETED, ORIGINALS }
@@ -109,6 +109,9 @@ class RecycleBinViewModel(
 
     val busy: StateFlow<Boolean> = CleanupOpState.busy.asStateFlow()
 
+    /** 压缩或还原后文件已替换的图片 */
+    val compressedChanges: SharedFlow<Set<Long>> = compressor.changes
+
     fun setContent(next: BinContent) {
         _content.value = next
     }
@@ -147,7 +150,7 @@ class RecycleBinViewModel(
             grid.items(
                 if (deleted) RecycleBinSql.trashIndex(k.sort, k.reasons) else RecycleBinSql.backupIndex(k.sort),
                 k.sort, if (deleted) "quarantine" else "original_backups",
-                note = ::expiryNote, timeOf = { it.binTime() }, sizeOf = { it.binBytes() },
+                note = ::expiryNote,
             ) { ids -> rows(k.content, ids) }
         }
         .cachedIn(viewModelScope)
@@ -166,7 +169,7 @@ class RecycleBinViewModel(
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
+    suspend fun sectionIds(group: Long): List<Long> = grid.sectionIds(group)
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 
@@ -321,6 +324,8 @@ class RecycleBinViewModel(
                     if (compressor.restore(id)) restored++
                     report(index + 1, ids.size)
                 }
+                // 归档过的重新隐藏
+                archive.sync()
             }
             analytics?.originalsRestored("recycle_bin", ids.size, restored)
             CleanupOpState.message.value =
@@ -393,20 +398,6 @@ class RecycleBinViewModel(
 // 已移走的图片行存的是内部路径，显示时换回原位置
 internal fun TrashUnit.display(): ImageEntity = image.copy(path = originalPath, variantCount = files, variantBytes = bytes)
 private fun BackupUnit.display(): ImageEntity = image.copy(path = originalPath)
-
-/** 移入回收站或压缩的时间 */
-private fun GalleryTimelineItem.Photo.binTime(): Long = when (val tag = tag) {
-    is TrashUnit -> tag.quarantinedAt
-    is BackupUnit -> tag.createdAt
-    else -> image.mtime
-}
-
-/** 整组合计，或原图备份的大小 */
-private fun GalleryTimelineItem.Photo.binBytes(): Long = when (val tag = tag) {
-    is TrashUnit -> tag.bytes
-    is BackupUnit -> tag.originalSize
-    else -> image.size
-}
 
 /** 删除原因的显示名，相近的合成一类 */
 internal fun trashReasonLabel(reason: String): String = when (reason) {

@@ -20,14 +20,18 @@ class GridIndex(
     /** 分组键与张数，按显示顺序 */
     val counts: Map<Long, Int>,
 ) {
+    private val groups = counts.keys.toLongArray()
+
+    /** 各分组的起点，最后多一个总数 */
+    private val starts = counts.values.runningFold(0, Int::plus).toIntArray()
+
+    /** 第 [position] 张所在的分组 */
+    fun groupAt(position: Int): Long = groups[starts.binarySearch(position).let { if (it < 0) -it - 2 else it }]
+
     /** 一个分组的全部 id，在清单里是连着的 */
     fun idsIn(group: Long): List<Long> {
-        var from = 0
-        for ((key, count) in counts) {
-            if (key == group) return ids.asList().subList(from, from + count)
-            from += count
-        }
-        return emptyList()
+        val at = groups.indexOf(group)
+        return if (at < 0) emptyList() else ids.asList().subList(starts[at], starts[at + 1])
     }
 }
 
@@ -83,12 +87,12 @@ private fun readIndex(cursor: Cursor, groupOf: (Long) -> Pair<Long, TimelineSect
 
 private const val WINDOW_BYTES = 32L * 1024 * 1024
 
-/** 按 [GridIndex] 分页：第一次加载时取清单（[index]），之后每页按 id 取整行（[rows]） */
+/** 按 [GridIndex] 分页：第一次加载时取清单（[index]），之后按位置取每一页（[page]） */
 internal class GridPagingSource<T : Any>(
     private val index: suspend () -> GridIndex,
-    private val rows: suspend (List<Long>) -> Map<Long, T>,
+    private val page: suspend (index: GridIndex, positions: IntRange) -> List<T>,
 ) : PagingSource<Int, T>() {
-    private var ids: List<Long>? = null
+    private var loaded: GridIndex? = null
 
     override val jumpingSupported: Boolean get() = true
 
@@ -97,27 +101,27 @@ internal class GridPagingSource<T : Any>(
         state.anchorPosition?.let { maxOf(0, it - state.config.initialLoadSize / 2) }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, T> {
-        val ids = ids ?: index().ids.asList().also { ids = it }
+        val index = loaded ?: index().also { loaded = it }
+        val size = index.ids.size
         val key = params.key ?: 0
         val from: Int
         val until: Int
         if (params is LoadParams.Prepend) {
-            until = key.coerceAtMost(ids.size)
+            until = key.coerceAtMost(size)
             from = (until - params.loadSize).coerceAtLeast(0)
         } else {
             // 原来的位置可能已超出末尾（刚删了一批），停在最后一页
-            from = if (key < ids.size) key else (ids.size - params.loadSize).coerceAtLeast(0)
-            until = (from + params.loadSize).coerceAtMost(ids.size)
+            from = if (key < size) key else (size - params.loadSize).coerceAtLeast(0)
+            until = (from + params.loadSize).coerceAtMost(size)
         }
-        val page = ids.subList(from, until)
-        val found = rows(page)
+        val data = page(index, from until until)
         if (invalid) return LoadResult.Invalid()
         return LoadResult.Page(
-            data = page.mapNotNull(found::get),
+            data = data,
             prevKey = from.takeIf { it > 0 },
-            nextKey = until.takeIf { it < ids.size },
+            nextKey = until.takeIf { it < size },
             itemsBefore = from,
-            itemsAfter = ids.size - until,
+            itemsAfter = size - until,
         )
     }
 }

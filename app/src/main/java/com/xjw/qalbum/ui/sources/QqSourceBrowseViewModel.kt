@@ -15,7 +15,6 @@ import com.xjw.qalbum.data.db.entity.QqAutoArchiveEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.SourceSort
-import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.qq.QqSourceRepository
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.ExternalViewTarget
@@ -188,9 +187,7 @@ class QqSourceBrowseViewModel(
     val photos: Flow<PagingData<GalleryTimelineItem>> = browseKey
         .flatMapLatest { key ->
             val count = (filter.value ?: lookup.value?.facet)?.totalCount ?: 0
-            val query = QqScopeSql.index(key.ids, key.content, key.sort, key.stacked, count)
-            // 缩略图不合并
-            grid.images(query, key.sort, "images", "qq_image_contexts", stacked = key.stacked && key.content == QqContent.IMAGES)
+            grid.images(QqScopeSql.index(key.ids, key.content, key.sort, key.stacked, count), key.sort, "images", "qq_image_contexts")
         }
         .cachedIn(viewModelScope)
 
@@ -226,7 +223,7 @@ class QqSourceBrowseViewModel(
     /** 合并显示时只取代表图 */
     suspend fun allIds(): Set<Long> = grid.allIds()
 
-    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
+    suspend fun sectionIds(group: Long): List<Long> = grid.sectionIds(group)
 
     /** 正在合并显示；缩略图不合并 */
     private suspend fun stackedNow() = content.value == QqContent.IMAGES && settings.galleryStackVariants.first()
@@ -303,9 +300,10 @@ class QqSourceBrowseViewModel(
                 _message.value = "保存失败：请在系统设置中授予存储权限"
                 return@launch
             }
+            // 保存要一会儿，期间可能切换到缩略图
+            val options = PictureDeleteOptions(linkedVersions = whole && stackedNow())
             val saved = imageFiles.exportAll(ids, subdir, from = "chat", thenTrash = alsoTrash)
             val trashed = if (alsoTrash) {
-                val options = PictureDeleteOptions(linkedVersions = whole && stackedNow())
                 refreshGate.hold { quarantine.quarantinePictures(saved, options, "保存后移入回收站") }.selectedProcessed
             } else {
                 null

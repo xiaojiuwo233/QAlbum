@@ -28,7 +28,7 @@ data class VideoEntity(
     /** 按显示方向，已按旋转换过宽高 */
     @ColumnInfo(name = "width") val width: Int = 0,
     @ColumnInfo(name = "height") val height: Int = 0,
-    /** 最近一次扫描看到它的时间 */
+    /** 入库或文件变化的时间 */
     @ColumnInfo(name = "seen_at") val seenAt: Long,
 ) {
     val filename: String get() = path.substringAfterLast('/')

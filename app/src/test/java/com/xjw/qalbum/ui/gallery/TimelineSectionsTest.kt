@@ -72,8 +72,8 @@ class TimelineSectionsTest {
         // date_bucket = 年 × 1000 + 当年第几天
         val severalYears = dateDirectory(linkedMapOf(2_026_280L to 10, 2_026_100L to 5, 2_025_300L to 20))
         assertEquals(listOf("2026年10月7日", "2026年4月10日", "2025年10月27日"), severalYears.entries.map { it.label })
-        // 落点对齐用的标题键与图库日期标题一致
-        assertEquals(listOf("d-2026280", "d-2026100", "d-2025300"), severalYears.entries.map { it.key })
+        // 松手后按分组找到标题对齐
+        assertEquals(listOf(2_026_280L, 2_026_100L, 2_025_300L), severalYears.entries.map { it.group })
         assertEquals(listOf("2026", null, "2025"), severalYears.entries.map { it.mark })
         val oneYear = dateDirectory(linkedMapOf(2_026_100L to 5, 2_026_279L to 3, 2_026_280L to 10))
         assertEquals(listOf("4月", "10月", null), oneYear.entries.map { it.mark })
@@ -83,7 +83,6 @@ class TimelineSectionsTest {
     fun `大小目录以 MB 档和「1 MB 以下」为刻度`() {
         val directory = sizeDirectory(linkedMapOf(100_000L to 2, 10_004L to 3, 10_001L to 4, 1_005L to 5, 1_002L to 6, 0L to 1))
         assertEquals(listOf("10 MB 以上", "4 MB", "1 MB", "500 KB", "200 KB", "10 KB 以下"), directory.entries.map { it.label })
-        assertEquals("s-10004", directory.entries[1].key)
         assertEquals(listOf("10 MB 以上", "4 MB", "1 MB", "1 MB 以下", null, null), directory.entries.map { it.mark })
         // 来源页「最小优先」
         val ascending = sizeDirectory(linkedMapOf(0L to 1, 1_002L to 6, 10_004L to 3))

@@ -147,7 +147,7 @@ class ImageDetailViewModel(
             try {
                 val page = withContext(Dispatchers.Main) { currentPage() } ?: return@launch
                 val image = page.current
-                val family = image.variantGroup?.let { images.familyMembers(it) }.orEmpty().map { it.id }
+                val family = image.variantGroup?.let { images.getByFamilies(listOf(it)) }.orEmpty().map { it.id }
                 block(image, page.pageId)
                 viewModelScope.launch { afterOperation(family.toSet() + image.id, onExhausted) }.join()
             } finally {
@@ -203,15 +203,20 @@ class ImageDetailViewModel(
         }
     }
 
-    /** 操作涉及 [family] 这几个版本，把不再列出的去掉；合并显示时换成这张图现在的代表版本 */
+    /** 操作涉及 [family] 这几个版本，把不再列出的去掉；每张图只占一页时，换成这张图现在的代表版本 */
     private suspend fun afterOperation(family: Set<Long>, onExhausted: () -> Unit) {
         val before = (_state.value as? ImageDetailState.Ready)?.ids ?: return
-        val statuses = if (archiveOnly) archive.pageStatuses.first() else listOf("active")
-        val listed = images.getAnyByIds(family.toList())
-            .filter { it.status in statuses && (it.isArchived || !archiveOnly) && !(stacked && it.variantHidden) }
-            .map { it.id }
+        val rows = images.getAnyByIds(family.toList())
+        val statuses = archive.pageStatuses.first()
+        val listed = when {
+            // 与 ArchiveSql 的取法相同
+            archiveOnly -> rows.filter { it.isArchived && it.status in statuses }
+                .sortedWith(compareBy({ it.sourceType == "chatthumb" }, { -it.size }, { it.id })).take(1)
+            stacked -> rows.filter { it.status == "active" && !it.variantHidden }
+            else -> rows.filter { it.status == "active" }
+        }.map { it.id }
         val gone = family.filter { it !in listed && before.indexOf(it) >= 0 }
-        val replacement = listed.firstOrNull().takeIf { stacked }
+        val replacement = listed.firstOrNull().takeIf { stacked || archiveOnly }
         val ids = when {
             gone.isEmpty() -> before
             replacement != null -> withContext(Dispatchers.Default) { before.map { if (it in gone) replacement else it } }

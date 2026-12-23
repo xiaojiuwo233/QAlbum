@@ -4,9 +4,7 @@ import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.domain.model.sizeBucketId
 import com.xjw.qalbum.domain.model.sizeBucketSection
 import com.xjw.qalbum.ui.components.ScrollDirectory
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 
 /** 大小分组的规则，视频另有一套 */
 internal interface SizeBucketing {
@@ -21,12 +19,11 @@ internal object ImageSizeBuckets : SizeBucketing {
     override fun sectionOf(bucket: Long): TimelineSection.Size = sizeBucketSection(bucket)
 }
 
-/** 分组标题的键，快速滚动条按它对齐 */
-internal fun dayHeaderKey(day: Long) = "d-$day"
-internal fun sizeHeaderKey(bucket: Long) = "s-$bucket"
+/** [key] 同 date_bucket */
+private fun dateOf(key: Long): LocalDate = LocalDate.ofYearDay((key / 1000).toInt(), (key % 1000).toInt())
 
-internal fun dayLabel(timestampMs: Long): String {
-    val day = Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).toLocalDate()
+internal fun dayLabel(key: Long): String {
+    val day = dateOf(key)
     val today = LocalDate.now()
     return when (day) {
         today -> "今天"
@@ -39,15 +36,15 @@ private fun dateLabel(day: LocalDate) = "${day.year}年${day.monthValue}月${day
 
 // 快速滚动条的目录，[counts] 为分组键与张数，按显示顺序
 
-/** 日期目录。刻度跨年时为年份，只有一年时为月份；键同 date_bucket */
+/** 日期目录。刻度跨年时为年份，只有一年时为月份 */
 internal fun dateDirectory(counts: Map<Long, Int>): ScrollDirectory {
     val severalYears = counts.keys.distinctBy { it / 1000 }.size > 1
     var previousMark: String? = null
     return ScrollDirectory(
         counts.map { (key, count) ->
-            val day = LocalDate.ofYearDay((key / 1000).toInt(), (key % 1000).toInt())
+            val day = dateOf(key)
             val mark = if (severalYears) "${day.year}" else "${day.monthValue}月"
-            ScrollDirectory.Entry(count, dateLabel(day), mark.takeIf { it != previousMark }, key = dayHeaderKey(key)).also { previousMark = mark }
+            ScrollDirectory.Entry(count, dateLabel(day), mark.takeIf { it != previousMark }, group = key).also { previousMark = mark }
         },
     )
 }
@@ -62,7 +59,7 @@ internal fun sizeDirectory(counts: Map<Long, Int>, buckets: SizeBucketing = Imag
                 !belowMegabyte -> "1 MB 以下".also { belowMegabyte = true }
                 else -> null
             }
-            ScrollDirectory.Entry(count, buckets.labelOf(bucket), mark, key = sizeHeaderKey(bucket))
+            ScrollDirectory.Entry(count, buckets.labelOf(bucket), mark, group = bucket)
         },
     )
 }

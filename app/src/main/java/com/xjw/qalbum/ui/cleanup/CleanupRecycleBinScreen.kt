@@ -139,6 +139,11 @@ fun CleanupRecycleBinScreen(
         }
     }
 
+    // 在详情里还原原图后
+    LaunchedEffect(viewModel) {
+        viewModel.compressedChanges.collect { ids -> if (preview?.items.orEmpty().any { it.image.id in ids }) refreshPreview() }
+    }
+
     BackHandler(enabled = selecting) { clearSelection() }
     ReturnToTop(gridState, key = "$content/${sort.name}/$reason")
 
@@ -288,7 +293,7 @@ fun CleanupRecycleBinScreen(
             BinConfirm.DELETE_ORIGINALS -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteForever,
                 title = "删除 ${formatCountExact(ids.size)} 张原图？",
-                text = "保留压缩后的图片，删除后无法还原原图。",
+                text = "仅删除原图备份，删除后无法还原原图。",
                 confirmLabel = "删除原图",
                 destructive = true,
                 onDismiss = dismiss,
@@ -325,7 +330,7 @@ fun CleanupRecycleBinScreen(
             BinConfirm.DELETE_ALL_ORIGINALS -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteSweep,
                 title = "删除全部原图？",
-                text = "将删除 ${formatCountExact(originalStats.count)} 张原图，共 ${formatBytes(originalStats.bytes)}，保留压缩后的图片。",
+                text = "将删除 ${formatCountExact(originalStats.count)} 张原图备份，共 ${formatBytes(originalStats.bytes)}，删除后无法还原原图。",
                 confirmLabel = "全部删除",
                 destructive = true,
                 onDismiss = dismiss,
@@ -413,7 +418,7 @@ fun CleanupRecycleBinScreen(
                     ConfirmDialog(
                         icon = Icons.Outlined.DeleteForever,
                         title = if (originals) "删除这张原图？" else "永久删除这张图片？",
-                        text = if (originals) "保留压缩后的图片，删除后无法还原原图。" else "删除后无法恢复。",
+                        text = if (originals) "仅删除原图备份，删除后无法还原原图。" else "删除后无法恢复。",
                         confirmLabel = if (originals) "删除原图" else "永久删除",
                         destructive = true,
                         onDismiss = { pendingPurge = null },
