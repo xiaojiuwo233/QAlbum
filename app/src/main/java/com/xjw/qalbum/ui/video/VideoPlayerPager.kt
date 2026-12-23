@@ -84,6 +84,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import coil3.compose.AsyncImage
 import com.xjw.qalbum.data.db.entity.VideoEntity
 import com.xjw.qalbum.service.demo.DemoNames
+import com.xjw.qalbum.service.video.VideoLibrary
 import com.xjw.qalbum.ui.common.LocalDemoMode
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatDateTime
@@ -202,6 +203,7 @@ internal fun VideoPlayerPager(
                         onSave(current, subdir)
                     },
                     allowTrash = false,
+                    folder = VideoLibrary.ALBUM_DIR,
                 )
             }
             pendingDelete?.let { target ->

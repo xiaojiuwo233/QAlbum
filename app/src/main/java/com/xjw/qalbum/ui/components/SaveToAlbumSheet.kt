@@ -48,6 +48,7 @@ fun SaveToAlbumSheet(
     onDismiss: () -> Unit,
     onConfirm: (subdir: String?, alsoTrash: Boolean) -> Unit,
     allowTrash: Boolean = true,
+    folder: String = "Pictures/QAlbum",
 ) {
     var selected by remember { mutableStateOf<String?>(null) } // null 为根目录
     var alsoTrash by remember { mutableStateOf(allowTrash) }
@@ -67,7 +68,7 @@ fun SaveToAlbumSheet(
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    "保存位置：Pictures/QAlbum" + (selected?.let { "/$it" } ?: ""),
+                    "保存位置：$folder" + (selected?.let { "/$it" } ?: ""),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

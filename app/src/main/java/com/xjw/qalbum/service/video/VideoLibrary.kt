@@ -46,7 +46,7 @@ class VideoLibrary(
 ) {
     private val dao = db.videoDao()
 
-    /** [noAccess]：文件访问没就绪 */
+    /** [noAccess]：文件访问没就绪，或无权读取视频目录 */
     data class ScanReport(val found: Int, val noAccess: Boolean = false)
 
     /** [gone] 文件已不在、只从列表去掉的个数，[failed] 文件变了或删不掉的个数 */
@@ -58,9 +58,9 @@ class VideoLibrary(
     suspend fun refresh(includeFiles: Boolean, onScanned: (ScanReport) -> Unit) = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         val done = withOps { bound ->
-            val report = ScanReport(scan(bound, QqStorageRoots.fromChatpic(settings.chatpicPath.first()), includeFiles))
-            analytics?.videoScanned(report.found, includeFiles, elapsedMs(started), ok = true)
-            onScanned(report)
+            val found = scan(bound, QqStorageRoots.fromChatpic(settings.chatpicPath.first()), includeFiles)
+            analytics?.videoScanned(found ?: 0, includeFiles, elapsedMs(started), ok = found != null)
+            onScanned(ScanReport(found ?: 0, noAccess = found == null))
             val filled = fillMetadata(bound, sourcesOf(includeFiles))
             if (filled > 0) Timber.i("Video metadata read: %d", filled)
         }
@@ -70,9 +70,9 @@ class VideoLibrary(
         }
     }
 
-    /** 扫描 [roots] 下的视频并入库，返回个数 */
-    internal suspend fun scan(bound: BoundFileOps, roots: QqStorageRoots, includeFiles: Boolean = true): Int {
-        var found = 0
+    /** 扫描 [roots] 下的视频并入库，返回个数；目录都读不了时为 null */
+    internal suspend fun scan(bound: BoundFileOps, roots: QqStorageRoots, includeFiles: Boolean = true): Int? {
+        var found: Int? = null
         val folders = listOf(VideoEntity.SOURCE_CHAT to roots.shortVideo, VideoEntity.SOURCE_FILE to roots.fileRecv)
         for ((source, root) in folders.filter { includeFiles || it.first == VideoEntity.SOURCE_CHAT }) {
             // 读不了时保留上次的结果，目录不存在就是没有视频
@@ -81,9 +81,10 @@ class VideoLibrary(
             val (files, complete) = if (state == "M") emptyList<Found>() to true else walk(bound, root)
             val videos = detect(bound, files)
             save(source, videos, complete)
-            found += videos.size
+            // 目录在却什么也读不到，多半是没有权限
+            if (complete || videos.isNotEmpty()) found = (found ?: 0) + videos.size
         }
-        Timber.i("Videos scanned: %d", found)
+        Timber.i("Videos scanned: %s", found ?: "unreadable")
         return found
     }
 
@@ -157,11 +158,16 @@ class VideoLibrary(
         while (true) {
             val batch = dao.pendingMetadata(sources, METADATA_BATCH).filter { it.id !in tried }
             if (batch.isEmpty()) break
-            for (video in batch) {
+            val read = batch.map { video ->
                 currentCoroutineContext().ensureActive()
                 tried += video.id
-                val meta = openWith(bound, video.path)?.use { VideoProbe.meta(it.fileDescriptor) }
-                dao.setMetadata(video.id, video.size, video.mtime, meta?.durationMs ?: 0, meta?.width ?: 0, meta?.height ?: 0)
+                video to openWith(bound, video.path)?.use { VideoProbe.meta(it.fileDescriptor) }
+            }
+            // 一批一起写，页面不必每个都刷新
+            db.withTransaction {
+                for ((video, meta) in read) {
+                    dao.setMetadata(video.id, video.size, video.mtime, meta?.durationMs ?: 0, meta?.width ?: 0, meta?.height ?: 0)
+                }
             }
         }
         return tried.size
@@ -250,7 +256,7 @@ class VideoLibrary(
         return DeleteReport(deleted, bytes, gone, failed)
     }
 
-    /** 保存到 Pictures/QAlbum，或其下的子目录 */
+    /** 保存到 [ALBUM_DIR]，或其下的子目录 */
     suspend fun export(id: Long, subdir: String?): Boolean = withContext(Dispatchers.IO) {
         val video = dao.byIds(listOf(id)).firstOrNull() ?: return@withContext false
         var uri: Uri? = null
@@ -264,7 +270,7 @@ class VideoLibrary(
                     put(MediaStore.Video.Media.DATE_TAKEN, video.mtime)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val folder = buildString {
-                            append("Pictures/QAlbum")
+                            append(ALBUM_DIR)
                             subdir?.let { SettingsRepository.sanitizeExportSubdir(it) }?.let { append("/").append(it) }
                         }
                         put(MediaStore.Video.Media.RELATIVE_PATH, folder)
@@ -309,6 +315,9 @@ class VideoLibrary(
     }
 
     companion object {
+        /** 保存到相册的位置。Android 10 不允许视频放进 Pictures */
+        val ALBUM_DIR = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) "Movies/QAlbum" else "Pictures/QAlbum"
+
         /** 页面显示的来源 */
         fun sourcesOf(includeFiles: Boolean): List<String> =
             if (includeFiles) listOf(VideoEntity.SOURCE_CHAT, VideoEntity.SOURCE_FILE) else listOf(VideoEntity.SOURCE_CHAT)

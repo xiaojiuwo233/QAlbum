@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -121,6 +122,12 @@ class VideoLibraryTest {
             }
         } finally {
             denied.reversed().forEach { Os.chmod(it.path, 0x1C0) }
+        }
+        // 整个目录都读不了：是没有权限，不是没有视频
+        for (dir in listOf(File(roots.shortVideo), inner)) {
+            Os.chmod(dir.path, 0)
+            assertNull(lib.scan(bound, roots, includeFiles = false))
+            Os.chmod(dir.path, 0x1C0)
         }
         File(roots.shortVideo, "a").deleteRecursively()
         assertEquals(1, lib.scan(bound, roots))

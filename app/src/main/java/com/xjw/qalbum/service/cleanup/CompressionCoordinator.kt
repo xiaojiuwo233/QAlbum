@@ -105,9 +105,25 @@ class CompressionCoordinator(
                 _messages.tryEmit("请先完成当前的压缩对比")
                 return@launch
             }
-            val images = load(ids)
-            val unavailable = images.mapNotNull { image -> compressor.unsupportedReason(image)?.let { Preview.Unavailable(image, it) } }
-            val eligible = images.filter { compressor.unsupportedReason(it) == null }
+            val dao = db.imageDao()
+            val eligible = ArrayList<Long>()
+            var eligibleBytes = 0L
+            // 张数不多时列出不能压缩的图及原因
+            val unavailable = ArrayList<Preview.Unavailable>()
+            var skipped = 0
+            // 选中的可能有几十万张，逐批判断，不都留在内存里
+            for (page in ids.distinct().chunked(SQL_CHUNK)) {
+                val rows = dao.getAnyByIds(page).associateBy { it.id }
+                for (image in page.mapNotNull(rows::get)) {
+                    val reason = compressor.unsupportedReason(image)
+                    if (reason == null) {
+                        eligible += image.id
+                        eligibleBytes += image.size
+                    } else if (++skipped <= FULL_LIMIT) {
+                        unavailable += Preview.Unavailable(image, reason)
+                    }
+                }
+            }
             if (eligible.isEmpty()) {
                 _messages.tryEmit(
                     unavailable.singleOrNull()?.let { "无法压缩：${it.reason}" }
@@ -118,7 +134,7 @@ class CompressionCoordinator(
             val quality = settings.compressQuality.first()
             val maxSide = settings.compressMaxSide.first()
             if (!settings.compressCompare.first()) {
-                runner.compress(eligible.map { it.id }, quality, maxSide, ruleId, from = "direct")
+                runner.compress(eligible, quality, maxSide, ruleId, from = "direct")
                 _messages.tryEmit(if (eligible.size == 1) "正在压缩…" else "正在后台压缩 ${eligible.size} 张")
                 return@launch
             }
@@ -126,18 +142,18 @@ class CompressionCoordinator(
                 _messages.tryEmit(error)
                 return@launch
             }
-            val targets = if (eligible.size <= FULL_LIMIT) eligible else sample(eligible)
-            val chosen = targets.map { it.id }.toSet()
+            // 张数多时均匀取几张样张
+            val chosen = if (eligible.size <= FULL_LIMIT) eligible else List(SAMPLE_SIZE) { eligible[it * eligible.size / SAMPLE_SIZE] }
+            val targets = dao.getAnyByIds(chosen).sortedBy { chosen.indexOf(it.id) }
             synchronized(lock) {
                 unchecked = emptySet()
                 plan = Plan(
                     targets = targets,
-                    remaining = eligible.map { it.id }.filterNot { it in chosen },
-                    // 张数不多时列出不能压缩的图及原因
-                    unavailable = if (images.size <= FULL_LIMIT) unavailable else emptyList(),
+                    remaining = eligible.filterNot(chosen.toSet()::contains),
+                    unavailable = if (eligible.size + skipped <= FULL_LIMIT) unavailable else emptyList(),
                     eligible = eligible.size,
-                    eligibleBytes = eligible.sumOf { it.size },
-                    skipped = unavailable.size,
+                    eligibleBytes = eligibleBytes,
+                    skipped = skipped,
                     maxSide = maxSide,
                 )
                 this@CompressionCoordinator.ruleId = ruleId
@@ -267,17 +283,6 @@ class CompressionCoordinator(
         true
     }
 
-    /** 按选择的顺序取图片 */
-    private suspend fun load(ids: Collection<Long>): List<ImageEntity> {
-        val dao = db.imageDao()
-        val byId = ids.distinct().chunked(500).flatMap { dao.getAnyByIds(it) }.associateBy { it.id }
-        return ids.distinct().mapNotNull { byId[it] }
-    }
-
-    /** 在选中的图里均匀取样张 */
-    private fun sample(images: List<ImageEntity>): List<ImageEntity> =
-        List(SAMPLE_SIZE) { index -> images[index * images.size / SAMPLE_SIZE] }.distinctBy { it.id }
-
     private fun applyText(outcome: OriginalCompressor.Outcome, chosen: Int, remaining: Int): String {
         val parts = ArrayList<String>()
         if (outcome.compressed > 0) parts += "已压缩 ${outcome.compressed} 张，节省 ${formatBytes(outcome.savedBytes)}"
@@ -293,5 +298,7 @@ class CompressionCoordinator(
 
         /** 超过时压的样张数 */
         const val SAMPLE_SIZE = 6
+
+        private const val SQL_CHUNK = 500
     }
 }
