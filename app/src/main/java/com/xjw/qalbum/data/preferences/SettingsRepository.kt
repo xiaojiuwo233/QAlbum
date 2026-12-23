@@ -356,7 +356,14 @@ class SettingsRepository(
 
     suspend fun setCrashReports(enabled: Boolean) = setByUser(Keys.CRASH_REPORTS, enabled, onOff(enabled))
 
-    // ---- 导出到相册的子目录 ----
+    // ---- 保存到相册 ----
+
+    /** 保存后移入回收站，记住上次的选择 */
+    val saveThenTrash: Flow<Boolean> = prefsData.map { it[Keys.SAVE_THEN_TRASH] ?: true }
+
+    fun setSaveThenTrash(enabled: Boolean) {
+        appScope.launch { setByUser(Keys.SAVE_THEN_TRASH, enabled, onOff(enabled)) }
+    }
 
     val exportSubdirs: Flow<List<String>> = prefsData.map { decodeSubdirs(it[Keys.EXPORT_SUBDIRS]) }
 
@@ -462,6 +469,7 @@ class SettingsRepository(
         val CRASH_REPORTS = booleanPreferencesKey("crash_reports")
         val DETAILED_LOG = booleanPreferencesKey("detailed_log")
         val EXPORT_SUBDIRS = stringPreferencesKey("export_subdirs")
+        val SAVE_THEN_TRASH = booleanPreferencesKey("save_then_trash")
     }
 }
 

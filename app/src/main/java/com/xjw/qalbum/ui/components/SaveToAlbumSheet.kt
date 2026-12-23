@@ -27,6 +27,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,9 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import org.koin.compose.koinInject
 
 /**
- * 保存到相册：选择或新建子目录，可以保存后移入回收站。[onConfirm] 传回子目录（null 为根目录）与是否移入回收站；
+ * 保存到相册：选择或新建子目录，可以保存后移入回收站，开关沿用上次的选择。[onConfirm] 传回子目录（null 为根目录）与是否移入回收站；
  * [allowTrash] 为假时不提供后者
  */
 @Composable
@@ -51,7 +53,10 @@ fun SaveToAlbumSheet(
     folder: String = "Pictures/QAlbum",
 ) {
     var selected by remember { mutableStateOf<String?>(null) } // null 为根目录
-    var alsoTrash by remember { mutableStateOf(allowTrash) }
+    val settings = koinInject<SettingsRepository>()
+    // 读到上次的选择再显示，否则开关会跳一下
+    val saved by settings.saveThenTrash.collectAsState(initial = null)
+    val alsoTrash = saved ?: return
     var newDir by remember { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFullSheetState()) {
@@ -114,12 +119,12 @@ fun SaveToAlbumSheet(
                     title = "保存后移入回收站",
                     subtitle = "仅移动保存成功的图片",
                     checked = alsoTrash,
-                    onCheckedChange = { alsoTrash = it },
+                    onCheckedChange = settings::setSaveThenTrash,
                 )
             }
 
             Button(
-                onClick = { onConfirm(selected, alsoTrash) },
+                onClick = { onConfirm(selected, allowTrash && alsoTrash) },
                 shapes = ButtonDefaults.shapes(),
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = ButtonDefaults.MediumContentPadding,
