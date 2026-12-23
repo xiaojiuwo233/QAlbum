@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import android.os.ParcelFileDescriptor
 import android.os.Process
@@ -69,7 +70,7 @@ internal class LinkedPictureOperations(
         then:suspend (List<Item>)->Unit={}):List<Item> {
         val registered=timer.measure("register") { register(groups) }
         val items=groups.indices.map { Item(groups[it],registered[it]) }
-        val claimed=items.filter { it.rows.isNotEmpty() && it.rows.size==it.group.assets.size && claim(it.rows.map { r->r.id }) }
+        val claimed=items.filter { it.rows.isNotEmpty() && it.rows.size==it.group.assets.size && inFlight.claim(it.rows.map { r->r.id }) }
         try {
             val logged=timer.measure("log") { db.withTransaction {
                 val current=claimed.flatMap { it.rows }.map { it.id }.chunked(SQL_CHUNK).flatMap { images.getLinkedCleanupEligible(it,archived) }.associateBy { it.id }
@@ -266,10 +267,14 @@ internal class LinkedPictureOperations(
     /**
      * 批量恢复，每组整组恢复（规则同 [restore]，结果与 [groups] 一一对应）：核对、登记、移动、落定各做一次批量操作，
      * 几百组只有几次特权调用和两个事务，不再每组各查一遍、各开两个事务。
+     * 同一张图在回收站里有几份（删过、又下载过、又删了）时原位置相同，先送回一份，其余按原位置已有文件算。
      */
     suspend fun restoreGroups(groups:List<List<QuarantineEntity>>, keepExisting:Boolean=false):List<RestoreResult> {
         val results=MutableList(groups.size) { RestoreResult(RestoreOutcome.FAILED) }
-        val claimed=groups.indices.filter { i->groups[i].isNotEmpty() && groups[i].all { it.state=="ready" } && claim(groups[i].map { it.imageId }) }
+        val (claimed,later)=groups.indices
+            .filter { i->groups[i].isNotEmpty() && groups[i].all { it.state=="ready" } && inFlight.claim(groups[i].map { it.imageId }) }
+            .partition { i->restoring.claim(groups[i].map { it.originalPath }) }
+        for(i in later) { release(groups[i].map { it.imageId });results[i]=RestoreResult(RestoreOutcome.OCCUPIED) }
         try {
             val records=claimed.flatMap { groups[it] }
             if(records.isEmpty())return results
@@ -318,11 +323,16 @@ internal class LinkedPictureOperations(
                 finishRestore(done.flatMap { it.moving })
                 results
             }
-        } finally { claimed.forEach { release(groups[it].map { r->r.imageId }) } }
+        } finally {
+            for(record in claimed.flatMap { groups[it] }) { inFlight.remove(record.imageId);restoring.remove(record.originalPath) }
+        }
     }
 
     /** 一组怎么恢复：[moving] 送回原位置，[taken] 原位置已有文件、用现有的 */
     private class RestorePlan(val index:Int, val moving:List<QuarantineEntity>, val taken:List<QuarantineEntity>)
+
+    /** 正在送回的原位置 */
+    private val restoring:MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** 这次恢复里改名还能不能送回去：一批全都改名失败（都是复制进回收站的）就不再先试改名 */
     @Volatile private var restoreRenames=true
@@ -357,7 +367,7 @@ internal class LinkedPictureOperations(
 
     suspend fun reconcileByRecord(record:QuarantineEntity):Int {
         val records=record.groupId?.let { cleanup.getQuarantineGroup(it) }?:listOf(record)
-        if(!claim(records.map { it.imageId }))return 0
+        if(!inFlight.claim(records.map { it.imageId }))return 0
         try {
             return if(records.any { it.state=="restoring" }) {
                 reconcileRestore(records);0
@@ -490,11 +500,12 @@ internal class LinkedPictureOperations(
         }
     }
 
-    private fun claim(ids:List<Long>):Boolean = synchronized(inFlight) {
-        val added=ArrayList<Long>()
-        for(id in ids) {
-            if(!inFlight.add(id)) { added.forEach { inFlight.remove(it) };return@synchronized false }
-            added+=id
+    /** 全部占住才算占住，差一个就都放开 */
+    private fun <T> MutableSet<T>.claim(keys:List<T>):Boolean = synchronized(this) {
+        val added=ArrayList<T>()
+        for(key in keys) {
+            if(!add(key)) { added.forEach { remove(it) };return@synchronized false }
+            added+=key
         }
         true
     }

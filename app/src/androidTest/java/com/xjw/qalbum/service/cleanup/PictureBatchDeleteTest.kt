@@ -306,6 +306,32 @@ class PictureBatchDeleteTest {
         stale.forEach { assertEquals("missing", db.imageDao().getById(it)!!.status) }
     }
 
+    /** 同一张图删过两次（中间 QQ 又下载过）：一起恢复时先送回一份，另一份算原位置已有文件，不连累同批的其他图 */
+    @Test
+    fun restoreOneOfTwoCopiesOfThePicture() = runBlocking {
+        val (families, ids) = seed(2)
+        val ops = operations(manager())
+        moveToTrash(ops, ids)
+        val twice = families.first()
+        twice.raw.writeBytes(solidJpeg(1600, 1200))
+        twice.raw.setLastModified(1_700_000_100_000L)
+        moveToTrash(ops, listOf(db.imageDao().insert(imageRow(twice.raw.path, "chatraw", twice.raw.length(), 1_700_000_100_000L))))
+        val groups = trashedGroups()
+        assertEquals(3, groups.size)
+
+        val results = ops.restoreGroups(groups).map { it.outcome }
+        assertEquals(1, results.count { it == LinkedPictureOperations.RestoreOutcome.OCCUPIED })
+        assertEquals(2, results.count { it == LinkedPictureOperations.RestoreOutcome.RESTORED })
+        assertTrue(families.all { family -> family.files.all { it.isFile } })
+
+        // 剩下的一份用现有的文件：副本删掉，图库里还是一张
+        val rest = trashedGroups()
+        assertEquals(LinkedPictureOperations.RestoreOutcome.RESTORED, ops.restoreGroups(rest, keepExisting = true).single().outcome)
+        assertEquals(0, db.int("SELECT COUNT(*) FROM quarantine"))
+        assertEquals(0, trash.walk().count { it.isFile })
+        assertEquals(1, db.int("SELECT COUNT(*) FROM images WHERE path = ? AND status = 'active'", twice.raw.path))
+    }
+
     /** 恢复时原来的分桶目录、来源目录已经不在（重装过 QQ）：补建后照常送回 */
     @Test
     fun restoreRecreatesMissingFolders() = runBlocking {

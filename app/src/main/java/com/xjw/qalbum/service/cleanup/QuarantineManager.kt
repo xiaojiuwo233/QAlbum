@@ -277,43 +277,44 @@ class QuarantineManager(
             val done = AtomicInteger(0)
             val lock = Any()
             val permits = Semaphore(RESTORE_PARALLEL)
-            coroutineScope {
-                quarantineIds.chunked(RESTORE_PAGE).map { page ->
-                    async {
-                        permits.withPermit {
-                            ensureActive()
-                            val heads = cleanupDao.getQuarantineByIds(page).associateBy { it.id }
-                            val members = heads.values.mapNotNull { it.groupId }.distinct().chunked(SQL_CHUNK)
-                                .flatMap { cleanupDao.getQuarantineGroups(it) }.groupBy { it.groupId }
-                            val seen = HashSet<String>()
-                            val grouped = page.mapNotNull { heads[it] }.filter { it.groupId != null && seen.add(it.groupId) }
-                            val results = operations.restoreGroups(grouped.map { members[it.groupId].orEmpty() }, keepExisting)
-                            synchronized(lock) {
-                                grouped.forEachIndexed { k, head ->
-                                    when (results[k].outcome) {
-                                        RestoreOutcome.RESTORED -> {
-                                            restored += members[head.groupId].orEmpty().map { it.imageId }
-                                            groups += head.id
-                                            adopted += results[k].archive
-                                        }
-                                        RestoreOutcome.OCCUPIED -> occupied += head.id
-                                        RestoreOutcome.FAILED -> Unit
-                                    }
-                                }
+            suspend fun restorePage(page: List<Long>) {
+                val heads = cleanupDao.getQuarantineByIds(page).associateBy { it.id }
+                val members = heads.values.mapNotNull { it.groupId }.distinct().chunked(SQL_CHUNK)
+                    .flatMap { cleanupDao.getQuarantineGroups(it) }.groupBy { it.groupId }
+                val seen = HashSet<String>()
+                val grouped = page.mapNotNull { heads[it] }.filter { it.groupId != null && seen.add(it.groupId) }
+                val results = operations.restoreGroups(grouped.map { members[it.groupId].orEmpty() }, keepExisting)
+                synchronized(lock) {
+                    grouped.forEachIndexed { k, head ->
+                        when (results[k].outcome) {
+                            RestoreOutcome.RESTORED -> {
+                                restored += members[head.groupId].orEmpty().map { it.imageId }
+                                groups += head.id
+                                adopted += results[k].archive
                             }
-                            // 旧版没有组的记录逐条恢复
-                            for (head in page.mapNotNull { heads[it] }.filter { it.groupId == null }) {
-                                if (restoreRecord(head.id, keepExisting).outcome == RestoreOutcome.RESTORED) {
-                                    synchronized(lock) {
-                                        restored += head.imageId
-                                        groups += head.id
-                                    }
-                                }
-                            }
-                            onProgress(done.addAndGet(page.size), quarantineIds.size)
+                            RestoreOutcome.OCCUPIED -> occupied += head.id
+                            RestoreOutcome.FAILED -> Unit
                         }
                     }
-                }.awaitAll()
+                }
+                // 旧版没有组的记录逐条恢复
+                for (head in page.mapNotNull { heads[it] }.filter { it.groupId == null }) {
+                    if (restoreRecord(head.id, keepExisting).outcome == RestoreOutcome.RESTORED) {
+                        synchronized(lock) {
+                            restored += head.imageId
+                            groups += head.id
+                        }
+                    }
+                }
+                onProgress(done.addAndGet(page.size).coerceAtMost(quarantineIds.size), quarantineIds.size)
+            }
+            var rest = quarantineIds
+            while (rest.isNotEmpty()) {
+                coroutineScope {
+                    rest.chunked(RESTORE_PAGE).map { page -> async { permits.withPermit { restorePage(page) } } }.awaitAll()
+                }
+                // 用现有的文件时还剩下的，是同一张图的另几份（一轮只处理一份），接着处理
+                rest = if (keepExisting) occupied.toList().also { occupied.clear() } else emptyList()
             }
         } finally {
             bound.close()
