@@ -25,6 +25,7 @@ import com.xjw.qalbum.worker.ScheduledCleanupWorker
 import com.xjw.qalbum.service.work.TaskForegroundService
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
@@ -105,9 +106,11 @@ class App : Application() {
 
         // 每周清理，选了规则才排程
         val settings = get<SettingsRepository>()
-        // 自动扫描，每 6 小时一次增量
+        // 自动扫描，每 6 小时一次增量；完成引导前还没有授权，先不排程
         get<CoroutineScope>().launch {
-            settings.autoScan.distinctUntilChanged().collect { enabled -> IncrementalScanWorker.schedule(this@App, enabled) }
+            combine(settings.autoScan, settings.onboardingDone) { enabled, ready -> enabled && ready }
+                .distinctUntilChanged()
+                .collect { enabled -> IncrementalScanWorker.schedule(this@App, enabled) }
         }
         get<CoroutineScope>().launch {
             var before: Set<String>? = null

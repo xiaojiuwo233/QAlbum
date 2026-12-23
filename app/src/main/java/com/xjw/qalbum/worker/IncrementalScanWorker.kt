@@ -63,7 +63,9 @@ class IncrementalScanWorker(
                 work.cancelUniqueWork(NAME_UNIQUE)
                 return
             }
+            // 第一次也等一个周期，不在开启后马上扫描
             val request = PeriodicWorkRequestBuilder<IncrementalScanWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
+                .setInitialDelay(INTERVAL_HOURS, TimeUnit.HOURS)
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
                 .build()
             work.enqueueUniquePeriodicWork(NAME_UNIQUE, ExistingPeriodicWorkPolicy.KEEP, request)
