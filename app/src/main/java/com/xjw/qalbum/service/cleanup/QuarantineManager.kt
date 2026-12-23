@@ -21,6 +21,7 @@ import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsClient
 import com.xjw.qalbum.service.cleanup.LinkedPictureOperations.RestoreOutcome
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -116,7 +118,7 @@ class QuarantineManager(
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }, from: String? = null,
     ): PictureDeleteResult {
         val started = System.nanoTime()
-        return performPictures(ids,options,reason,scope,permanent=false,onProgress).also { track(from, false, ids.size, it, started) }
+        return performPictures(ids, options, reason, scope, permanent = false, onProgress).also { track(from, false, ids.size, it, started) }
     }
 
     suspend fun deletePicturesPermanently(
@@ -124,7 +126,7 @@ class QuarantineManager(
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }, from: String? = null,
     ): PictureDeleteResult {
         val started = System.nanoTime()
-        return performPictures(ids,options,"",scope,permanent=true,onProgress).also { track(from, true, ids.size, it, started) }
+        return performPictures(ids, options, "", scope, permanent = true, onProgress).also { track(from, true, ids.size, it, started) }
     }
 
     private fun track(from: String?, permanent: Boolean, count: Int, result: PictureDeleteResult, started: Long) {
@@ -139,44 +141,42 @@ class QuarantineManager(
     ): PictureDeleteResult = statsCache.holding {
         withContext(Dispatchers.IO) {
             val started = System.currentTimeMillis()
-            val provider=accessManager.current()
-            if(!provider.isAvailable())return@withContext PictureDeleteResult(skipped=ids.size)
-            val mode=provider.getAccessMode()
-            val bound=fileOpsClient.bind(mode)?:return@withContext PictureDeleteResult(skipped=ids.size)
-            var result=PictureDeleteResult()
-            val total=ids.size
-            var done=0
-            val timer=StepTimer()
+            val provider = accessManager.current()
+            if (!provider.isAvailable()) return@withContext PictureDeleteResult(skipped = ids.size)
+            val mode = provider.getAccessMode()
+            val bound = fileOpsClient.bind(mode) ?: return@withContext PictureDeleteResult(skipped = ids.size)
+            var result = PictureDeleteResult()
+            val total = ids.size
+            var done = 0
+            val timer = StepTimer()
             try {
-                onProgress(0,total)
+                onProgress(0, total)
                 timer.measure("reconcile") { reconcilePendingWithProvider(provider) }
-                val renames=renameStates.getOrPut(mode) { LinkedPictureOperations.RenameState() }
-                if(!renames.prepared) {
+                val renames = renameStates.getOrPut(mode) { LinkedPictureOperations.RenameState() }
+                if (!renames.prepared) {
                     // Root 先去掉回收站目录的配额标记，之后可以直接改名移入
-                    renames.prepared=true
-                    val prepared=runCatching { bound.callWithTimeout { it.allowRenameInto(rootDir.path) } }.getOrDefault(-1)
-                    if(prepared!=0)Timber.i("Trash renames prepared: %d",prepared)
+                    renames.prepared = true
+                    val prepared = runCatching { bound.callWithTimeout { it.allowRenameInto(rootDir.path) } }.getOrDefault(-1)
+                    if (prepared != 0) Timber.i("Trash renames prepared: %d", prepared)
                 }
-                val operations=linkedOperations(bound,timer,renames)
-                val expiry=computeExpiry()
-                PictureFamilyPlanner(db,settings.chatpicPath.first(),timer).batches(ids,options,bound,scope) { groups ->
-                    val open=groups.filter { it.blocked==null }
-                    result+=PictureDeleteResult(skipped=groups.size-open.size)
-                    if(open.isNotEmpty())result+=if(permanent)operations.permanentlyDeleteAll(open,options.includeArchived)
-                        else operations.quarantineAll(open,reason,expiry,options.includeArchived)
-                    done+=groups.sumOf { it.selectedIds.size }
-                    onProgress(done.coerceAtMost(total),total)
+                val operations = linkedOperations(bound, timer, renames)
+                val expiry = computeExpiry()
+                PictureFamilyPlanner(db, settings.chatpicPath.first(), timer).batches(ids, options, bound, scope) { groups ->
+                    val open = groups.filter { it.blocked == null }
+                    result += PictureDeleteResult(skipped = groups.size - open.size)
+                    if (open.isNotEmpty()) result += if (permanent) operations.permanentlyDeleteAll(open, options.includeArchived)
+                        else operations.quarantineAll(open, reason, expiry, options.includeArchived)
+                    done += groups.sumOf { it.selectedIds.size }
+                    onProgress(done.coerceAtMost(total), total)
                 }
                 result
-            } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { Timber.w(e,"Picture delete stopped");result.copy(partial=result.partial+1) }
-            finally {
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { Timber.w(e, "Picture delete stopped");result.copy(partial = result.partial + 1) } finally {
                 bound.close()
                 // 放回原处的归档图按设置重新隐藏
-                if(options.includeArchived)runCatching { archive.sync() }
-                onProgress(total,total)
-                Timber.i("Pictures %s: %d selected, %d files in %d ms (%s)", if(permanent)"deleted" else "trashed", total, result.files,
-                    System.currentTimeMillis()-started, timer)
+                if (options.includeArchived) runCatching { archive.sync() }
+                onProgress(total, total)
+                Timber.i("Pictures %s: %d selected, %d files in %d ms (%s)", if (permanent) "deleted" else "trashed", total, result.files,
+                    System.currentTimeMillis() - started, timer)
             }
         }
     }
@@ -185,14 +185,14 @@ class QuarantineManager(
         bound: BoundFileOps, timer: StepTimer = StepTimer(),
         renames: LinkedPictureOperations.RenameState = LinkedPictureOperations.RenameState(),
     ): LinkedPictureOperations = LinkedPictureOperations(
-        db,bound,rootDir,inFlight,
-        thumbnail={ image -> generateThumbnail(bound,image) },
-        timer=timer,
-        renames=renames,
+        db, bound, rootDir, inFlight,
+        thumbnail = { image -> generateThumbnail(bound, image) },
+        timer = timer,
+        renames = renames,
     )
 
     /** 各访问方式下改名能不能移进回收站 */
-    private val renameStates = ConcurrentHashMap<com.xjw.qalbum.domain.model.AccessMode, LinkedPictureOperations.RenameState>()
+    private val renameStates = ConcurrentHashMap<AccessMode, LinkedPictureOperations.RenameState>()
 
     /** [restored] 恢复的图片，[groups] 恢复的组，[occupied] 原位置已有文件、没有恢复的组 */
     data class RestoreReport(
@@ -263,10 +263,10 @@ class QuarantineManager(
 
     /** 永久删除回收站记录，[records] 每组一行；文件没删掉的记录留着，下次再试。返回整组清除的组数 */
     suspend fun purgeByRecords(records: List<QuarantineEntity>): Int = withContext(Dispatchers.IO) {
-        val groups=records.mapNotNull { it.groupId }.distinct().chunked(SQL_CHUNK)
+        val groups = records.mapNotNull { it.groupId }.distinct().chunked(SQL_CHUNK)
             .flatMap { cleanupDao.getQuarantineGroups(it) }.groupBy { it.groupId }.values
-        val purged=purgeFiles(groups.flatten()).mapTo(HashSet()) { it.id }
-        groups.count { group->group.all { it.id in purged } }
+        val purged = purgeFiles(groups.flatten()).mapTo(HashSet()) { it.id }
+        groups.count { group -> group.all { it.id in purged } }
     }
 
     private suspend fun purgeFiles(records: List<QuarantineEntity>): List<QuarantineEntity> = withContext(Dispatchers.IO) {
@@ -356,8 +356,7 @@ class QuarantineManager(
             afterId = page.last().id
             for (record in page.filter { groups.add(it.groupId) }) {
                 val bound = fileOpsClient.bind(provider.getAccessMode()) ?: return reconciled
-                try { reconciled += linkedOperations(bound).reconcileByRecord(record) }
-                finally { bound.close() }
+                try { reconciled += linkedOperations(bound).reconcileByRecord(record) } finally { bound.close() }
             }
         }
     }
@@ -461,7 +460,7 @@ class QuarantineManager(
 /** 最多读 [maxBytes] 字节，没有内容时为 null */
 private fun InputStream.readUpTo(maxBytes: Int): ByteArray? {
     val buffer = ByteArray(64 * 1024)
-    val out = java.io.ByteArrayOutputStream(64 * 1024)
+    val out = ByteArrayOutputStream(64 * 1024)
     var total = 0
     while (total < maxBytes) {
         val read = read(buffer)

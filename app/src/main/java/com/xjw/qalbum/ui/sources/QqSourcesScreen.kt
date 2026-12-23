@@ -53,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -227,7 +228,7 @@ fun QqSourcesScreen(
                 when {
                     list == null -> item(key = "loading") {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            androidx.compose.material3.LoadingIndicator()
+                            LoadingIndicator()
                         }
                     }
                     list.isEmpty() -> item(key = "empty-${tab.name}") {
@@ -343,7 +344,7 @@ private fun StatusCard(
             0 -> progress?.let { RunningCard(it, onCancel) } ?: Spacer(Modifier.height(1.dp))
             1 -> IntroCard(canRead, onRefresh)
             3 -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.LoadingIndicator()
+                LoadingIndicator()
             }
             else -> SummaryCard(summary, accounts.orEmpty(), report, complete, onBrowseAll)
         }

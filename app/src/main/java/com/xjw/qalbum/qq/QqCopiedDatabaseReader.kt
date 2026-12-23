@@ -4,6 +4,7 @@ import android.database.Cursor
 import android.os.Process
 import android.system.Os
 import com.xjw.qalbum.log.AppLog
+import java.io.File
 import net.zetetic.database.sqlcipher.SQLiteConnection
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabaseHook
@@ -66,7 +67,7 @@ internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqA
         }
         opened[name] = db
         Timber.i("QQ snapshot opened: database=%s hmac=%s kdf=%s wal=%s", name,
-            copy.header.hmac, copy.header.kdf, java.io.File(copy.file.path + "-wal").exists())
+            copy.header.hmac, copy.header.kdf, File(copy.file.path + "-wal").exists())
         return db
     }
 

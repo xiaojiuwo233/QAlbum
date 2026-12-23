@@ -1,11 +1,15 @@
 package com.xjw.qalbum.di
 
 import com.xjw.qalbum.access.AccessManager
+import com.xjw.qalbum.access.ChatFeatures
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.access.RootFileAccess
 import com.xjw.qalbum.access.ShizukuFileAccess
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.DatabaseOpener
+import com.xjw.qalbum.data.db.DatabaseSlimmer
+import com.xjw.qalbum.data.db.StatsCache
+import com.xjw.qalbum.data.preferences.LastRuleStats
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.CompressDemo
@@ -15,6 +19,7 @@ import com.xjw.qalbum.service.cleanup.ImageFileManager
 import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.fileops.FileOpsClient
+import com.xjw.qalbum.qq.QqSentPreviewLinker
 import com.xjw.qalbum.service.indexer.ImageSizeBackfill
 import com.xjw.qalbum.service.indexer.ScanController
 import com.xjw.qalbum.service.indexer.ScanPipeline
@@ -23,15 +28,27 @@ import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.dashboard.DashboardViewModel
 import com.xjw.qalbum.ui.gallery.GalleryViewModel
 import com.xjw.qalbum.qq.QqSourceRepository
+import com.xjw.qalbum.service.cleanup.QqCacheCleaner
+import com.xjw.qalbum.service.cleanup.rules.ScheduledCleanup
 import com.xjw.qalbum.ui.sources.QqSourcesViewModel
 import com.xjw.qalbum.service.demo.DemoMode
+import com.xjw.qalbum.service.storage.StorageMaintenance
 import com.xjw.qalbum.service.update.AppUpdates
 import com.xjw.qalbum.service.update.UpdateChecker
+import com.xjw.qalbum.service.video.VideoLibrary
+import com.xjw.qalbum.ui.cleanup.CleanupViewModel
+import com.xjw.qalbum.ui.cleanup.QqCacheViewModel
+import com.xjw.qalbum.ui.cleanup.RecycleBinViewModel
+import com.xjw.qalbum.ui.cleanup.RulePreviewViewModel
+import com.xjw.qalbum.ui.detail.ImageDetailViewModel
 import com.xjw.qalbum.ui.imageloading.FdFastPath
 import com.xjw.qalbum.ui.imageloading.ImageTileSources
 import com.xjw.qalbum.ui.imageloading.buildImageLoader
 import com.xjw.qalbum.ui.logs.LogViewModel
 import com.xjw.qalbum.ui.settings.SettingsViewModel
+import com.xjw.qalbum.ui.settings.StorageViewModel
+import com.xjw.qalbum.ui.sources.QqSourceBrowseViewModel
+import com.xjw.qalbum.ui.video.VideoViewModel
 import com.xjw.qalbum.worker.IncrementalScanWorker
 import com.xjw.qalbum.worker.QuarantinePurgeWorker
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -76,7 +93,7 @@ val appModule = module {
     single { ShizukuFileAccess() }
     single { RootFileAccess() }
     single { AccessManager(get(), get<ShizukuFileAccess>(), get<RootFileAccess>()) }
-    single { com.xjw.qalbum.access.ChatFeatures(settings = get(), sources = get()) }
+    single { ChatFeatures(settings = get(), sources = get()) }
 
     // ---- 索引服务 ----
 
@@ -91,7 +108,7 @@ val appModule = module {
             dirSnapshotDao = get(),
             openTransport = get<ScanTransportFactory>()::create,
             // 扫描结束后：预览并回原图那一家，归档补齐，再处理自动归档名单
-            afterScan = { com.xjw.qalbum.qq.QqSentPreviewLinker.mergeFamilies(database); archive.sync(); archive.applyAutoArchive() },
+            afterScan = { QqSentPreviewLinker.mergeFamilies(database); archive.sync(); archive.applyAutoArchive() },
         )
     }
     single {
@@ -119,15 +136,15 @@ val appModule = module {
         )
     }
     single { ArchiveManager(db = get(), settings = get(), appScope = get(), analytics = get()) }
-    single { com.xjw.qalbum.data.db.StatsCache(db = get(), scope = get()) }
-    single { com.xjw.qalbum.data.preferences.LastRuleStats(context = get()) }
+    single { StatsCache(db = get(), scope = get()) }
+    single { LastRuleStats(context = get()) }
     single { ImageFileManager(context = get(), accessManager = get(), imageDao = get(), analytics = get()) }
     single { OriginalCompressor(context = get(), db = get(), accessManager = get(), fileOpsClient = get(), settings = get()) }
     single { CleanupRunner(quarantine = get(), compressor = get(), tasks = get(), appScope = get(), statsCache = get(), analytics = get()) }
     single {
         val runner = get<CleanupRunner>()
         val quarantine = get<QuarantineManager>()
-        com.xjw.qalbum.service.cleanup.rules.ScheduledCleanup(
+        ScheduledCleanup(
             settings = get(), db = get(), accessError = quarantine::fileAccessError, trash = runner::trashNow, analytics = get(),
         )
     }
@@ -137,9 +154,9 @@ val appModule = module {
         )
     }
     single { CompressDemo(context = get()) }
-    single { com.xjw.qalbum.service.cleanup.QqCacheCleaner(accessManager = get(), fileOpsClient = get(), settings = get(), analytics = get()) }
+    single { QqCacheCleaner(accessManager = get(), fileOpsClient = get(), settings = get(), analytics = get()) }
     single {
-        com.xjw.qalbum.service.video.VideoLibrary(
+        VideoLibrary(
             context = get(), db = get(), accessManager = get(), fileOpsClient = get(), settings = get(), analytics = get(),
         )
     }
@@ -150,9 +167,9 @@ val appModule = module {
         )
     }
 
-    single { com.xjw.qalbum.data.db.DatabaseSlimmer(context = get(), db = get()) }
+    single { DatabaseSlimmer(context = get(), db = get()) }
     single {
-        com.xjw.qalbum.service.storage.StorageMaintenance(
+        StorageMaintenance(
             slimmer = get(), sources = get(), statsCache = get(), tasks = get(), imageLoader = get(), appScope = get(), analytics = get(),
         )
     }
@@ -212,7 +229,7 @@ val appModule = module {
         )
     }
     viewModel {
-        com.xjw.qalbum.ui.detail.ImageDetailViewModel(
+        ImageDetailViewModel(
             db = get(),
             imageFileManager = get(),
             quarantineManager = get(),
@@ -225,7 +242,7 @@ val appModule = module {
         )
     }
     viewModel {
-        com.xjw.qalbum.ui.cleanup.CleanupViewModel(
+        CleanupViewModel(
             db = get(),
             runner = get(),
             archive = get(),
@@ -236,7 +253,7 @@ val appModule = module {
         )
     }
     viewModel {
-        com.xjw.qalbum.ui.cleanup.RecycleBinViewModel(
+        RecycleBinViewModel(
             db = get(),
             quarantine = get(),
             compressor = get(),
@@ -250,7 +267,7 @@ val appModule = module {
         )
     }
     viewModel { params ->
-        com.xjw.qalbum.ui.cleanup.RulePreviewViewModel(
+        RulePreviewViewModel(
             ruleId = params.get(),
             db = get(),
             runner = get(),
@@ -265,16 +282,16 @@ val appModule = module {
         )
     }
     viewModel {
-        com.xjw.qalbum.ui.cleanup.QqCacheViewModel(cleaner = get(), tasks = get(), appScope = get(), demo = get())
+        QqCacheViewModel(cleaner = get(), tasks = get(), appScope = get(), demo = get())
     }
     viewModel {
-        com.xjw.qalbum.ui.video.VideoViewModel(db = get(), library = get(), settings = get(), tasks = get(), appScope = get(), demo = get())
+        VideoViewModel(db = get(), library = get(), settings = get(), tasks = get(), appScope = get(), demo = get())
     }
-    viewModel { com.xjw.qalbum.ui.settings.StorageViewModel(maintenance = get()) }
+    viewModel { StorageViewModel(maintenance = get()) }
     viewModel { LogViewModel(settings = get(), appScope = get()) }
     viewModel { QqSourcesViewModel(repository = get(), settings = get(), chatFeatures = get(), demo = get()) }
     viewModel { params ->
-        com.xjw.qalbum.ui.sources.QqSourceBrowseViewModel(
+        QqSourceBrowseViewModel(
             target = params.get(),
             repository = get(),
             settings = get(),

@@ -220,7 +220,7 @@ class RecycleBinViewModel(
             }
             val records = records(imageIds)
             val started = System.nanoTime()
-            val report = restoreGroups("正在$label…", records.map { it.id }, keepExisting = false, thenArchive)
+            val report = restoreGroups(label, records.map { it.id }, keepExisting = false, thenArchive)
             analytics?.trashRestored(records.size, report.groups.size, report.occupied.size, thenArchive, keepExisting = false, elapsedMs(started))
             val failed = records.size - report.groups.size - report.occupied.size
             CleanupOpState.message.value = listOfNotNull(
@@ -238,7 +238,7 @@ class RecycleBinViewModel(
         val label = if (conflict.thenArchive) "恢复并归档" else "恢复"
         appScope.launchCleanupOp(label, demo) {
             val started = System.nanoTime()
-            val report = restoreGroups("正在$label…", conflict.quarantineIds, keepExisting = true, conflict.thenArchive)
+            val report = restoreGroups(label, conflict.quarantineIds, keepExisting = true, conflict.thenArchive)
             analytics?.trashRestored(
                 conflict.quarantineIds.size, report.groups.size, report.occupied.size, conflict.thenArchive, keepExisting = true, elapsedMs(started),
             )
@@ -253,10 +253,8 @@ class RecycleBinViewModel(
 
     private suspend fun restoreGroups(label: String, quarantineIds: List<Long>, keepExisting: Boolean, thenArchive: Boolean) =
         progress(label, quarantineIds.size) { report ->
-            refreshGate.hold {
-                quarantine.restoreAll(quarantineIds, keepExisting, report).also { result ->
-                    if (thenArchive && result.restored.isNotEmpty()) archive.archive(result.restored)
-                }
+            quarantine.restoreAll(quarantineIds, keepExisting, report).also { result ->
+                if (thenArchive && result.restored.isNotEmpty()) archive.archive(result.restored)
             }
         }
 
@@ -273,14 +271,12 @@ class RecycleBinViewModel(
             val records = records(imageIds)
             var purged = 0
             val started = System.nanoTime()
-            progress("正在永久删除…", records.size) { report ->
-                refreshGate.hold {
-                    var done = 0
-                    records.chunked(PAGE).forEach { page ->
-                        purged += quarantine.purgeByRecords(page)
-                        done += page.size
-                        report(done, records.size)
-                    }
+            progress("永久删除", records.size) { report ->
+                var done = 0
+                records.chunked(PAGE).forEach { page ->
+                    purged += quarantine.purgeByRecords(page)
+                    done += page.size
+                    report(done, records.size)
                 }
             }
             analytics?.trashPurged("selected", records.size, purged, records.sumOf { it.size }, elapsedMs(started))
@@ -297,19 +293,17 @@ class RecycleBinViewModel(
             var purged = 0
             var bytes = 0L
             val started = System.nanoTime()
-            progress("正在清空回收站…", total) { report ->
-                refreshGate.hold {
-                    var processed = 0
-                    var afterId = 0L
-                    while (true) {
-                        val page = dao.listQuarantinePaged(afterId, PAGE, last)
-                        if (page.isEmpty()) break
-                        afterId = page.last().id
-                        purged += quarantine.purgeByRecords(page)
-                        bytes += page.sumOf { it.size }
-                        processed += page.size
-                        report(processed.coerceAtMost(total), total)
-                    }
+            progress("清空回收站", total) { report ->
+                var processed = 0
+                var afterId = 0L
+                while (true) {
+                    val page = dao.listQuarantinePaged(afterId, PAGE, last)
+                    if (page.isEmpty()) break
+                    afterId = page.last().id
+                    purged += quarantine.purgeByRecords(page)
+                    bytes += page.sumOf { it.size }
+                    processed += page.size
+                    report(processed.coerceAtMost(total), total)
                 }
             }
             analytics?.trashPurged("all", total, purged, bytes, elapsedMs(started))
@@ -322,12 +316,10 @@ class RecycleBinViewModel(
         appScope.launchCleanupOp("还原原图", demo) {
             val ids = imageIds.toList()
             var restored = 0
-            progress("正在还原原图…", ids.size) { report ->
-                refreshGate.hold {
-                    ids.forEachIndexed { index, id ->
-                        if (compressor.restore(id)) restored++
-                        report(index + 1, ids.size)
-                    }
+            progress("还原原图", ids.size) { report ->
+                ids.forEachIndexed { index, id ->
+                    if (compressor.restore(id)) restored++
+                    report(index + 1, ids.size)
                 }
             }
             analytics?.originalsRestored("recycle_bin", ids.size, restored)
@@ -342,14 +334,12 @@ class RecycleBinViewModel(
         appScope.launchCleanupOp("删除原图", demo) {
             val ids = imageIds.toList()
             var deleted = 0
-            progress("正在删除原图…", ids.size) { report ->
-                refreshGate.hold {
-                    var done = 0
-                    ids.chunked(PAGE).forEach { page ->
-                        deleted += compressor.purgeByImageIds(page)
-                        done += page.size
-                        report(done, ids.size)
-                    }
+            progress("删除原图", ids.size) { report ->
+                var done = 0
+                ids.chunked(PAGE).forEach { page ->
+                    deleted += compressor.purgeByImageIds(page)
+                    done += page.size
+                    report(done, ids.size)
                 }
             }
             analytics?.originalsDeleted("selected", deleted)
@@ -361,30 +351,17 @@ class RecycleBinViewModel(
     fun deleteAllOriginals() {
         appScope.launchCleanupOp("删除全部原图", demo) {
             val total = originalStats.value.count
-            val deleted = progress("正在删除原图…", total) { report ->
-                refreshGate.hold { compressor.purgeAll { done -> report(done.coerceAtMost(total), total) } }
+            val deleted = progress("删除原图", total) { report ->
+                compressor.purgeAll { done -> report(done.coerceAtMost(total), total) }
             }
             analytics?.originalsDeleted("all", deleted)
             CleanupOpState.message.value = "已删除 $deleted 张原图"
         }
     }
 
-    /** 显示进度并登记为后台任务 */
-    private suspend fun <T> progress(label: String, total: Int, block: suspend (report: (Int, Int) -> Unit) -> T): T {
-        CleanupOpState.purgeProgress.value = PurgeProgress(0, total, label)
-        try {
-            return statsCache.hold {
-                tasks.track(label.removePrefix("正在").removeSuffix("…"), cancellable = false) { handle ->
-                    block { done, all ->
-                        CleanupOpState.purgeProgress.value = PurgeProgress(done, all, label)
-                        handle.update("已处理 $done / $all 张", done.toLong(), all.toLong())
-                    }
-                }
-            }
-        } finally {
-            CleanupOpState.purgeProgress.value = null
-        }
-    }
+    /** 显示进度，期间网格不变，统计也暂停 */
+    private suspend fun <T> progress(label: String, total: Int, block: suspend (report: (Int, Int) -> Unit) -> T): T =
+        statsCache.hold { tasks.withProgress(label, total, refreshGate, block = block) }
 
     private suspend fun records(imageIds: Collection<Long>): List<QuarantineEntity> =
         imageIds.distinct().chunked(SQL_CHUNK).flatMap { dao.readyByImageIds(it) }

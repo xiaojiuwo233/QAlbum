@@ -2,13 +2,11 @@ package com.xjw.qalbum.ui.sources
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -110,6 +108,7 @@ import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.PreviewSnapshot
+import com.xjw.qalbum.ui.components.ReturnToTop
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.SearchField
 import com.xjw.qalbum.ui.components.SegmentPosition
@@ -118,6 +117,7 @@ import com.xjw.qalbum.ui.components.SegmentedListItem
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
+import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.WavyProgress
 import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.gallery.archivedText
@@ -197,15 +197,7 @@ fun QqSourceBrowseScreen(
         previewRevision++
     }
     LaunchedEffect(compressor) { compressor.changes.collect(::refreshPreview) }
-    // 换条件后回到顶部，旋转屏幕不算
-    val browseKey = "${filter?.id}/$content/$sort/$stacked"
-    var shownKey by rememberSaveable { mutableStateOf(browseKey) }
-    LaunchedEffect(browseKey) {
-        if (browseKey != shownKey) {
-            shownKey = browseKey
-            gridState.scrollToItem(0)
-        }
-    }
+    ReturnToTop(gridState, key = "${filter?.id}/$content/$sort/$stacked")
 
     val filterNoun = when {
         target.kind == SourceKind.SENDER -> "会话"
@@ -220,16 +212,10 @@ fun QqSourceBrowseScreen(
     }
     val noun = if (content == QqContent.THUMBNAILS) "缩略图" else "图片"
 
-    val topBarEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val topBarExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
         topBar = {
-            AnimatedContent(
-                targetState = selectionMode,
-                transitionSpec = { fadeIn(topBarEnter) togetherWith fadeOut(topBarExit) },
-                label = "sourceTopBar",
-            ) { selecting ->
+            TopBarCrossfade(selectionMode) { selecting ->
                 if (selecting) {
                     SelectionTopBar(
                         count = selectedIds.size,

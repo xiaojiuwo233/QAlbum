@@ -40,6 +40,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.File
+import kotlinx.coroutines.flow.Flow
 
 /** 设置首页与各二级页共用，每个页面各一个实例 */
 class SettingsViewModel(
@@ -59,7 +60,7 @@ class SettingsViewModel(
         appScope.launch { persistMutex.withLock { block() } }
     }
 
-    private fun <T> kotlinx.coroutines.flow.Flow<T>.state(initial: T): StateFlow<T> =
+    private fun <T> Flow<T>.state(initial: T): StateFlow<T> =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
     // ---- 文件访问 ----

@@ -1,14 +1,12 @@
 package com.xjw.qalbum.ui.cleanup
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +30,6 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.Card
@@ -66,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.xjw.qalbum.data.db.entity.ImageEntity
+import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.cleanup.rules.RuleAction
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.ui.common.SelectedIdsSaver
@@ -81,10 +79,13 @@ import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.PreviewSnapshot
+import com.xjw.qalbum.ui.components.ReturnToTop
+import com.xjw.qalbum.ui.components.SelectAllButton
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ShapeIcon
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
+import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
@@ -130,14 +131,7 @@ fun RulePreviewScreen(
         viewModel.consumeMessage()
         scope.launch { snackbar.showSnackbar(text) }
     }
-    // 换排序后回到顶部，旋转屏幕不算
-    var shownSort by rememberSaveable { mutableStateOf(sort.name) }
-    LaunchedEffect(sort) {
-        if (sort.name != shownSort) {
-            shownSort = sort.name
-            gridState.scrollToItem(0)
-        }
-    }
+    ReturnToTop(gridState, key = sort.name)
     // 操作或压缩后更新看图快照，没有图了就关闭
     suspend fun refreshPreview() {
         val images = viewModel.refreshed(preview?.items ?: return)
@@ -145,27 +139,17 @@ fun RulePreviewScreen(
     }
     LaunchedEffect(viewModel) { viewModel.compressedChanges.collect { refreshPreview() } }
 
-    val topEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val topExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
         topBar = {
-            AnimatedContent(
-                targetState = selecting,
-                transitionSpec = { fadeIn(topEnter) togetherWith fadeOut(topExit) },
-                label = "ruleTopBar",
-            ) { selectingNow ->
+            TopBarCrossfade(selecting) { selectingNow ->
                 if (selectingNow) {
                     val all = count > 0 && selected.size >= count
                     SelectionTopBar(
                         count = selected.size,
                         subtitle = "共 ${formatCountExact(count)} 张",
                         onClose = clearSelection,
-                        actions = {
-                            IconButton(onClick = if (all) clearSelection else selectAll, shapes = IconButtonDefaults.shapes()) {
-                                Icon(if (all) Icons.Outlined.Deselect else Icons.Outlined.SelectAll, contentDescription = if (all) "取消全选" else "全选")
-                            }
-                        },
+                        actions = { SelectAllButton(all, onSelectAll = selectAll, onClear = clearSelection) },
                     )
                 } else {
                     TopAppBar(
@@ -327,7 +311,7 @@ private fun RuleHeader(
     selected: Int,
     onSelect: (Int) -> Unit,
     showHint: Boolean,
-    running: com.xjw.qalbum.service.cleanup.rules.CleanupRunner.Running?,
+    running: CleanupRunner.Running?,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {

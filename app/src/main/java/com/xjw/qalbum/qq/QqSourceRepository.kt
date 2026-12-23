@@ -17,6 +17,7 @@ import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsClient
 import com.xjw.qalbum.log.AppLog
 import com.xjw.qalbum.service.cleanup.ArchiveManager
@@ -158,7 +159,7 @@ class QqSourceRepository(
         statsFailed = false
         startFacetCache()
         val started = appScope.launch(Dispatchers.IO) { statsCache.holding { mirrored("读取聊天来源", cancellable = true) {
-            var bound: com.xjw.qalbum.fileops.BoundFileOps? = null
+            var bound: BoundFileOps? = null
             var successful = 0
             var pictures = 0
             var skipped = 0

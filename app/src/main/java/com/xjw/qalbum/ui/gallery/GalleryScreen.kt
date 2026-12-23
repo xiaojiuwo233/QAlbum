@@ -3,12 +3,8 @@ package com.xjw.qalbum.ui.gallery
 import android.annotation.SuppressLint
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,11 +86,13 @@ import com.xjw.qalbum.ui.components.FloatingActionToolbar
 import com.xjw.qalbum.ui.components.LoadingState
 import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
+import com.xjw.qalbum.ui.components.ReturnToTop
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.SectionHeader
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
+import com.xjw.qalbum.ui.components.TopBarCrossfade
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -128,15 +126,7 @@ fun GalleryScreen(
     val fastScroll by viewModel.fastScroll.collectAsState()
     val archiveVisible by viewModel.archiveVisible.collectAsState()
     val chatAvailable by viewModel.chatAvailable.collectAsState()
-    // 换排序或合并方式后回到顶部，旋转屏幕不算
-    var shownOrder by rememberSaveable { mutableStateOf("${sort.name}/$stackVariants") }
-    LaunchedEffect(sort, stackVariants) {
-        val order = "${sort.name}/$stackVariants"
-        if (order != shownOrder) {
-            shownOrder = order
-            gridState.scrollToItem(0)
-        }
-    }
+    ReturnToTop(gridState, key = "${sort.name}/$stackVariants")
     // 选中的图与弹窗开关一起保存，否则重建后会出现「删除 0 张」
     var selectedIds by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var dialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
@@ -154,17 +144,10 @@ fun GalleryScreen(
     DisposableEffect(Unit) { onDispose { latestSelectionCallback(false) } }
     BackHandler(enabled = selectionMode) { clearSelection() }
 
-    val topBarEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val topBarExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            AnimatedContent(
-                targetState = selectionMode,
-                transitionSpec = { fadeIn(topBarEnter) togetherWith fadeOut(topBarExit) },
-                label = "galleryTopBar",
-                modifier = Modifier.aboveSharedImages(if (imageShared) sharedScope else null, animatedScope, imageTransition),
-            ) { selecting ->
+            TopBarCrossfade(selectionMode, Modifier.aboveSharedImages(if (imageShared) sharedScope else null, animatedScope, imageTransition)) { selecting ->
                 if (selecting) {
                     SelectionTopBar(count = selectedIds.size, onClose = clearSelection)
                 } else {
@@ -361,14 +344,7 @@ fun ArchiveScreen(
     val gridState = rememberLazyGridState()
     val context = LocalContext.current
     var columns by rememberSaveable { mutableIntStateOf(4) }
-    // 换排序后回到顶部，旋转屏幕与看图返回不算
-    var shownSort by rememberSaveable { mutableStateOf(sort.name) }
-    LaunchedEffect(sort) {
-        if (sort.name != shownSort) {
-            shownSort = sort.name
-            gridState.scrollToItem(0)
-        }
-    }
+    ReturnToTop(gridState, key = sort.name)
     var selectedIds by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var dialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
     val compression = koinInject<CompressionCoordinator>()
@@ -377,18 +353,11 @@ fun ArchiveScreen(
 
     BackHandler(enabled = selectionMode) { clearSelection() }
 
-    val topBarEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val topBarExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     // 顶栏高度固定，进入多选时网格不移动
     Scaffold(
         modifier = Modifier.sharedContainer("archive-bar", sharedScope, animatedScope),
         topBar = {
-            AnimatedContent(
-                targetState = selectionMode,
-                transitionSpec = { fadeIn(topBarEnter) togetherWith fadeOut(topBarExit) },
-                label = "archiveTopBar",
-                modifier = Modifier.aboveSharedImages(if (imageShared) sharedScope else null, animatedScope, imageTransition),
-            ) { selecting ->
+            TopBarCrossfade(selectionMode, Modifier.aboveSharedImages(if (imageShared) sharedScope else null, animatedScope, imageTransition)) { selecting ->
                 if (selecting) {
                     SelectionTopBar(count = selectedIds.size, onClose = clearSelection)
                 } else {

@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.xjw.qalbum.service.work.BackgroundTasks
+import com.xjw.qalbum.ui.cleanup.withProgress
 
 /** 图库与归档页 */
 class GalleryViewModel(
@@ -167,7 +168,7 @@ class GalleryViewModel(
     fun moveImagesToTrash(ids: Set<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
         if (demo.blocks()) return
         appScope.launch {
-            val count = withDeleteProgress("正在移入回收站…") { progress ->
+            val count = tasks.withProgress("移入回收站", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantineManager.quarantinePictures(ids, options, "用户批量删除", onProgress = progress, from = deleteSource(options))
             }.selectedProcessed
             withContext(Dispatchers.Main) { onDone(count) }
@@ -177,7 +178,7 @@ class GalleryViewModel(
     fun deleteImagesPermanently(ids: Set<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
         if (demo.blocks()) return
         appScope.launch {
-            val count = withDeleteProgress("正在永久删除…") { progress ->
+            val count = tasks.withProgress("永久删除", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantineManager.deletePicturesPermanently(ids, options, onProgress = progress, from = deleteSource(options))
             }.selectedProcessed
             withContext(Dispatchers.Main) { onDone(count) }
@@ -186,19 +187,4 @@ class GalleryViewModel(
 
     /** 统计用的入口名 */
     private fun deleteSource(options: PictureDeleteOptions) = if (options.includeArchived) "archive" else "gallery"
-
-    /** 显示进度并登记为后台任务 */
-    private suspend fun <T> withDeleteProgress(label: String, block: suspend (onProgress: (Int, Int) -> Unit) -> T): T =
-        tasks.track(label.removePrefix("正在").removeSuffix("…"), cancellable = false) { handle ->
-            try {
-                refreshGate.hold {
-                    block { done, total ->
-                        _deleteProgress.value = PurgeProgress(done, total, label)
-                        handle.update("已处理 $done / $total 张", done.toLong(), total.toLong())
-                    }
-                }
-            } finally {
-                _deleteProgress.value = null
-            }
-        }
 }

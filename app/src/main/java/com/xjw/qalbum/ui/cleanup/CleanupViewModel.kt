@@ -10,18 +10,15 @@ import com.xjw.qalbum.data.db.dao.RuleStats
 import com.xjw.qalbum.data.preferences.LastRuleStats
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.data.db.StatsCache
+import com.xjw.qalbum.data.db.entity.VideoEntity
 import com.xjw.qalbum.service.cleanup.ArchiveManager
-import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.service.cleanup.rules.RuleSql
 import com.xjw.qalbum.service.cleanup.rules.SqlPart
 import com.xjw.qalbum.data.paging.calmDuringBulkWrites
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,29 +29,9 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import timber.log.Timber
 import java.time.LocalDate
 import java.time.Year
 import java.time.ZoneId
-import java.util.concurrent.atomic.AtomicInteger
-
-/** 回收站批量操作的状态，页面重建后仍要保留，由清理页根部显示 */
-internal object CleanupOpState {
-    private val busyCount = AtomicInteger(0)
-
-    val busy = MutableStateFlow(false)
-    val purgeProgress = MutableStateFlow<PurgeProgress?>(null)
-    val message = MutableStateFlow<String?>(null)
-
-    fun pushBusy() {
-        busy.value = busyCount.incrementAndGet() > 0
-    }
-
-    fun popBusy() {
-        busy.value = busyCount.decrementAndGet() > 0
-    }
-}
 
 /** 各版本的占用 */
 data class StorageOverview(
@@ -186,7 +163,7 @@ class CleanupViewModel(
 
     /** 不包含收到的文件时只算聊天视频 */
     val videoStats: StateFlow<CleanupDao.QuarantineStatsRow> = combine(db.videoDao().observeSources(), settings.videoIncludeFiles) { rows, include ->
-        rows.filter { include || it.source == com.xjw.qalbum.data.db.entity.VideoEntity.SOURCE_CHAT }
+        rows.filter { include || it.source == VideoEntity.SOURCE_CHAT }
     }
         .map { rows -> CleanupDao.QuarantineStatsRow(rows.sumOf { it.count }, rows.sumOf { it.bytes }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupDao.QuarantineStatsRow(0, 0))
@@ -199,29 +176,6 @@ class CleanupViewModel(
 
     fun consumeMessage() {
         CleanupOpState.message.value = null
-    }
-}
-
-data class PurgeProgress(val done: Int, val total: Int, val label: String = "正在清理…")
-
-/** 在应用范围里执行，离开页面也继续；异常转成提示。演示模式下不执行并返回 false */
-internal fun CoroutineScope.launchCleanupOp(label: String, demo: DemoMode, block: suspend CoroutineScope.() -> Unit): Boolean {
-    if (demo.blocks()) return false
-    launchCleanupOp(label, block)
-    return true
-}
-
-private fun CoroutineScope.launchCleanupOp(label: String, block: suspend CoroutineScope.() -> Unit) = launch {
-    CleanupOpState.pushBusy()
-    try {
-        block()
-    } catch (ce: CancellationException) {
-        throw ce
-    } catch (t: Throwable) {
-        Timber.e(t, "%s 失败", label)
-        CleanupOpState.message.value = "$label 失败：${t.message ?: t.javaClass.simpleName}"
-    } finally {
-        CleanupOpState.popBusy()
     }
 }
 

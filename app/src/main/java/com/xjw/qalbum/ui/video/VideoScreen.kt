@@ -1,10 +1,6 @@
 package com.xjw.qalbum.ui.video
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.DeleteForever
-import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
@@ -73,8 +68,11 @@ import com.xjw.qalbum.ui.components.FloatingActionToolbar
 import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewSnapshot
+import com.xjw.qalbum.ui.components.ReturnToTop
+import com.xjw.qalbum.ui.components.SelectAllButton
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
+import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.WavyProgress
 import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
@@ -118,36 +116,18 @@ fun VideoScreen(
     LaunchedEffect(showFilters, scanning) {
         if (gridState.firstVisibleItemIndex <= 2) gridState.scrollToItem(0)
     }
-    // 换排序或筛选后回到顶部，旋转屏幕不算
-    val order = "${sort.name}/${filter.name}"
-    var shownOrder by rememberSaveable { mutableStateOf(order) }
-    LaunchedEffect(order) {
-        if (order != shownOrder) {
-            shownOrder = order
-            gridState.scrollToItem(0)
-        }
-    }
+    ReturnToTop(gridState, key = "${sort.name}/${filter.name}")
 
-    val topEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val topExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     Scaffold(
         topBar = {
-            AnimatedContent(
-                targetState = selecting,
-                transitionSpec = { fadeIn(topEnter) togetherWith fadeOut(topExit) },
-                label = "videoTopBar",
-            ) { selectingNow ->
+            TopBarCrossfade(selecting) { selectingNow ->
                 if (selectingNow) {
                     val all = shownCount > 0 && selected.size >= shownCount
                     SelectionTopBar(
                         count = selected.size,
                         unit = "个",
                         onClose = clearSelection,
-                        actions = {
-                            IconButton(onClick = if (all) clearSelection else selectAll, shapes = IconButtonDefaults.shapes()) {
-                                Icon(if (all) Icons.Outlined.Deselect else Icons.Outlined.SelectAll, contentDescription = if (all) "取消全选" else "全选")
-                            }
-                        },
+                        actions = { SelectAllButton(all, onSelectAll = selectAll, onClear = clearSelection) },
                     )
                 } else {
                     TopAppBar(

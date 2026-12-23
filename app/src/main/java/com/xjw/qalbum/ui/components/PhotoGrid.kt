@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -443,6 +445,18 @@ fun PhotoGrid(
     }
 }
 
+/** 换了排序或筛选（[key]）后回到顶部，旋转屏幕与返回不算 */
+@Composable
+fun ReturnToTop(gridState: LazyGridState, key: String) {
+    var shown by rememberSaveable { mutableStateOf(key) }
+    LaunchedEffect(key) {
+        if (key != shown) {
+            shown = key
+            gridState.scrollToItem(0)
+        }
+    }
+}
+
 /** 分组标题，点击选中或取消整组 */
 @Composable
 fun PhotoSectionHeader(
@@ -619,7 +633,7 @@ fun TileStackBadge(count: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun TileIconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) {
+private fun TileIconBadge(icon: ImageVector, modifier: Modifier = Modifier) {
     Icon(
         icon,
         contentDescription = null,

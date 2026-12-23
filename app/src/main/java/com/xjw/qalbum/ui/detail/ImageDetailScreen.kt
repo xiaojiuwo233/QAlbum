@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.ui.anim.aboveSharedImages
@@ -182,8 +183,8 @@ private fun ImmersivePhotoViewer(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val latestOnBack by rememberUpdatedState(onBack)
     val chromeFade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val chromeSlideIn = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
-    val chromeSlideOut = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+    val chromeSlideIn = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val chromeSlideOut = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
     val latestOnPageSelected by rememberUpdatedState(onPageSelected)
     // 页数、key 与图片都从这里读，换清单时与页码一起改（见 FollowIds）
     val pagerIds = remember { mutableStateOf(state.ids) }

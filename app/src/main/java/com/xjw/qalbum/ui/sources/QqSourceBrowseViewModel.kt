@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.data.paging.calmDuringBulkWrites
+import com.xjw.qalbum.ui.cleanup.withProgress
 
 /**
  * 整体清理前的确认：[counts] 为 null 时正在统计，[olderThanMonths] 为 0 时不限；[now] 是打开弹窗的时间，
@@ -275,7 +276,7 @@ class QqSourceBrowseViewModel(
     fun moveToTrash(ids: Collection<Long>, notify: Boolean = true, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
         if (ids.isEmpty() || demo.blocks()) return
         appScope.launch {
-            val result = withDeleteProgress("正在移入回收站…") { progress ->
+            val result = tasks.withProgress("移入回收站", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantine.quarantinePictures(ids, options, "按 QQ 来源手动删除", scopeIds.value, onProgress = progress, from = "chat")
             }
             if (notify) _message.value = result.message()
@@ -286,28 +287,13 @@ class QqSourceBrowseViewModel(
     fun deletePermanently(ids: Collection<Long>, notify: Boolean = true, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
         if (ids.isEmpty() || demo.blocks()) return
         appScope.launch {
-            val result = withDeleteProgress("正在永久删除…") { progress ->
+            val result = tasks.withProgress("永久删除", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantine.deletePicturesPermanently(ids, options, scopeIds.value, onProgress = progress, from = "chat")
             }
             if (notify) _message.value = result.message(permanent = true)
             withContext(Dispatchers.Main) { onDone(result.selectedProcessed) }
         }
     }
-
-    /** 显示进度并登记为后台任务 */
-    private suspend fun <T> withDeleteProgress(label: String, block: suspend (onProgress: (Int, Int) -> Unit) -> T): T =
-        tasks.track(label.removePrefix("正在").removeSuffix("…"), cancellable = false) { handle ->
-            try {
-                refreshGate.hold {
-                    block { done, total ->
-                        _deleteProgress.value = PurgeProgress(done, total, label)
-                        handle.update("已处理 $done / $total 张", done.toLong(), total.toLong())
-                    }
-                }
-            } finally {
-                _deleteProgress.value = null
-            }
-        }
 
     /** 保存到相册；[alsoTrash] 为真时，只把保存成功的移入回收站。[whole] 为假时只处理保存的那个文件 */
     fun save(ids: Collection<Long>, subdir: String?, alsoTrash: Boolean, whole: Boolean = true, onDone: () -> Unit) {
@@ -426,12 +412,13 @@ class QqSourceBrowseViewModel(
     /** [label] 是名单里显示的名称 */
     fun confirmScopeArchive(label: String) {
         val request = archiveRequest.value ?: return
-        if (request.counts == null || demo.blocks()) return
+        val counts = request.counts ?: return
+        if (demo.blocks()) return
         archiveRequest.value = null
         val (conversation, sender) = archiveKeys.value
         appScope.launch {
             if (request.auto) dao.addAutoArchive(QqAutoArchiveEntity(conversation, sender, label, System.currentTimeMillis()))
-            val done = withDeleteProgress("正在归档…") { progress -> archive.archiveScope(request.ids, progress) }
+            val done = tasks.withProgress("归档", counts.images + counts.thumbs, refreshGate, _deleteProgress) { archive.archiveScope(request.ids, it) }
             _message.value = when {
                 done == 0 && request.auto -> "之后的新图片将自动归档"
                 else -> "已归档 ${formatCountExact(done)} 张" +

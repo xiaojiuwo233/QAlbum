@@ -1,5 +1,6 @@
 package com.xjw.qalbum.ui.compress
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -197,7 +198,7 @@ private fun CompareLabel(text: String, modifier: Modifier) {
 }
 
 /** 按同一尺寸解码才能对齐 */
-private fun request(context: android.content.Context, data: Any?, size: IntSize): ImageRequest =
+private fun request(context: Context, data: Any?, size: IntSize): ImageRequest =
     ImageRequest.Builder(context)
         .data(data)
         .size(size.width.coerceAtLeast(1), size.height.coerceAtLeast(1))

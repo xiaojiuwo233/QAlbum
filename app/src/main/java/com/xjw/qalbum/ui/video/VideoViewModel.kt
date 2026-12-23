@@ -19,8 +19,8 @@ import com.xjw.qalbum.service.video.VideoFiles
 import com.xjw.qalbum.service.video.VideoLibrary
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.cleanup.CleanupOpState
-import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.launchCleanupOp
+import com.xjw.qalbum.ui.cleanup.withProgress
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.ScrollDirectory
@@ -216,20 +216,7 @@ class VideoViewModel(
         if (ids.isEmpty()) return
         val label = "删除视频"
         appScope.launchCleanupOp(label, demo) {
-            val total = ids.size
-            CleanupOpState.purgeProgress.value = PurgeProgress(0, total, "正在删除视频…")
-            val report = try {
-                tasks.track(label, cancellable = false) { handle ->
-                    refreshGate.hold {
-                        library.delete(ids) { done, all ->
-                            CleanupOpState.purgeProgress.value = PurgeProgress(done, all, "正在删除视频…")
-                            handle.update("已处理 $done / $all 个", done.toLong(), all.toLong())
-                        }
-                    }
-                }
-            } finally {
-                CleanupOpState.purgeProgress.value = null
-            }
+            val report = tasks.withProgress(label, ids.size, refreshGate, unit = "个") { library.delete(ids, it) }
             CleanupOpState.message.value = when {
                 report.noAccess -> "文件访问未授权，请前往「设置 → 文件访问」"
                 report.failed > 0 -> "已删除 ${report.deleted} 个视频，共 ${formatBytes(report.bytes)}；${report.failed} 个删除失败：文件已变化或无法访问"

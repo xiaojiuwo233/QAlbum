@@ -3,6 +3,7 @@ package com.xjw.qalbum.ui.imageloading
 import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import coil3.ImageLoader
@@ -431,7 +432,7 @@ internal fun buildImageLoader(
         .crossfade(180)
         .components {
             // 动图解码；HEIF 由系统支持
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
+            if (Build.VERSION.SDK_INT >= 28) {
                 add(AnimatedImageDecoder.Factory())
             } else {
                 add(GifDecoder.Factory())

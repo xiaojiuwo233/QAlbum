@@ -2,6 +2,7 @@ package com.xjw.qalbum.log
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -20,6 +21,7 @@ import java.io.FileWriter
 import java.io.RandomAccessFile
 import java.io.Writer
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -367,7 +369,7 @@ object AppLog {
     }
 
     private fun currentYear(): Int =
-        java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        Calendar.getInstance().get(Calendar.YEAR)
 
     private fun exportHeader(): String = buildString {
         val pkg = appContext.packageName
@@ -382,7 +384,7 @@ object AppLog {
         appendLine()
     }
 
-    private val android.content.pm.PackageInfo.longVersionCodeCompat: Long
+    private val PackageInfo.longVersionCodeCompat: Long
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode else @Suppress("DEPRECATION") versionCode.toLong()
 
     /** 格式化成一行 */

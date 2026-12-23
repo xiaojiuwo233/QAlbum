@@ -1,10 +1,6 @@
 package com.xjw.qalbum.ui.cleanup
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +24,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Restore
@@ -82,11 +77,14 @@ import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.PreviewSnapshot
+import com.xjw.qalbum.ui.components.ReturnToTop
 import com.xjw.qalbum.ui.components.SegmentPosition
 import com.xjw.qalbum.ui.components.SegmentedCard
+import com.xjw.qalbum.ui.components.SelectAllButton
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
+import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
@@ -142,36 +140,18 @@ fun CleanupRecycleBinScreen(
     }
 
     BackHandler(enabled = selecting) { clearSelection() }
-    // 换类别、排序或筛选后回到顶部，旋转屏幕不算
-    val order = "$content/${sort.name}/$reason"
-    var shownOrder by rememberSaveable { mutableStateOf(order) }
-    LaunchedEffect(order) {
-        if (order != shownOrder) {
-            shownOrder = order
-            gridState.scrollToItem(0)
-        }
-    }
+    ReturnToTop(gridState, key = "$content/${sort.name}/$reason")
 
-    val topEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val topExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
         topBar = {
-            AnimatedContent(
-                targetState = selecting,
-                transitionSpec = { fadeIn(topEnter) togetherWith fadeOut(topExit) },
-                label = "binTopBar",
-            ) { selectingNow ->
+            TopBarCrossfade(selecting) { selectingNow ->
                 if (selectingNow) {
                     val all = shownCount > 0 && selected.size >= shownCount
                     SelectionTopBar(
                         count = selected.size,
                         onClose = clearSelection,
-                        actions = {
-                            IconButton(onClick = if (all) clearSelection else selectAll, shapes = IconButtonDefaults.shapes()) {
-                                Icon(if (all) Icons.Outlined.Deselect else Icons.Outlined.SelectAll, contentDescription = if (all) "取消全选" else "全选")
-                            }
-                        },
+                        actions = { SelectAllButton(all, onSelectAll = selectAll, onClear = clearSelection) },
                     )
                 } else {
                     TopAppBar(

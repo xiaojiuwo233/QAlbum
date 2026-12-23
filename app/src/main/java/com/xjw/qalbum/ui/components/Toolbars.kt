@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -39,6 +41,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.ui.common.formatCountExact
+
+/** 平时与多选的顶栏之间淡入淡出 */
+@Composable
+fun TopBarCrossfade(selecting: Boolean, modifier: Modifier = Modifier, content: @Composable (selecting: Boolean) -> Unit) {
+    val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    AnimatedContent(
+        targetState = selecting,
+        modifier = modifier,
+        transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
+        label = "topBar",
+    ) { content(it) }
+}
+
+/** 多选顶栏里的全选，已全选时改为取消 */
+@Composable
+fun SelectAllButton(all: Boolean, onSelectAll: () -> Unit, onClear: () -> Unit) {
+    IconButton(onClick = if (all) onClear else onSelectAll, shapes = IconButtonDefaults.shapes()) {
+        Icon(if (all) Icons.Outlined.Deselect else Icons.Outlined.SelectAll, contentDescription = if (all) "取消全选" else "全选")
+    }
+}
 
 /** 多选时的顶栏 */
 @Composable

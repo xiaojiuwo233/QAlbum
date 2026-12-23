@@ -6,6 +6,7 @@ import android.system.OsConstants
 import android.system.ErrnoException
 import android.system.StructStat
 import android.os.Build
+import com.xjw.qalbum.qq.QqCacheTargets
 import com.xjw.qalbum.service.indexer.MagicBytesDetector
 import java.io.BufferedOutputStream
 import java.io.DataOutputStream
@@ -497,7 +498,7 @@ internal object FileOpsImpl {
     fun clearQqCache(paths: Array<String>): LongArray {
         val out = LongArray(paths.size * 3)
         paths.forEachIndexed { i, path ->
-            val target = com.xjw.qalbum.qq.QqCacheTargets.clearablePath(path)
+            val target = QqCacheTargets.clearablePath(path)
             if (target == null) {
                 out[i * 3] = -1
                 return@forEachIndexed
@@ -510,10 +511,7 @@ internal object FileOpsImpl {
         return out
     }
 
-    /** 清空 [path]，不核对是否为登记的目录；返回删掉的文件数、字节数与没删掉的项数 */
-    internal fun clearContentsUnchecked(path: String): LongArray = clearContents(path).let { longArrayOf(it.files, it.bytes, it.failed) }
-
-    private class Tree(val state: Long = PATH_PRESENT, var files: Long = 0, var bytes: Long = 0, var failed: Long = 0)
+    internal class Tree(val state: Long = PATH_PRESENT, var files: Long = 0, var bytes: Long = 0, var failed: Long = 0)
 
     private fun stateOf(errno: Int): Long = when (errno) {
         OsConstants.ENOENT, OsConstants.ENOTDIR -> PATH_MISSING
@@ -555,7 +553,7 @@ internal object FileOpsImpl {
     }
 
     /** 删掉 [path] 里的全部内容，先删文件再删空目录 */
-    private fun clearContents(path: String): Tree {
+    internal fun clearContents(path: String): Tree {
         val stat = try {
             Os.lstat(path)
         } catch (e: ErrnoException) {

@@ -125,17 +125,7 @@ class QqCacheViewModel(
         if (paths.isEmpty()) return
         val label = "清理 QQ 缓存"
         appScope.launchCleanupOp(label, demo) {
-            CleanupOpState.purgeProgress.value = PurgeProgress(0, paths.size, "正在清理 QQ 缓存…")
-            val report = try {
-                tasks.track(label, cancellable = false) { handle ->
-                    cleaner.clear(paths) { done, total ->
-                        CleanupOpState.purgeProgress.value = PurgeProgress(done, total, "正在清理 QQ 缓存…")
-                        handle.update("已处理 $done / $total 个目录", done.toLong(), total.toLong())
-                    }
-                }
-            } finally {
-                CleanupOpState.purgeProgress.value = null
-            }
+            val report = tasks.withProgress(label, paths.size, unit = "个目录") { cleaner.clear(paths, it) }
             CleanupOpState.message.value = when {
                 report == null -> "文件访问未授权，请前往「设置 → 文件访问」"
                 report.failed > 0 || report.refused > 0 ->

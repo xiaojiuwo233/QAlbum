@@ -153,8 +153,6 @@ class CleanupRunner(
     ): Int = statsCache.holding { tasks.track(title) { handle ->
         val total = ids.size
         var processed = 0
-        var done = 0
-        var saved = 0L
         val totals = Totals()
         val started = System.nanoTime()
         var result = "ok"
@@ -168,23 +166,21 @@ class CleanupRunner(
                 currentCoroutineContext().ensureActive()
                 // 没有文件访问就停下，不把整批记成「未处理」
                 quarantine.fileAccessError()?.let { error ->
-                    if (announce) _results.tryEmit(if (processed == 0) error else resultText(action, done, processed, saved, stopped = true) + "；$error")
+                    if (announce) _results.tryEmit(if (processed == 0) error else resultText(action, totals, processed, stopped = true) + "；$error")
                     result = "no_access"
-                    return@track done
+                    return@track totals.done
                 }
                 val base = processed
                 // 停止时先做完手上这批，已处理的都算进结果
                 val step = withContext(NonCancellable) { process(page) { n -> report(base + n) } }
-                done += step.done
-                saved += step.saved
                 totals.add(step)
                 processed = base + page.size
                 report(processed)
             }
-            if (announce) _results.tryEmit(resultText(action, done, processed, saved, stopped = false))
+            if (announce) _results.tryEmit(resultText(action, totals, processed, stopped = false))
         } catch (e: CancellationException) {
             result = "cancelled"
-            if (announce) _results.tryEmit(resultText(action, done, processed, saved, stopped = true))
+            if (announce) _results.tryEmit(resultText(action, totals, processed, stopped = true))
             throw e
         } catch (e: Exception) {
             result = "failed"
@@ -194,7 +190,7 @@ class CleanupRunner(
             _running.value = null
             finished?.invoke(totals, result, elapsedMs(started))
         }
-        done
+        totals.done
     } }
 
     private fun progressText(action: RuleAction, done: Int, total: Int): String {
@@ -202,13 +198,11 @@ class CleanupRunner(
         return "$verb $done / $total 张"
     }
 
-    private fun resultText(action: RuleAction, done: Int, processed: Int, saved: Long, stopped: Boolean): String {
-        val prefix = if (stopped) "已停止，" else ""
-        return when (action) {
-            RuleAction.TRASH ->
-                prefix + "已移入回收站 $done 张" + if (done < processed) "；${processed - done} 张因归档或文件变化未处理" else ""
-            RuleAction.COMPRESS ->
-                prefix + "已压缩 $done 张，节省 ${formatBytes(saved)}" + if (done < processed) "；${processed - done} 张无需压缩或处理失败" else ""
+    private fun resultText(action: RuleAction, totals: Totals, processed: Int, stopped: Boolean): String {
+        val left = processed - totals.done
+        return (if (stopped) "已停止，" else "") + when (action) {
+            RuleAction.TRASH -> "已移入回收站 ${totals.done} 张" + if (left > 0) "；$left 张因归档或文件变化未处理" else ""
+            RuleAction.COMPRESS -> "已压缩 ${totals.done} 张，节省 ${formatBytes(totals.saved)}" + if (left > 0) "；$left 张无需压缩或处理失败" else ""
         }
     }
 
