@@ -31,6 +31,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -129,6 +130,32 @@ class GridPagingTest {
     }
 
     @Test
+    fun theViewerCoversTheWholeListAndFollowsOperations() = runBlocking {
+        val newest = insert(3_000).reversed()
+        val grid = Shown(RefreshGate())
+        grid.settle { size > 0 }
+        val opened = grid.items().filterIsInstance<GalleryTimelineItem.Photo>()[2]
+        val viewer = grid.preview(opened)!!
+        assertEquals(listOf(2, 3_000), listOf(viewer.start, viewer.ids.size))
+        // 网格没加载到的位置，翻到附近才读取
+        assertNull(viewer[2_900])
+        viewer.loadAround(2_890)
+        assertEquals(newest[2_900], viewer[2_900]!!.image.id)
+
+        // 一张移走，一张换成别的版本
+        viewer.update(mapOf(newest[2] to null, newest[4] to GalleryTimelineItem.Photo(opened.image.copy(id = 99_999))))
+        assertEquals(listOf(newest[0], newest[1], newest[3], 99_999L, newest[5]), viewer.ids.take(5))
+        assertEquals(2_999, viewer.ids.size)
+        // 重新读取：没有了的去掉，还在的更新内容
+        db.exec("DELETE FROM images WHERE id = ${newest[0]}")
+        db.exec("UPDATE images SET size = 7 WHERE id = ${newest[1]}")
+        viewer.reload(listOf(newest[0], newest[1]))
+        assertEquals(listOf(newest[1], newest[3]), viewer.ids.take(2))
+        assertEquals(7L, viewer[0]!!.image.size)
+        grid.close()
+    }
+
+    @Test
     fun theGridKeepsStillDuringAnOperationAndReloadsOnce() = runBlocking {
         val ids = insert(20)
         val gate = RefreshGate()
@@ -150,6 +177,7 @@ class GridPagingTest {
     /** 收集一个网格，与页面里的用法相同 */
     private inner class Shown(gate: RefreshGate, sort: SourceSort = SourceSort.DATE_DESC, stacked: Boolean = true) {
         private val scope = CoroutineScope(Dispatchers.Main)
+        private val grid = IndexedGrid(db, gate)
         private val presenter = object : PagingDataPresenter<GalleryTimelineItem>() {
             override suspend fun presentPagingDataEvent(event: PagingDataEvent<GalleryTimelineItem>) = Unit
         }
@@ -163,12 +191,13 @@ class GridPagingTest {
                     query.bindTo(statement)
                 }
             }
-            val pages = IndexedGrid(db, gate).images(counted, sort, "images").cachedIn(scope)
+            val pages = grid.images(counted, sort, "images").cachedIn(scope)
             scope.launch { pages.collectLatest(presenter::collectFrom) }
         }
 
         suspend fun items(): List<GalleryTimelineItem?> = withContext(Dispatchers.Main) { presenter.snapshot() }
         suspend fun headers() = items().filterIsInstance<GalleryTimelineItem.Header>().map { it.label }
+        fun preview(photo: GalleryTimelineItem.Photo) = grid.preview(photo)
         suspend fun jumpTo(index: Int) = withContext(Dispatchers.Main) { presenter[index] }
         suspend fun settle(done: List<GalleryTimelineItem?>.() -> Boolean) = withTimeout(10_000) { while (!items().done()) delay(20) }
         fun close() = scope.cancel()

@@ -122,7 +122,7 @@ fun PhotoGrid(
     items: LazyPagingItems<GalleryTimelineItem>,
     columns: Int,
     selectedIds: Set<Long>,
-    onOpen: (ImageEntity) -> Unit,
+    onOpen: (GalleryTimelineItem.Photo) -> Unit,
     onSelectedIdsChange: (Set<Long>) -> Unit,
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
@@ -397,7 +397,7 @@ fun PhotoGrid(
                                     onSelectedIdsChange(if (selected) selectedIds - id else selectedIds + id)
                                 } else {
                                     OpeningImage.set(image)
-                                    onOpen(image)
+                                    onOpen(item)
                                 }
                             },
                             onLongClick = {
@@ -557,7 +557,8 @@ fun PhotoTile(
             TileTextBadge("MB+", Modifier.align(Alignment.TopEnd))
         }
         if (showInfoBadges && stacked) {
-            TileStackBadge(image.variantCount, Modifier.align(Alignment.BottomStart).padding(5.dp))
+            // 显示大小时放到右上角：列数多时底部放不下两个
+            TileStackBadge(image.variantCount, Modifier.align(if (badges.size) Alignment.TopEnd else Alignment.BottomStart).padding(5.dp))
         }
         if (badges.size) {
             TileTextBadge(formatBytes(bytes), Modifier.align(Alignment.BottomEnd))

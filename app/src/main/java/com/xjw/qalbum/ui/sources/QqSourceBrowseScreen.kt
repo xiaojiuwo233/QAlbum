@@ -68,7 +68,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -119,7 +118,6 @@ import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.WavyProgress
-import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.gallery.archivedText
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -166,9 +164,7 @@ fun QqSourceBrowseScreen(
     var showSave by rememberSaveable { mutableStateOf(false) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<PreviewSnapshot<ImageEntity>?>(null) }
-    // 看图时文件或归档状态变化后加一，重新获取版本
-    var previewRevision by remember { mutableIntStateOf(0) }
+    var preview by remember { mutableStateOf<PreviewSnapshot?>(null) }
     val compression = koinInject<CompressionCoordinator>()
     val compressor = koinInject<OriginalCompressor>()
     val selectionMode = selectedIds.isNotEmpty()
@@ -190,11 +186,9 @@ fun QqSourceBrowseScreen(
     }
     // 换内容或筛选后清空选择
     LaunchedEffect(content, filter?.id) { clearSelection() }
-    // 操作或压缩后更新看图快照，没有图了就关闭
-    suspend fun refreshPreview(changed: Collection<Long>) {
-        val pages = viewModel.refreshed(preview?.items ?: return, changed)
-        preview = preview?.with(pages)
-        previewRevision++
+    // 操作或压缩后更新看图清单
+    suspend fun refreshPreview(ids: Collection<Long>) {
+        preview?.update(viewModel.changes(ids))
     }
     LaunchedEffect(compressor) { compressor.changes.collect(::refreshPreview) }
     ReturnToTop(gridState, key = "${filter?.id}/$content/$sort/$stacked")
@@ -326,7 +320,7 @@ fun QqSourceBrowseScreen(
                         columns = columns,
                         selectedIds = selectedIds,
                         gridState = gridState,
-                        onOpen = { image -> preview = items.previewAt(image.id) { it.image } },
+                        onOpen = { preview = viewModel.preview(it) },
                         onSelectedIdsChange = { selectedIds = it },
                         onColumnsChange = viewModel::setColumns,
                         badges = PhotoBadges(size = !sort.byDate, stack = stacked && content == QqContent.IMAGES),
@@ -466,20 +460,18 @@ fun QqSourceBrowseScreen(
     preview?.let { current ->
         var confirmDeleteFor by remember { mutableStateOf<ImageEntity?>(null) }
         FullScreenImagePager(
-            images = current.items,
-            startIndex = current.start,
+            snapshot = current,
             variantsOf = viewModel::versionsOf,
-            refreshKey = previewRevision,
             onClose = { preview = null },
             onShare = { id -> viewModel.share(id) { context.startActivity(shareChooser(it)) } },
             exportSubdirs = exportSubdirs,
             onCreateSubdir = viewModel::createSubdir,
             onSave = { image, subdir, alsoTrash ->
-                viewModel.save(listOf(image.id), subdir, alsoTrash, whole = current.items.any { it.id == image.id }) {
+                viewModel.save(listOf(image.id), subdir, alsoTrash, whole = image.id in current.ids) {
                     scope.launch { refreshPreview(listOf(image.id)) }
                 }
             },
-            bottomBar = { image ->
+            bottomBar = { _, image ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     PreviewAction(
                         icon = if (image.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,

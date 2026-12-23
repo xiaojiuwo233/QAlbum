@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -90,18 +89,19 @@ import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatDateTime
 import com.xjw.qalbum.ui.components.ConfirmDialog
 import com.xjw.qalbum.ui.components.PreviewAction
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.ViewerActionBar
 import com.xjw.qalbum.ui.components.ViewerChromeColor
 import com.xjw.qalbum.ui.components.ViewerIconButton
 import com.xjw.qalbum.ui.components.ViewerTopBar
+import com.xjw.qalbum.ui.components.rememberPreviewPager
 import kotlinx.coroutines.delay
 
-/** 全屏播放视频：左右切换，当前页自动播放，单击切换浮层，双击暂停。[videos] 是打开时的快照，删除后传入新列表 */
+/** 全屏播放视频：左右切换，当前页自动播放，单击切换浮层，双击暂停 */
 @Composable
 internal fun VideoPlayerPager(
-    videos: List<VideoEntity>,
-    startIndex: Int,
+    snapshot: PreviewSnapshot,
     onClose: () -> Unit,
     open: suspend (VideoEntity) -> ParcelFileDescriptor?,
     posterOf: (VideoEntity) -> Any,
@@ -110,11 +110,11 @@ internal fun VideoPlayerPager(
     onSave: (VideoEntity, String?) -> Unit,
     onDelete: (VideoEntity) -> Unit,
 ) {
-    if (videos.isEmpty()) {
+    if (snapshot.ids.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
         return
     }
-    val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, videos.lastIndex)) { videos.size }
+    val pagerState = rememberPreviewPager(snapshot)
     var chromeVisible by remember { mutableStateOf(true) }
     var detailsVisible by remember { mutableStateOf(false) }
     var showSaveSheet by remember { mutableStateOf(false) }
@@ -129,10 +129,10 @@ internal fun VideoPlayerPager(
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             HorizontalPager(
                 state = pagerState,
-                key = { videos[it].id },
+                key = { snapshot.ids[it] },
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                val video = videos[page]
+                val video = snapshot[page]?.tag as? VideoEntity ?: return@HorizontalPager
                 VideoPage(
                     video = video,
                     // 停稳后才开始播放
@@ -147,8 +147,8 @@ internal fun VideoPlayerPager(
                 )
             }
 
-            val page = pagerState.currentPage.coerceIn(0, videos.lastIndex)
-            val current = videos[page]
+            val page = pagerState.currentPage.coerceIn(0, snapshot.ids.lastIndex)
+            val current = snapshot[page]?.tag as? VideoEntity ?: return@Box
 
             AnimatedVisibility(
                 visible = chromeVisible,
@@ -156,7 +156,7 @@ internal fun VideoPlayerPager(
                 exit = fadeOut(fade),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
-                val info = listOfNotNull("${page + 1}/${videos.size}", formatBytes(current.size), formatDuration(current.durationMs)).joinToString(" · ")
+                val info = listOfNotNull("${page + 1}/${snapshot.ids.size}", formatBytes(current.size), formatDuration(current.durationMs)).joinToString(" · ")
                 ViewerTopBar(time = current.mtime, info = info, onBack = onClose) {
                     ViewerIconButton(Icons.Outlined.Info, "详情") { detailsVisible = !detailsVisible }
                 }

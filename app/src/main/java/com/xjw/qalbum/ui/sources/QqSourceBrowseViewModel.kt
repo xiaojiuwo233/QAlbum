@@ -10,7 +10,6 @@ import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.db.dao.QqSourceFacet
-import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QqAutoArchiveEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
@@ -24,10 +23,12 @@ import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.common.saveResultText
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
 import com.xjw.qalbum.ui.gallery.IndexedGrid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -228,26 +229,24 @@ class QqSourceBrowseViewModel(
     /** 正在合并显示；缩略图不合并 */
     private suspend fun stackedNow() = content.value == QqContent.IMAGES && settings.galleryStackVariants.first()
 
+    internal fun preview(photo: Photo): PreviewSnapshot? = grid.preview(photo)
+
     /** 不足两个版本时为空 */
-    suspend fun versionsOf(image: ImageEntity): List<ImageEntity> {
-        val group = image.variantGroup ?: return emptyList()
-        if (image.variantCount < 2 || !stackedNow()) return emptyList()
-        return images.familyMembers(group).takeIf { it.size >= 2 }.orEmpty()
+    suspend fun versionsOf(photo: Photo): List<Photo> {
+        val group = photo.image.variantGroup ?: return emptyList()
+        if (photo.image.variantCount < 2 || !stackedNow()) return emptyList()
+        return images.familyMembers(group).takeIf { it.size >= 2 }.orEmpty().map { Photo(it) }
     }
 
-    /** [ids] 有变化后更新看图快照 [pages]：不再列出的去掉，合并显示时换成同一张图现在的代表版本 */
-    suspend fun refreshed(pages: List<ImageEntity>, ids: Collection<Long>): List<ImageEntity> {
-        val changed = images.getAnyByIds(ids.toList())
-        val groups = changed.mapNotNull { it.variantGroup }.toSet()
-        val shown = if (content.value == QqContent.IMAGES) "active" else "thumbnail_trash"
-        val left = (changed + groups.flatMap { images.familyMembers(it) }).filter { it.status == shown }
+    /** 操作或压缩后，[ids] 与同一张图的其他版本现在的样子，不再列出的为 null；合并显示时都换成现在的代表版本 */
+    suspend fun changes(ids: Collection<Long>): Map<Long, Photo?> {
+        val rows = images.withFamilies(ids.toList())
+        val status = if (content.value == QqContent.IMAGES) "active" else "thumbnail_trash"
         val stacked = stackedNow()
-        return pages.mapNotNull { page ->
-            when {
-                page.id !in ids && (page.variantGroup == null || page.variantGroup !in groups) -> page
-                stacked && page.variantGroup != null -> left.firstOrNull { it.variantGroup == page.variantGroup && !it.variantHidden }
-                else -> left.firstOrNull { it.id == page.id }
-            }
+        return rows.associate { row ->
+            val now = if (!stacked || row.variantGroup == null) row
+            else rows.firstOrNull { it.variantGroup == row.variantGroup && it.status == status && !it.variantHidden }
+            row.id to now?.takeIf { it.status == status }?.let { Photo(it) }
         }
     }
 

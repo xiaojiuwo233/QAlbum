@@ -86,7 +86,6 @@ import com.xjw.qalbum.ui.components.ShapeIcon
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
-import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -118,7 +117,7 @@ fun RulePreviewScreen(
     var selected by rememberSaveable(rule.id, stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirmTrash by rememberSaveable { mutableStateOf(false) }
     var pendingTrash by remember { mutableStateOf<ImageEntity?>(null) }
-    var preview by remember { mutableStateOf<PreviewSnapshot<ImageEntity>?>(null) }
+    var preview by remember { mutableStateOf<PreviewSnapshot?>(null) }
     val selecting = selected.isNotEmpty()
     val count = stats?.count ?: 0
     val compressFirst = rule.action == RuleAction.COMPRESS
@@ -132,14 +131,11 @@ fun RulePreviewScreen(
         scope.launch { snackbar.showSnackbar(text) }
     }
     ReturnToTop(gridState, key = sort.name)
-    // 操作或压缩后更新看图快照，没有图了就关闭
-    suspend fun refreshPreview() {
-        val images = viewModel.refreshed(preview?.items ?: return)
-        preview = preview?.with(images)
+    // 操作或压缩后更新看图清单
+    suspend fun refreshPreview(ids: Collection<Long>) {
+        preview?.update(viewModel.changes(ids))
     }
-    LaunchedEffect(viewModel) {
-        viewModel.compressedChanges.collect { ids -> if (preview?.items.orEmpty().any { it.id in ids }) refreshPreview() }
-    }
+    LaunchedEffect(viewModel) { viewModel.compressedChanges.collect(::refreshPreview) }
 
     // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
@@ -188,7 +184,7 @@ fun RulePreviewScreen(
                     selectedIds = selected,
                     gridState = gridState,
                     badges = PhotoBadges(size = !sort.byDate, stack = rule.scope == RuleScope.PICTURE),
-                    onOpen = { image -> preview = items.previewAt(image.id) { it.image } },
+                    onOpen = { preview = viewModel.preview(it) },
                     onSelectedIdsChange = { selected = it },
                     onColumnsChange = viewModel::setColumns,
                     sectionIds = viewModel::sectionIds,
@@ -258,19 +254,18 @@ fun RulePreviewScreen(
 
     preview?.let { current ->
         FullScreenImagePager(
-            images = current.items,
-            startIndex = current.start,
+            snapshot = current,
             onClose = { preview = null },
             onShare = { id -> viewModel.share(id) { context.startActivity(shareChooser(it)) } },
             exportSubdirs = exportSubdirs,
             onCreateSubdir = viewModel::createSubdir,
-            onSave = { image, subdir, alsoTrash -> viewModel.save(image.id, subdir, alsoTrash) { scope.launch { refreshPreview() } } },
-            bottomBar = { image ->
+            onSave = { image, subdir, alsoTrash -> viewModel.save(image.id, subdir, alsoTrash) { scope.launch { refreshPreview(listOf(image.id)) } } },
+            bottomBar = { _, image ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     PreviewAction(
                         icon = Icons.Outlined.Archive,
                         label = "归档",
-                        onClick = { viewModel.archive(listOf(image.id)) { scope.launch { refreshPreview() } } },
+                        onClick = { viewModel.archive(listOf(image.id)) { scope.launch { refreshPreview(listOf(image.id)) } } },
                     )
                     if (rule.compressible) {
                         PreviewAction(icon = Icons.Outlined.Compress, label = "压缩", onClick = { viewModel.compress(listOf(image.id)) })
@@ -284,7 +279,7 @@ fun RulePreviewScreen(
                         onDismiss = { pendingTrash = null },
                         onConfirm = {
                             pendingTrash = null
-                            viewModel.trash(listOf(target.id)) { scope.launch { refreshPreview() } }
+                            viewModel.trash(listOf(target.id)) { scope.launch { refreshPreview(listOf(target.id)) } }
                         },
                     )
                 }

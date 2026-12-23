@@ -12,11 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,51 +27,50 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.ui.common.imageMeta
 import com.xjw.qalbum.ui.detail.PhotoDetailsSheet
+import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 
 /**
  * 全屏预览，手势与图库的看图页相同（见 [ViewerState]）。
  *
- * - [images] 是打开时的快照，删除后传入新列表；
- * - [variantsOf] 给出同一张图的其他版本，[refreshKey] 变化时重新获取；[bottomBar] 收到的是正在显示的版本；
+ * - [variantsOf] 给出同一张图的全部版本；[bottomBar] 收到这一页的图与正在显示的版本；
  * - [modelOf] 给出每张图读取的文件，[detailsHeader] 显示在详情最前面；
  * - [onShare]、[onSave] 为 null 时不显示对应按钮。
  */
 @Composable
 internal fun FullScreenImagePager(
-    images: List<ImageEntity>,
-    startIndex: Int,
+    snapshot: PreviewSnapshot,
     onClose: () -> Unit,
     onShare: ((Long) -> Unit)?,
     exportSubdirs: List<String> = emptyList(),
     onCreateSubdir: (String) -> Unit = {},
     onSave: ((image: ImageEntity, subdir: String?, alsoTrash: Boolean) -> Unit)?,
-    variantsOf: (suspend (ImageEntity) -> List<ImageEntity>)? = null,
-    refreshKey: Any? = null,
-    modelOf: (ImageEntity) -> Any = { ImageEntityModel(it) },
-    detailsHeader: (@Composable (ImageEntity) -> Unit)? = null,
-    bottomBar: @Composable (current: ImageEntity) -> Unit,
+    variantsOf: (suspend (Photo) -> List<Photo>)? = null,
+    modelOf: (Photo) -> Any = { ImageEntityModel(it.image) },
+    detailsHeader: (@Composable (Photo) -> Unit)? = null,
+    bottomBar: @Composable (page: ImageEntity, shown: ImageEntity) -> Unit,
 ) {
-    if (images.isEmpty()) {
+    if (snapshot.ids.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
         return
     }
-    val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, images.lastIndex)) { images.size }
+    val pagerState = rememberPreviewPager(snapshot)
     val viewer = remember { ViewerState() }
     var showSaveSheet by remember { mutableStateOf(false) }
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val latestOnClose by rememberUpdatedState(onClose)
     // 各页的全部版本，以及正在显示的版本
-    var variantCache by remember { mutableStateOf(mapOf<Long, List<ImageEntity>>()) }
+    var variantCache by remember { mutableStateOf(mapOf<Long, List<Photo>>()) }
     var shownVersions by remember { mutableStateOf(mapOf<Long, Long>()) }
-    fun shownOn(pageImage: ImageEntity): ImageEntity {
-        val wanted = shownVersions[pageImage.id] ?: pageImage.id
-        return variantCache[pageImage.id]?.firstOrNull { it.id == wanted } ?: pageImage
+    fun shownOn(photo: Photo): Photo {
+        val wanted = shownVersions[photo.image.id] ?: photo.image.id
+        return variantCache[photo.image.id]?.firstOrNull { it.image.id == wanted } ?: photo
     }
 
     Dialog(
@@ -82,15 +81,19 @@ internal fun FullScreenImagePager(
         Box(Modifier.fillMaxSize().viewerGestures(viewer) { latestOnClose() }) {
             HorizontalPager(
                 state = pagerState,
-                key = { images[it].id },
+                key = { snapshot.ids[it] },
                 modifier = Modifier.fillMaxSize().viewerLayer(viewer),
             ) { page ->
-                val shown = shownOn(images[page])
+                val shown = snapshot[page]?.let(::shownOn)
+                if (shown == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator(color = Color.White) }
+                    return@HorizontalPager
+                }
                 ZoomableImage(
                     model = modelOf(shown),
-                    contentDescription = shown.filename,
+                    contentDescription = shown.image.filename,
                     modifier = Modifier.fillMaxSize(),
-                    stateKey = shown.id,
+                    stateKey = shown.image.id,
                     isActive = page == pagerState.currentPage,
                     resetSignal = viewer.zoomReset,
                     onTap = viewer::toggleChrome,
@@ -98,13 +101,14 @@ internal fun FullScreenImagePager(
                 )
             }
 
-            val page = pagerState.currentPage.coerceIn(0, images.lastIndex)
-            val pageImage = images[page]
+            val page = pagerState.currentPage.coerceIn(0, snapshot.ids.lastIndex)
+            val photo = snapshot[page] ?: return@Box
             if (variantsOf != null) {
-                LaunchedEffect(pageImage.id, refreshKey) { variantCache = variantCache + (pageImage.id to variantsOf(pageImage)) }
+                LaunchedEffect(photo.image.id, snapshot.revision) { variantCache = variantCache + (photo.image.id to variantsOf(photo)) }
             }
-            val variants = variantCache[pageImage.id].orEmpty()
-            val current = shownOn(pageImage)
+            val variants = variantCache[photo.image.id].orEmpty()
+            val shown = shownOn(photo)
+            val current = shown.image
 
             AnimatedVisibility(
                 visible = viewer.chromeShown,
@@ -112,7 +116,7 @@ internal fun FullScreenImagePager(
                 exit = fadeOut(fade),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
-                ViewerTopBar(time = current.mtime, info = "${page + 1}/${images.size} · ${imageMeta(current)}", onBack = onClose) {
+                ViewerTopBar(time = current.mtime, info = "${page + 1}/${snapshot.ids.size} · ${imageMeta(current)}", onBack = onClose) {
                     ViewerIconButton(Icons.Outlined.Info, "详情", viewer::showDetails)
                     if (onSave != null) ViewerIconButton(Icons.Outlined.Download, "保存") { showSaveSheet = true }
                     if (onShare != null) ViewerIconButton(Icons.Outlined.Share, "分享") { onShare(current.id) }
@@ -128,13 +132,13 @@ internal fun FullScreenImagePager(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (variants.size >= 2) {
                         VariantStrip(
-                            variants = variants,
-                            modelOf = modelOf,
+                            variants = variants.map { it.image },
+                            modelOf = { image -> modelOf(variants.first { it.image.id == image.id }) },
                             currentId = current.id,
-                            onSelect = { id -> shownVersions = shownVersions + (pageImage.id to id) },
+                            onSelect = { id -> shownVersions = shownVersions + (photo.image.id to id) },
                         )
                     }
-                    ViewerActionBar { bottomBar(current) }
+                    ViewerActionBar { bottomBar(photo.image, current) }
                 }
             }
 
@@ -156,7 +160,7 @@ internal fun FullScreenImagePager(
                 PhotoDetailsSheet(
                     image = current,
                     onClose = { viewer.detailsVisible = false },
-                    header = detailsHeader?.let { content -> { content(current) } },
+                    header = detailsHeader?.let { content -> { content(shown) } },
                 )
             }
 

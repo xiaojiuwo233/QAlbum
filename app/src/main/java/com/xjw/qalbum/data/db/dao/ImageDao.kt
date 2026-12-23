@@ -22,6 +22,10 @@ interface ImageDao {
     @Query("SELECT EXISTS(SELECT 1 FROM images)")
     suspend fun hasAny(): Boolean
 
+    /** [ids] 与它们同一家族的全部文件，含已移走的 */
+    @Query("SELECT * FROM images WHERE id IN (:ids) OR variant_group IN (SELECT variant_group FROM images WHERE id IN (:ids))")
+    suspend fun withFamilies(ids: List<Long>): List<ImageEntity>
+
     /** 这些家族里还在原位置的文件；回收站里的与已删除的路径是内部地址 */
     @Query("SELECT * FROM images WHERE variant_group IN (:groups) AND path NOT LIKE 'qalbum-internal:%'")
     suspend fun getByFamilies(groups: List<Long>): List<ImageEntity>

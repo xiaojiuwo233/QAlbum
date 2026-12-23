@@ -74,7 +74,6 @@ import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.WavyProgress
-import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -103,7 +102,7 @@ fun VideoScreen(
 
     var selected by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<PreviewSnapshot<VideoEntity>?>(null) }
+    var preview by remember { mutableStateOf<PreviewSnapshot?>(null) }
     val stats = sources.orEmpty()
     val shownCount = (if (filter.source == null) stats else stats.filter { it.source == filter.source }).sumOf { it.count }
     val selecting = selected.isNotEmpty()
@@ -159,7 +158,7 @@ fun VideoScreen(
                 selectedIds = selected,
                 gridState = gridState,
                 badges = PhotoBadges(archived = false, size = !sort.byDate),
-                onOpen = { image -> preview = items.previewAt(image.id) { it.tag as VideoEntity } },
+                onOpen = { preview = viewModel.preview(it) },
                 onSelectedIdsChange = { selected = it },
                 onColumnsChange = viewModel::setColumns,
                 minColumns = SettingsRepository.MIN_GALLERY_COLUMNS,
@@ -250,8 +249,7 @@ fun VideoScreen(
 
     preview?.let { current ->
         VideoPlayerPager(
-            videos = current.items,
-            startIndex = current.start,
+            snapshot = current,
             onClose = { preview = null },
             open = viewModel::open,
             posterOf = { it.frameModel() },
@@ -259,12 +257,8 @@ fun VideoScreen(
             onCreateSubdir = viewModel::addExportSubdir,
             onSave = { video, subdir -> viewModel.export(video.id, subdir) },
             onDelete = { video ->
-                viewModel.delete(listOf(video.id)) {
-                    scope.launch {
-                        val left = viewModel.refreshed(preview?.items ?: return@launch)
-                        preview = preview?.with(left)
-                    }
-                }
+                val ids = listOf(video.id)
+                viewModel.delete(ids) { scope.launch { preview?.reload(ids) } }
             },
         )
     }

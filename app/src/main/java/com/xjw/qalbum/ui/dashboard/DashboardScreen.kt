@@ -18,11 +18,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,7 +78,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.data.db.dao.ImageDao
@@ -92,6 +97,7 @@ import com.xjw.qalbum.ui.components.WavyProgress
 import com.xjw.qalbum.service.update.AppUpdates
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
@@ -300,7 +306,8 @@ private fun MetricsGrid(state: DashboardUiState, onOpenRecycleBin: () -> Unit) {
                 expandedValue = formatExactMb(state.totalSizeBytes),
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 等高：回收站为空时少一行大小
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.height(IntrinsicSize.Max)) {
             MetricCard(
                 icon = Icons.Outlined.PhotoSizeSelectSmall,
                 value = formatCount(state.thumbnailTrashCount),
@@ -308,7 +315,7 @@ private fun MetricsGrid(state: DashboardUiState, onOpenRecycleBin: () -> Unit) {
                 subtitle = if (state.thumbnailTrashBytes > 0) formatBytes(state.thumbnailTrashBytes) else null,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 expandedValue = formatCountExact(state.thumbnailTrashCount),
             )
             MetricCard(
@@ -318,7 +325,7 @@ private fun MetricsGrid(state: DashboardUiState, onOpenRecycleBin: () -> Unit) {
                 subtitle = if (state.quarantineBytes > 0) formatBytes(state.quarantineBytes) else null,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 onClick = onOpenRecycleBin,
             )
         }
@@ -360,7 +367,7 @@ private fun MetricCard(
                 transitionSpec = { (fadeIn() + slideInVertically { it / 3 }) togetherWith fadeOut() },
                 label = "metricValue",
             ) { text ->
-                Text(text, style = MaterialTheme.typography.headlineMediumEmphasized, maxLines = 1)
+                MetricValue(text)
             }
             Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor.copy(alpha = 0.78f))
             if (subtitle != null) {
@@ -368,6 +375,18 @@ private fun MetricCard(
             }
         }
     }
+}
+
+/** 数字按拉丁字符的行高与基线摆放：「万」用的中文字体更高，会把这张卡片的文字往下推 */
+@Composable
+private fun MetricValue(text: String) {
+    val style = MaterialTheme.typography.headlineMediumEmphasized
+    val measurer = rememberTextMeasurer()
+    val line = remember(measurer, style) { measurer.measure("0", style) }
+    Text(text, style = style, maxLines = 1, modifier = Modifier.layout { measurable, constraints ->
+        val value = measurable.measure(constraints)
+        layout(value.width, line.size.height) { value.place(0, line.firstBaseline.roundToInt() - value[FirstBaseline]) }
+    })
 }
 
 // ---- 存储分布 ----

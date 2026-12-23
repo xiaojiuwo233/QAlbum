@@ -26,6 +26,7 @@ import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.service.work.BackgroundTasks
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.IndexedGrid
@@ -50,7 +51,6 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlinx.coroutines.flow.SharedFlow
 
@@ -139,9 +139,6 @@ class RecycleBinViewModel(
     /** 操作期间关闭，结束后统一刷新 */
     private val refreshGate = RefreshGate()
 
-    /** 看图时取到的各版本的回收站记录 */
-    private val members = ConcurrentHashMap<Long, TrashUnit>()
-
     private val grid = IndexedGrid(db, refreshGate)
 
     val photos: Flow<PagingData<GalleryTimelineItem>> = key
@@ -160,18 +157,14 @@ class RecycleBinViewModel(
         BinContent.ORIGINALS -> dao.backupUnits(RecycleBinSql.backupUnits(ids)).associateBy({ it.image.id }) { GalleryTimelineItem.Photo(it.display(), it) }
     }
 
-    /** 操作后更新看图快照，去掉已不在回收站的；冲突或失败的还在 */
-    suspend fun refreshed(photos: List<GalleryTimelineItem.Photo>): List<GalleryTimelineItem.Photo> = photos.chunked(SQL_CHUNK).flatMap { page ->
-        val now = rows(_content.value, page.map { it.image.id })
-        page.mapNotNull { now[it.image.id] }
-    }
-
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     suspend fun sectionIds(group: Long): List<Long> = grid.sectionIds(group)
 
     suspend fun allIds(): Set<Long> = grid.allIds()
+
+    internal fun preview(photo: GalleryTimelineItem.Photo): PreviewSnapshot? = grid.preview(photo)
 
     /** 回收站里的图显示移入时生成的缩略图；原图备份显示压缩后的图片，它已不在原位置时才读备份 */
     fun tileModel(photo: GalleryTimelineItem.Photo): Any = when (val tag = photo.tag) {
@@ -180,29 +173,25 @@ class RecycleBinViewModel(
         else -> ImageEntityModel(photo.image, tile = true)
     }
 
-    /** 看图时读回收站或备份里的文件；[tag] 见 [rows] */
-    fun viewerModel(image: ImageEntity, tag: Any?): Any = when (tag) {
-        is TrashUnit -> image.fileAt(tag.file)
-        is BackupUnit -> image.fileAt(tag.file)
-        else -> ImageEntityModel(image)
+    /** 看图时读回收站或备份里的文件 */
+    fun viewerModel(photo: GalleryTimelineItem.Photo): Any = when (val tag = photo.tag) {
+        is TrashUnit -> photo.image.fileAt(tag.file)
+        is BackupUnit -> photo.image.fileAt(tag.file)
+        else -> ImageEntityModel(photo.image)
     }
 
     private fun ImageEntity.fileAt(path: String) = FileAccessPath(path, demoSeed, width, height)
 
-    fun member(imageId: Long): TrashUnit? = members[imageId]
-
-    /** 看图时这组的各个版本 */
-    suspend fun versionsOf(unit: TrashUnit?): List<ImageEntity> {
-        val group = unit?.takeIf { it.files >= 2 }?.groupId ?: return emptyList()
-        val rows = dao.trashUnits(RecycleBinSql.trashMembers(group))
-        rows.forEach { members[it.image.id] = it }
-        return rows.map { it.display() }.takeIf { it.size >= 2 }.orEmpty()
+    /** 看图时这组的各个版本，不足两个时为空 */
+    suspend fun versionsOf(photo: GalleryTimelineItem.Photo): List<GalleryTimelineItem.Photo> {
+        val group = (photo.tag as? TrashUnit)?.takeIf { it.files >= 2 }?.groupId ?: return emptyList()
+        return dao.trashUnits(RecycleBinSql.trashMembers(group)).map { GalleryTimelineItem.Photo(it.display(), it) }.takeIf { it.size >= 2 }.orEmpty()
     }
 
     // ---- 操作 ----
 
     /** 原位置已有文件、没有恢复的组，询问保留哪一份 */
-    data class RestoreConflict(val quarantineIds: List<Long>, val thenArchive: Boolean)
+    data class RestoreConflict(val quarantineIds: List<Long>, val imageIds: Collection<Long>, val thenArchive: Boolean)
 
     private val _conflict = MutableStateFlow<RestoreConflict?>(null)
     val conflict: StateFlow<RestoreConflict?> = _conflict.asStateFlow()
@@ -228,7 +217,7 @@ class RecycleBinViewModel(
                 restoredText(report.groups.size, thenArchive),
                 if (failed > 0) "$failed 张恢复失败，请稍后重试" else null,
             ).joinToString("；").ifEmpty { null }
-            if (report.occupied.isNotEmpty()) _conflict.value = RestoreConflict(report.occupied, thenArchive)
+            if (report.occupied.isNotEmpty()) _conflict.value = RestoreConflict(report.occupied, imageIds, thenArchive)
             onMain(onDone)
         }
     }

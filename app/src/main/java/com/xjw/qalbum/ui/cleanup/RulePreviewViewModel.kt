@@ -7,7 +7,6 @@ import androidx.paging.cachedIn
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.StatsCache
 import com.xjw.qalbum.data.db.dao.RuleStats
-import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.SourceSort
@@ -22,8 +21,10 @@ import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.service.cleanup.rules.RuleSql
 import com.xjw.qalbum.service.cleanup.rules.SqlPart
 import com.xjw.qalbum.service.demo.DemoMode
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
 import com.xjw.qalbum.ui.gallery.IndexedGrid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -139,6 +140,8 @@ class RulePreviewViewModel(
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 
+    internal fun preview(photo: Photo): PreviewSnapshot? = grid.preview(photo)
+
     /** 整张图的规则连同其他版本，其余只处理选中的文件；演示模式下返回 false */
     fun trash(ids: Collection<Long>, onDone: () -> Unit = {}): Boolean {
         if (demo.blocks()) return false
@@ -165,11 +168,9 @@ class RulePreviewViewModel(
         }
     }
 
-    /** 操作或压缩后更新看图快照 [images]，去掉已移走或归档的 */
-    suspend fun refreshed(images: List<ImageEntity>): List<ImageEntity> {
-        val now = images.chunked(500).flatMap { page -> db.imageDao().getAnyByIds(page.map { it.id }) }.associateBy { it.id }
-        return images.mapNotNull { now[it.id] }.filter { !it.isArchived && it.status in listOf("active", "thumbnail_trash") }
-    }
+    /** 操作或压缩后，[ids] 与同一张图的其他版本现在的样子，已移走或归档的为 null */
+    suspend fun changes(ids: Collection<Long>): Map<Long, Photo?> = db.imageDao().withFamilies(ids.toList())
+        .associate { row -> row.id to Photo(row).takeIf { !row.isArchived && row.status in listOf("active", "thumbnail_trash") } }
 
     fun setColumns(next: Int) {
         viewModelScope.launch { settings.setGalleryColumns(next) }

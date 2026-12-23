@@ -15,6 +15,7 @@ import com.xjw.qalbum.data.paging.gridIndex
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.domain.model.dayGroup
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Header
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
@@ -50,7 +51,7 @@ internal class IndexedGrid(
     private val gate: RefreshGate,
     private val sizes: SizeBucketing = ImageSizeBuckets,
 ) {
-    private class Shown(val index: GridIndex, val sort: SourceSort)
+    private class Shown(val index: GridIndex, val sort: SourceSort, val rows: suspend (List<Long>) -> Map<Long, Photo>)
 
     /** 网格正在使用的清单，还没查出来时为 null */
     private val shown = MutableStateFlow<Shown?>(null)
@@ -93,7 +94,7 @@ internal class IndexedGrid(
                     listing.withLock {
                         index ?: db.gridIndex(query) { groupOf(it, sort) }.also {
                             index = it
-                            shown.value = Shown(it, sort)
+                            shown.value = Shown(it, sort, rows)
                         }
                     }
                 },
@@ -105,6 +106,10 @@ internal class IndexedGrid(
             ).also { source = it }
         }.flow.collect { send(it.withHeaders(sort, note)) }
     }
+
+    /** 点开 [photo] 时的看图清单，这张刚好已移走时为 null */
+    fun preview(photo: Photo): PreviewSnapshot? =
+        shown.value?.run { PreviewSnapshot(index.ids, photo, rows) }?.takeIf { it.start >= 0 }
 
     suspend fun allIds(): Set<Long> = withContext(Dispatchers.Default) { current().ids.toHashSet() }
 

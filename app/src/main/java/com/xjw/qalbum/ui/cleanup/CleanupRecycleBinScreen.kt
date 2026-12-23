@@ -85,8 +85,6 @@ import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
-import com.xjw.qalbum.ui.components.previewAt
-import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -121,7 +119,7 @@ fun CleanupRecycleBinScreen(
 
     var selected by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirm by rememberSaveable { mutableStateOf<BinConfirm?>(null) }
-    var preview by remember { mutableStateOf<PreviewSnapshot<GalleryTimelineItem.Photo>?>(null) }
+    var preview by remember { mutableStateOf<PreviewSnapshot?>(null) }
     var pendingPurge by remember { mutableStateOf<ImageEntity?>(null) }
     var pendingRestore by remember { mutableStateOf<PendingRestore?>(null) }
     val originals = content == BinContent.ORIGINALS
@@ -131,18 +129,13 @@ fun CleanupRecycleBinScreen(
     val selecting = selected.isNotEmpty()
     val clearSelection = { selected = emptySet() }
     val selectAll: () -> Unit = { scope.launch { selected = viewModel.allIds() } }
-    // 操作后更新看图快照，没有图了就关闭
-    val refreshPreview: () -> Unit = {
-        scope.launch {
-            val photos = viewModel.refreshed(preview?.items ?: return@launch)
-            preview = preview?.with(photos)
-        }
+    // 操作后更新看图清单
+    fun refreshPreview(ids: Collection<Long>) {
+        scope.launch { preview?.reload(ids) }
     }
 
     // 在详情里还原原图后
-    LaunchedEffect(viewModel) {
-        viewModel.compressedChanges.collect { ids -> if (preview?.items.orEmpty().any { it.image.id in ids }) refreshPreview() }
-    }
+    LaunchedEffect(viewModel) { viewModel.compressedChanges.collect(::refreshPreview) }
 
     BackHandler(enabled = selecting) { clearSelection() }
     ReturnToTop(gridState, key = "$content/${sort.name}/$reason")
@@ -186,7 +179,7 @@ fun CleanupRecycleBinScreen(
                 selectedIds = selected,
                 gridState = gridState,
                 badges = PhotoBadges(archived = !originals, size = !sort.byDate, stack = !originals),
-                onOpen = { image -> preview = items.previewAt(image.id) { it } },
+                onOpen = { preview = viewModel.preview(it) },
                 onSelectedIdsChange = { selected = it },
                 onColumnsChange = viewModel::setColumns,
                 minColumns = SettingsRepository.MIN_GALLERY_COLUMNS,
@@ -352,32 +345,21 @@ fun CleanupRecycleBinScreen(
             confirmLabel = "保留现有文件",
             dismissLabel = "暂不恢复",
             onDismiss = viewModel::dismissConflict,
-            onConfirm = { viewModel.keepExisting(pending, onDone = refreshPreview) },
+            onConfirm = { viewModel.keepExisting(pending) { refreshPreview(pending.imageIds) } },
         )
     }
 
     preview?.let { current ->
-        val images = remember(current) { current.items.map { it.image } }
-        // 各页的回收站记录；看图时可能切到同组的其他版本
-        val tags = remember(current) { current.items.associate { it.image.id to it.tag } }
-        fun tagOf(image: ImageEntity): Any? = tags[image.id] ?: viewModel.member(image.id)
-        fun unitOf(image: ImageEntity): TrashUnit? = tagOf(image) as? TrashUnit
-        /** 操作都按组的代表图计算 */
-        fun pageOf(shown: ImageEntity): ImageEntity {
-            val group = unitOf(shown)?.groupId
-            return images.firstOrNull { it.id == shown.id } ?: images.firstOrNull { group != null && unitOf(it)?.groupId == group } ?: shown
-        }
         FullScreenImagePager(
-            images = images,
-            startIndex = current.start,
+            snapshot = current,
             onClose = { preview = null },
             onShare = null,
             onSave = null,
-            variantsOf = if (originals) null else { image -> viewModel.versionsOf(unitOf(image)) },
-            modelOf = { image -> viewModel.viewerModel(image, tagOf(image)) },
-            detailsHeader = if (originals) null else { shown -> unitOf(shown)?.let { TrashDetails(it) } },
-            bottomBar = { shown ->
-                val page = pageOf(shown)
+            variantsOf = viewModel::versionsOf,
+            modelOf = viewModel::viewerModel,
+            detailsHeader = if (originals) null else { shown -> (shown.tag as? TrashUnit)?.let { TrashDetails(it) } },
+            // 操作的是整组，与正在显示哪个版本无关
+            bottomBar = { page, _ ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     if (originals) {
                         PreviewAction(icon = Icons.Outlined.Restore, label = "还原原图", enabled = !busy, onClick = { pendingRestore = PendingRestore(page, archive = false) })
@@ -409,8 +391,9 @@ fun CleanupRecycleBinScreen(
                         onDismiss = { pendingRestore = null },
                         onConfirm = {
                             pendingRestore = null
-                            if (originals) viewModel.restoreOriginals(listOf(target.id), refreshPreview)
-                            else viewModel.restore(listOf(target.id), thenArchive = archive, refreshPreview)
+                            val ids = listOf(target.id)
+                            if (originals) viewModel.restoreOriginals(ids) { refreshPreview(ids) }
+                            else viewModel.restore(ids, thenArchive = archive) { refreshPreview(ids) }
                         },
                     )
                 }
@@ -424,7 +407,8 @@ fun CleanupRecycleBinScreen(
                         onDismiss = { pendingPurge = null },
                         onConfirm = {
                             pendingPurge = null
-                            if (originals) viewModel.deleteOriginals(listOf(target.id), refreshPreview) else viewModel.purge(listOf(target.id), refreshPreview)
+                            val ids = listOf(target.id)
+                            if (originals) viewModel.deleteOriginals(ids) { refreshPreview(ids) } else viewModel.purge(ids) { refreshPreview(ids) }
                         },
                     )
                 }

@@ -1,16 +1,25 @@
 package com.xjw.qalbum.ui.detail
 
+import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.TestSettings
+import com.xjw.qalbum.appContext
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.md5
+import com.xjw.qalbum.qq.QqSourceRepository
 import com.xjw.qalbum.service.cleanup.ArchiveManager
+import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.demo.DemoMode
+import com.xjw.qalbum.ui.cleanup.RulePreviewViewModel
+import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.sources.QqSourceBrowseViewModel
+import com.xjw.qalbum.ui.sources.SourceBrowseTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -119,6 +128,33 @@ class ImageDetailViewModelTest {
         // 没有文件访问，保存不成，只更新清单
         withContext(Dispatchers.Main) { model.saveCurrent(null, alsoTrash = false) }
         assertEquals(listOf(third.raw, second.img, first.raw), model.await { current.id == second.img }.ids)
+    }
+
+    @Test
+    fun ruleAndChatViewersFollowAllVersionsOfThePicture() = runBlocking {
+        val (first, second) = seed(2)
+        val koin = GlobalContext.get()
+        val archive = ArchiveManager(db, settings, testSettings.scope)
+        val demo = DemoMode(settings, testSettings.scope)
+        val rule = RulePreviewViewModel(
+            CleanupRule.OldPictures.id, db, koin.get(), koin.get(), koin.get(), archive, koin.get(), settings, testSettings.scope, koin.get(), demo,
+        )
+        fun ids(changes: Map<Long, GalleryTimelineItem.Photo?>) = changes.mapValues { it.value?.image?.id }
+        // 归档连同其他版本，都不再列出
+        archive.archive(listOf(first.raw), from = "test")
+        assertEquals(mapOf(first.raw to null, first.img to null), ids(rule.changes(listOf(first.raw))))
+        assertEquals(mapOf(second.raw to second.raw, second.img to second.img), ids(rule.changes(listOf(second.raw))))
+
+        val sources = QqSourceRepository(appContext, db, settings, koin.get(), koin.get(), testSettings.scope, koin.get(), archive)
+        val chat = QqSourceBrowseViewModel(
+            SourceBrowseTarget.All, sources, settings, koin.get(), koin.get(), archive, testSettings.scope, koin.get(), demo,
+        )
+        // 合并显示：代表版本移走后换成剩下的那个，都没有了才去掉
+        db.exec("UPDATE images SET status = 'quarantined' WHERE id = ${second.raw}")
+        assertEquals(mapOf(second.raw to second.img, second.img to second.img), ids(chat.changes(listOf(second.raw))))
+        db.exec("UPDATE images SET status = 'quarantined' WHERE id = ${second.img}")
+        assertEquals(mapOf(second.raw to null, second.img to null), ids(chat.changes(listOf(second.img))))
+        listOf(rule, chat).forEach { it.viewModelScope.cancel() }
     }
 
     @Test

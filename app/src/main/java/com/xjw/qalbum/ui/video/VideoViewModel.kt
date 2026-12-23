@@ -23,6 +23,7 @@ import com.xjw.qalbum.ui.cleanup.launchCleanupOp
 import com.xjw.qalbum.ui.cleanup.withProgress
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.IndexedGrid
@@ -198,6 +199,8 @@ class VideoViewModel(
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 
+    internal fun preview(photo: GalleryTimelineItem.Photo): PreviewSnapshot? = grid.preview(photo)
+
     /** 选中视频的总大小 */
     suspend fun selectionBytes(ids: Collection<Long>): Long =
         ids.distinct().chunked(SQL_CHUNK).flatMap { dao.byIds(it) }.sumOf { it.size }
@@ -207,12 +210,6 @@ class VideoViewModel(
     suspend fun open(video: VideoEntity): ParcelFileDescriptor? = library.open(video.path)
 
     // ---- 操作 ----
-
-    /** 操作后更新看图快照，去掉已删除的 */
-    suspend fun refreshed(videos: List<VideoEntity>): List<VideoEntity> {
-        val left = videos.chunked(SQL_CHUNK).flatMap { page -> dao.byIds(page.map { it.id }) }.mapTo(HashSet()) { it.id }
-        return videos.filter { it.id in left }
-    }
 
     /** 永久删除 */
     fun delete(ids: Collection<Long>, onDone: () -> Unit) {
