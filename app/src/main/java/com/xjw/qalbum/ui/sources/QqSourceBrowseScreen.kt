@@ -197,8 +197,8 @@ fun QqSourceBrowseScreen(
         viewModel.acknowledgeRepositoryMessage()
         scope.launch { snackbar.showSnackbar(text) }
     }
-    // 换内容后旧的选择不再对应当前网格
-    LaunchedEffect(content) { clearSelection() }
+    // 换内容或筛选后旧的选择不再对应当前网格
+    LaunchedEffect(content, filter?.id) { clearSelection() }
     // 看图时压缩了：快照里换成新的大小与压缩状态
     LaunchedEffect(compressor) {
         compressor.changes.collect { ids ->
