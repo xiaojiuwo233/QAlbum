@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -89,7 +88,6 @@ import com.xjw.qalbum.ui.sources.SourceBrowseTarget
 import org.koin.compose.koinInject
 
 /** 应用的导航。NavHost 始终铺满，不随底栏显隐改变内边距；进入二级页、清理子页或多选时隐藏底栏 */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppNavigation() {
     val settings = koinInject<SettingsRepository>()

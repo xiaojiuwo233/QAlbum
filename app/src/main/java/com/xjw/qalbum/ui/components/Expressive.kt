@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.xjw.qalbum.ui.anim.rememberFirstShow
 
 // ---- 分段列表：同组各项间隔 2 dp，首尾用大圆角，按下或选中时圆角变形 ----
 
@@ -128,7 +129,8 @@ fun SegmentedGroup(
         ) {
             scope.entries.forEachIndexed { index, (itemKey, item) ->
                 key(itemKey ?: index) {
-                    val visible = remember { MutableTransitionState(false).apply { targetState = true } }
+                    val first = rememberFirstShow()
+                    val visible = remember { MutableTransitionState(!first).apply { targetState = true } }
                     AnimatedVisibility(
                         visibleState = visible,
                         enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +

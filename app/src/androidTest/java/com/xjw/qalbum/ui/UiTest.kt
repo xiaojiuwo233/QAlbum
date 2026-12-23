@@ -49,6 +49,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -56,12 +57,14 @@ import com.xjw.qalbum.CHATPIC
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.ui.anim.LEAVE_GUARD_MS
 import com.xjw.qalbum.ui.anim.OPEN_GUARD_MS
+import com.xjw.qalbum.ui.anim.StaggeredEntrance
 import com.xjw.qalbum.ui.anim.sharedContainer
 import com.xjw.qalbum.ui.anim.transitionTouches
 import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
 import com.xjw.qalbum.ui.components.PhotoGrid
+import com.xjw.qalbum.ui.components.SegmentedGroup
 import com.xjw.qalbum.ui.components.ZoomableImage
 import com.xjw.qalbum.ui.detail.FollowIds
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
@@ -74,7 +77,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 界面行为：看图手势、换窗口时停在当前图、网格删图后不越界、捏合改列数、转场时的触摸、进度对话框 */
+/** 界面行为：看图手势、换窗口时停在当前图、网格删图后不越界、捏合改列数、转场与入场动画、进度对话框 */
 @RunWith(AndroidJUnit4::class)
 class UiTest {
     @get:Rule val rule = createComposeRule()
@@ -314,6 +317,44 @@ class UiTest {
             val above = rule.onNodeWithTag("above").getUnclippedBoundsInRoot()
             assertEquals(above.bottom.value, rule.onNodeWithTag("entry").getUnclippedBoundsInRoot().top.value, 0.5f)
         }
+    }
+
+    /** 入场动画只在第一次显示时播放：返回后立即就位，之后新增的行照常展开 */
+    @Test
+    fun entrancePlaysOnlyOnTheFirstShow() {
+        val page = mutableStateOf("list")
+        val rows = mutableStateOf(2)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            QAlbumTheme {
+                rememberSaveableStateHolder().SaveableStateProvider(page.value) {
+                    if (page.value == "list") StaggeredEntrance(0, Modifier.testTag("list")) {
+                        SegmentedGroup {
+                            repeat(rows.value) { item(it) { Box(Modifier.fillMaxWidth().height(80.dp).background(Color.Red)) } }
+                        }
+                    }
+                }
+            }
+        }
+        fun height() = rule.onNodeWithTag("list").getUnclippedBoundsInRoot().height.value
+        fun color() = rule.onNodeWithTag("list").captureToImage().toPixelMap().let { it[it.width / 2, 10] }
+        rule.mainClock.advanceTimeBy(100)
+        assertTrue(height() < 160f)
+        rule.mainClock.advanceTimeBy(2_000)
+        assertEquals(162f, height(), 0.5f)
+
+        page.value = "other"
+        rule.mainClock.advanceTimeBy(100)
+        page.value = "list"
+        rule.mainClock.advanceTimeBy(32)
+        assertEquals(162f, height(), 0.5f)
+        assertEquals(Color.Red, color())
+
+        rows.value = 3
+        rule.mainClock.advanceTimeBy(100)
+        assertTrue(height() < 240f)
+        rule.mainClock.advanceTimeBy(2_000)
+        assertEquals(244f, height(), 0.5f)
     }
 
     // ---- 进度对话框 ----

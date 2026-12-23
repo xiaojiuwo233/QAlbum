@@ -72,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -199,6 +200,8 @@ fun CleanupScreen(
     }
     BackHandler(enabled = page.kind != CleanupPage.MAIN) { back() }
 
+    // 从子页返回时恢复状态，不重播入场动画
+    val saved = rememberSaveableStateHolder()
     AnimatedContent(
         targetState = page,
         modifier = Modifier.fillMaxSize(),
@@ -216,13 +219,15 @@ fun CleanupScreen(
     ) { p ->
         when (p.kind) {
             CleanupPage.RULE -> RulePreviewScreen(ruleId = p.ruleId ?: CleanupRule.Thumbnails.id, onBack = back)
-            CleanupPage.TIME -> TimeCleanupScreen(
-                viewModel = viewModel,
-                listState = timeList,
-                barState = timeBar,
-                onBack = back,
-                onOpenRange = { range -> page = CleanupPage(CleanupPage.RULE, range.id, parent = CleanupPage.TIME) },
-            )
+            CleanupPage.TIME -> saved.SaveableStateProvider(p.kind) {
+                TimeCleanupScreen(
+                    viewModel = viewModel,
+                    listState = timeList,
+                    barState = timeBar,
+                    onBack = back,
+                    onOpenRange = { range -> page = CleanupPage(CleanupPage.RULE, range.id, parent = CleanupPage.TIME) },
+                )
+            }
             CleanupPage.BIN -> CleanupRecycleBinScreen(
                 contentPadding = WindowInsets.navigationBars.asPaddingValues(),
                 onBack = back,
@@ -235,18 +240,20 @@ fun CleanupScreen(
                 contentPadding = WindowInsets.navigationBars.asPaddingValues(),
                 onBack = back,
             )
-            else -> CleanupMainScreen(
-                contentPadding = contentPadding,
-                viewModel = viewModel,
-                scrollState = mainScroll,
-                barState = mainBar,
-                onOpenRule = { rule -> page = CleanupPage(CleanupPage.RULE, rule.id) },
-                onOpenTime = { page = CleanupPage(CleanupPage.TIME) },
-                onOpenRecycleBin = { page = CleanupPage(CleanupPage.BIN) },
-                onOpenVideos = { page = CleanupPage(CleanupPage.VIDEO) },
-                onOpenQqCache = { page = CleanupPage(CleanupPage.QQ_CACHE) },
-                onOpenSources = onOpenSources,
-            )
+            else -> saved.SaveableStateProvider(p.kind) {
+                CleanupMainScreen(
+                    contentPadding = contentPadding,
+                    viewModel = viewModel,
+                    scrollState = mainScroll,
+                    barState = mainBar,
+                    onOpenRule = { rule -> page = CleanupPage(CleanupPage.RULE, rule.id) },
+                    onOpenTime = { page = CleanupPage(CleanupPage.TIME) },
+                    onOpenRecycleBin = { page = CleanupPage(CleanupPage.BIN) },
+                    onOpenVideos = { page = CleanupPage(CleanupPage.VIDEO) },
+                    onOpenQqCache = { page = CleanupPage(CleanupPage.QQ_CACHE) },
+                    onOpenSources = onOpenSources,
+                )
+            }
         }
     }
 

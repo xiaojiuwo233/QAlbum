@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -99,7 +98,6 @@ fun Modifier.pressScale(interactionSource: InteractionSource): Modifier {
 // ---- 共享元素 ----
 
 /** 容器变换：入口展开成整页，两边内容各自淡入淡出。没有 scope 时不做动画 */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedContainer(
     key: String,
@@ -135,7 +133,6 @@ fun SharedTransitionScope?.untilScrolled(list: ScrollableState, animatedScope: A
  * 共享元素：缩略图与大图之间变形。只画目标页那一份，按 Crop 填满；边界用不回弹的弹簧，落回格子时不会盖到旁边的图。
  * 没有 scope 时不做动画
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedImage(
     key: String,
@@ -160,7 +157,6 @@ fun Modifier.sharedImage(
  * 共享元素层不受页面淡入淡出影响，所以由 [animatedScope] 控制；只在 NavHost 的转场进行中跟随：
  * 预测性返回取消后，页面自己的状态会一直停在转场中，跟着它栏会一直透明
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.aboveSharedImages(
     sharedScope: SharedTransitionScope?,
