@@ -325,7 +325,8 @@ fun EmptyState(
     message: String? = null,
     action: (@Composable () -> Unit)? = null,
 ) {
-    val entrance = remember { Animatable(0f) }
+    val first = rememberFirstShow()
+    val entrance = remember { Animatable(if (first) 0f else 1f) }
     val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
     LaunchedEffect(Unit) { entrance.animateTo(1f, spec) }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

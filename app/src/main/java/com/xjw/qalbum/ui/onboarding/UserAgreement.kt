@@ -94,7 +94,7 @@ fun AgreementScreen(onBack: () -> Unit) {
         AgreementText(
             Modifier
                 .fillMaxSize()
-                .padding(top = padding.calculateTopPadding())
+                .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(top = 8.dp, bottom = 24.dp)

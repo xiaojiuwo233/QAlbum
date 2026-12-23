@@ -78,6 +78,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.AccessMode
+import com.xjw.qalbum.ui.anim.TransitionPage
 import com.xjw.qalbum.ui.common.openUrl
 import com.xjw.qalbum.ui.components.SegmentedGroup
 import com.xjw.qalbum.ui.components.SegmentedListItem
@@ -136,20 +137,22 @@ fun OnboardingScreen(
                 label = "onboardingPage",
                 modifier = Modifier.weight(1f),
             ) { current ->
-                when (current) {
-                    0 -> WelcomePage(onNext = { page = 1 })
-                    1 -> AgreementPage(
-                        remaining = agreementWait,
-                        read = agreementRead,
-                        onTick = { agreementWait = (agreementWait - 1).coerceAtLeast(0) },
-                        onReadToEnd = { agreementRead = true },
-                        onAgree = {
-                            viewModel.acceptAgreement()
-                            page = 2
-                        },
-                    )
-                    2 -> AccessPage(viewModel, onBack = { page = 1 }, onNext = { page = 3 })
-                    else -> ScanPage(viewModel, onBack = { page = 2 }, onFinish = finish)
+                TransitionPage(current, popped = current > page) {
+                    when (current) {
+                        0 -> WelcomePage(onNext = { page = 1 })
+                        1 -> AgreementPage(
+                            remaining = agreementWait,
+                            read = agreementRead,
+                            onTick = { agreementWait = (agreementWait - 1).coerceAtLeast(0) },
+                            onReadToEnd = { agreementRead = true },
+                            onAgree = {
+                                viewModel.acceptAgreement()
+                                page = 2
+                            },
+                        )
+                        2 -> AccessPage(viewModel, onBack = { page = 1 }, onNext = { page = 3 })
+                        else -> ScanPage(viewModel, onBack = { page = 2 }, onFinish = finish)
+                    }
                 }
             }
         }

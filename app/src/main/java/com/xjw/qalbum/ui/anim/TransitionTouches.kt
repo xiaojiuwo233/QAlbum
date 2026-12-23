@@ -1,8 +1,10 @@
 package com.xjw.qalbum.ui.anim
 
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +23,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 
+/** AnimatedContent 里的一页，触摸见 [transitionTouches] */
+@Composable
+internal fun AnimatedContentScope.TransitionPage(page: Any, popped: Boolean, content: @Composable () -> Unit) {
+    // 看外层的转场：预测性返回取消后，页面自己的状态会一直停在转场中
+    Box(Modifier.transitionTouches(transition.parentTransition ?: transition, page, popped), propagateMinConstraints = true) { content() }
+}
+
 /** 离开的页面过这么久就几乎看不见了 */
 internal const val LEAVE_GUARD_MS = 120
 
@@ -35,7 +44,7 @@ internal const val OPEN_GUARD_MS = 300
  * [popped] 为已经返回，手势还没松开时不算。
  */
 @Composable
-internal fun Modifier.transitionTouches(transition: Transition<*>, page: Any, popped: Boolean): Modifier {
+private fun Modifier.transitionTouches(transition: Transition<*>, page: Any, popped: Boolean): Modifier {
     var opened by rememberSaveable { mutableStateOf(transition.currentState == page) }
     var faded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {

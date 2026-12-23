@@ -198,7 +198,8 @@ fun RulePreviewScreen(
                                 options = rule.options.map { it.value to it.label },
                                 selected = option,
                                 onSelect = { value -> clearSelection(); viewModel.setOption(value) },
-                                showHint = count > 0 && !selecting,
+                                // 选择时也显示：提示消失会让网格上移，按着的图就换了一行
+                                showHint = count > 0,
                                 running = running,
                                 onCancel = viewModel::cancel,
                                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),

@@ -134,7 +134,7 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = topBarPadding.calculateTopPadding())
+                .padding(topBarPadding)
                 .verticalScroll(scroll)
                 .padding(horizontal = 16.dp)
                 .padding(top = 4.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp),

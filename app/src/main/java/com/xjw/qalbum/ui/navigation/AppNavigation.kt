@@ -50,6 +50,7 @@ import androidx.navigation.navArgument
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.analytics.screenName
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.ui.anim.TransitionPage
 import com.xjw.qalbum.ui.anim.aboveSharedImages
 import com.xjw.qalbum.ui.anim.fadeThroughEnter
 import com.xjw.qalbum.ui.anim.fadeThroughExit
@@ -59,7 +60,6 @@ import com.xjw.qalbum.ui.anim.sharedAxisXEnter
 import com.xjw.qalbum.ui.anim.sharedAxisXExit
 import com.xjw.qalbum.ui.anim.sharedAxisXPopEnter
 import com.xjw.qalbum.ui.anim.sharedAxisXPopExit
-import com.xjw.qalbum.ui.anim.transitionTouches
 import com.xjw.qalbum.ui.cleanup.CleanupScreen
 import com.xjw.qalbum.ui.dashboard.DashboardScreen
 import com.xjw.qalbum.ui.detail.ImageDetailScreen
@@ -415,19 +415,15 @@ fun AppNavigation() {
     }
 }
 
-/** 注册一个页面。转场看 NavHost 那一层：预测性返回取消后，页面自己的状态会一直停在转场中 */
+/** 注册一个页面 */
 private fun NavGraphBuilder.page(
     route: String,
     arguments: List<NamedNavArgument> = emptyList(),
     content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
 ) = composable(route, arguments) { entry ->
-    val scope = this
     // 返回后离开的页面降到 CREATED，手势还没松开时不变
     val lifecycle by entry.lifecycle.currentStateAsState()
-    val touches = Modifier.transitionTouches(transition.parentTransition ?: transition, entry, popped = lifecycle == Lifecycle.State.CREATED)
-    Box(modifier = touches, propagateMinConstraints = true) {
-        scope.content(entry)
-    }
+    TransitionPage(entry, popped = lifecycle == Lifecycle.State.CREATED) { content(entry) }
 }
 
 /** 浏览页为 `qq-sources/{kind}/{key}` */

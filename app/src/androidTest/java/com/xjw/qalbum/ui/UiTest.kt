@@ -58,8 +58,8 @@ import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.ui.anim.LEAVE_GUARD_MS
 import com.xjw.qalbum.ui.anim.OPEN_GUARD_MS
 import com.xjw.qalbum.ui.anim.StaggeredEntrance
+import com.xjw.qalbum.ui.anim.TransitionPage
 import com.xjw.qalbum.ui.anim.sharedContainer
-import com.xjw.qalbum.ui.anim.transitionTouches
 import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
@@ -258,7 +258,7 @@ class UiTest {
                 transitionSpec = { ContentTransform(fadeIn(tween(900)), fadeOut(tween(900)), targetContentZIndex = targetState[0].code.toFloat()) },
             ) { shown ->
                 saved.SaveableStateProvider(shown) {
-                    Box(Modifier.transitionTouches(transition, shown, popped = shown > page.value).fillMaxSize().clickable { taps += shown })
+                    TransitionPage(shown, popped = shown > page.value) { Box(Modifier.fillMaxSize().clickable { taps += shown }) }
                 }
             }
         }

@@ -28,8 +28,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,8 +59,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.TopAppBarState
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +84,7 @@ import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.cleanup.rules.RuleAction
 import com.xjw.qalbum.ui.anim.StaggeredEntrance
+import com.xjw.qalbum.ui.anim.TransitionPage
 import com.xjw.qalbum.ui.anim.sharedAxisXEnter
 import com.xjw.qalbum.ui.anim.sharedAxisXExit
 import com.xjw.qalbum.ui.anim.sharedAxisXPopEnter
@@ -113,6 +110,7 @@ private class OneShot {
 
 /** 清理页的子页；[parent] 是返回的位置 */
 private data class CleanupPage(val kind: String, val ruleId: String? = null, val parent: String = MAIN) {
+    val key: String get() = kind + ruleId.orEmpty()
     val depth: Int get() = when {
         kind == MAIN -> 0
         kind == RULE && parent == TIME -> 2
@@ -152,11 +150,12 @@ fun CleanupScreen(
     var page by rememberSaveable(stateSaver = CleanupPage.Saver) { mutableStateOf(CleanupPage(CleanupPage.MAIN)) }
     val slideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    // 滚动位置放在子页之外，返回时停在原处
-    val mainScroll = rememberScrollState()
-    val mainBar = rememberTopAppBarState()
-    val timeList = rememberLazyListState()
-    val timeBar = rememberTopAppBarState()
+    // 上一级的滚动位置等状态留着，返回时停在原处；关掉的子页不留
+    val saved = rememberSaveableStateHolder()
+    val show = { next: CleanupPage ->
+        if (next.depth <= page.depth) saved.removeState(page.key)
+        page = next
+    }
 
     // 回收站操作的结果
     LaunchedEffect(Unit) {
@@ -173,7 +172,7 @@ fun CleanupScreen(
         if (!openRecycleBin) return@LaunchedEffect
         if (page.kind != CleanupPage.BIN) {
             skipTransition.armed = true
-            page = CleanupPage(CleanupPage.BIN)
+            show(CleanupPage(CleanupPage.BIN))
         }
         onRecycleBinOpened()
     }
@@ -192,16 +191,9 @@ fun CleanupScreen(
         )
     }
     DisposableEffect(Unit) { onDispose { onSubPageChange(false) } }
-    val back = {
-        page = when {
-            page.kind == CleanupPage.RULE && page.parent == CleanupPage.TIME -> CleanupPage(CleanupPage.TIME)
-            else -> CleanupPage(CleanupPage.MAIN)
-        }
-    }
+    val back = { show(CleanupPage(page.parent)) }
     BackHandler(enabled = page.kind != CleanupPage.MAIN) { back() }
 
-    // 从子页返回时恢复状态，不重播入场动画
-    val saved = rememberSaveableStateHolder()
     AnimatedContent(
         targetState = page,
         modifier = Modifier.fillMaxSize(),
@@ -214,45 +206,41 @@ fun CleanupScreen(
                 sharedAxisXEnter(slideSpec, fadeSpec) togetherWith sharedAxisXExit(slideSpec, fadeSpec)
             }
         },
-        contentKey = { it.kind + it.ruleId },
+        contentKey = { it.key },
         label = "cleanupPage",
     ) { p ->
-        when (p.kind) {
-            CleanupPage.RULE -> RulePreviewScreen(ruleId = p.ruleId ?: CleanupRule.Thumbnails.id, onBack = back)
-            CleanupPage.TIME -> saved.SaveableStateProvider(p.kind) {
-                TimeCleanupScreen(
-                    viewModel = viewModel,
-                    listState = timeList,
-                    barState = timeBar,
-                    onBack = back,
-                    onOpenRange = { range -> page = CleanupPage(CleanupPage.RULE, range.id, parent = CleanupPage.TIME) },
-                )
-            }
-            CleanupPage.BIN -> CleanupRecycleBinScreen(
-                contentPadding = WindowInsets.navigationBars.asPaddingValues(),
-                onBack = back,
-            )
-            CleanupPage.VIDEO -> VideoScreen(
-                contentPadding = WindowInsets.navigationBars.asPaddingValues(),
-                onBack = back,
-            )
-            CleanupPage.QQ_CACHE -> QqCacheScreen(
-                contentPadding = WindowInsets.navigationBars.asPaddingValues(),
-                onBack = back,
-            )
-            else -> saved.SaveableStateProvider(p.kind) {
-                CleanupMainScreen(
-                    contentPadding = contentPadding,
-                    viewModel = viewModel,
-                    scrollState = mainScroll,
-                    barState = mainBar,
-                    onOpenRule = { rule -> page = CleanupPage(CleanupPage.RULE, rule.id) },
-                    onOpenTime = { page = CleanupPage(CleanupPage.TIME) },
-                    onOpenRecycleBin = { page = CleanupPage(CleanupPage.BIN) },
-                    onOpenVideos = { page = CleanupPage(CleanupPage.VIDEO) },
-                    onOpenQqCache = { page = CleanupPage(CleanupPage.QQ_CACHE) },
-                    onOpenSources = onOpenSources,
-                )
+        saved.SaveableStateProvider(p.key) {
+            TransitionPage(p, popped = p.depth > page.depth) {
+                when (p.kind) {
+                    CleanupPage.RULE -> RulePreviewScreen(ruleId = p.ruleId ?: CleanupRule.Thumbnails.id, onBack = back)
+                    CleanupPage.TIME -> TimeCleanupScreen(
+                        viewModel = viewModel,
+                        onBack = back,
+                        onOpenRange = { range -> show(CleanupPage(CleanupPage.RULE, range.id, parent = CleanupPage.TIME)) },
+                    )
+                    CleanupPage.BIN -> CleanupRecycleBinScreen(
+                        contentPadding = WindowInsets.navigationBars.asPaddingValues(),
+                        onBack = back,
+                    )
+                    CleanupPage.VIDEO -> VideoScreen(
+                        contentPadding = WindowInsets.navigationBars.asPaddingValues(),
+                        onBack = back,
+                    )
+                    CleanupPage.QQ_CACHE -> QqCacheScreen(
+                        contentPadding = WindowInsets.navigationBars.asPaddingValues(),
+                        onBack = back,
+                    )
+                    else -> CleanupMainScreen(
+                        contentPadding = contentPadding,
+                        viewModel = viewModel,
+                        onOpenRule = { rule -> show(CleanupPage(CleanupPage.RULE, rule.id)) },
+                        onOpenTime = { show(CleanupPage(CleanupPage.TIME)) },
+                        onOpenRecycleBin = { show(CleanupPage(CleanupPage.BIN)) },
+                        onOpenVideos = { show(CleanupPage(CleanupPage.VIDEO)) },
+                        onOpenQqCache = { show(CleanupPage(CleanupPage.QQ_CACHE)) },
+                        onOpenSources = onOpenSources,
+                    )
+                }
             }
         }
     }
@@ -266,8 +254,6 @@ fun CleanupScreen(
 private fun CleanupMainScreen(
     contentPadding: PaddingValues,
     viewModel: CleanupViewModel,
-    scrollState: ScrollState,
-    barState: TopAppBarState,
     onOpenRule: (CleanupRule) -> Unit,
     onOpenTime: () -> Unit,
     onOpenRecycleBin: () -> Unit,
@@ -285,7 +271,7 @@ private fun CleanupMainScreen(
     val videoStats by viewModel.videoStats.collectAsState()
     val chatAvailable by viewModel.chatAvailable.collectAsState()
     val quality by viewModel.compressQuality.collectAsState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barState)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -300,8 +286,8 @@ private fun CleanupMainScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = topPadding.calculateTopPadding())
-                .verticalScroll(scrollState)
+                .padding(topPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

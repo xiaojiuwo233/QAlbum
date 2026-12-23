@@ -239,7 +239,7 @@ fun LogScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
             if (ui.entries.isEmpty()) {
                 EmptyState(
                     icon = if (ui.totalCount == 0) Icons.AutoMirrored.Outlined.Article else Icons.Outlined.SearchOff,

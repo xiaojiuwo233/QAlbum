@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqSourceFacet
 import com.xjw.qalbum.domain.model.SourceSort
+import com.xjw.qalbum.ui.anim.rememberFirstShow
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.common.formatRelativeDay
@@ -91,9 +92,10 @@ internal fun SourceAvatar(name: String, key: String, group: Boolean, size: Dp = 
 /** 占用比例条 */
 @Composable
 internal fun ShareBar(fraction: Float) {
-    val progress = remember { Animatable(0f) }
+    val first = rememberFirstShow()
+    val progress = remember { Animatable(if (first) 0f else fraction) }
     val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
-    LaunchedEffect(fraction) { progress.animateTo(fraction.coerceIn(0f, 1f), spec) }
+    LaunchedEffect(fraction) { progress.animateTo(fraction, spec) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
