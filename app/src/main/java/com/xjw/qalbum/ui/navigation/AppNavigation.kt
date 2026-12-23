@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
@@ -130,6 +131,27 @@ fun AppNavigation() {
     val visibleEntries by navController.visibleEntries.collectAsState()
     val imageTransition = sharedTransition && visibleEntries.size > 1 && visibleEntries.any { it.isImage() }
 
+    // 返回键与返回手势用同一套动画，不指定手势的，导航库会把整页缩小且不淡出
+    val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
+        when {
+            // 从看图返回：没有共享元素时图库立即垫底，避免黑屏
+            initialState.isImage() -> if (sharedTransition) fadeIn(fadeSpec) else EnterTransition.None
+            targetState.isImage() -> if (sharedTransition) fadeIn(fadeSpec) else imageDetailEnter(fadeSpec, scaleSpec)
+            isContainerTransition() -> fadeIn(fadeSpec)
+            involvesSecondary() -> sharedAxisXPopEnter(slideSpec, fadeSpec)
+            else -> fadeThroughEnter()
+        }
+    }
+    val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
+        when {
+            initialState.isImage() -> if (sharedTransition) fadeOut(fadeSpec) else imageDetailExit(fadeSpec, scaleSpec)
+            targetState.isImage() -> fadeOut(fadeSpec)
+            isContainerTransition() -> fadeOut(fadeSpec)
+            involvesSecondary() -> sharedAxisXPopExit(slideSpec, fadeSpec)
+            else -> fadeThroughExit()
+        }
+    }
+
     SharedTransitionLayout {
         Box(Modifier.fillMaxSize()) {
             NavHost(
@@ -153,25 +175,10 @@ fun AppNavigation() {
                         else -> fadeThroughExit()
                     }
                 },
-                popEnterTransition = {
-                    when {
-                        // 从看图返回：没有共享元素时图库立即垫底，避免黑屏
-                        initialState.isImage() -> if (sharedTransition) fadeIn(fadeSpec) else EnterTransition.None
-                        targetState.isImage() -> if (sharedTransition) fadeIn(fadeSpec) else imageDetailEnter(fadeSpec, scaleSpec)
-                        isContainerTransition() -> fadeIn(fadeSpec)
-                        involvesSecondary() -> sharedAxisXPopEnter(slideSpec, fadeSpec)
-                        else -> fadeThroughEnter()
-                    }
-                },
-                popExitTransition = {
-                    when {
-                        initialState.isImage() -> if (sharedTransition) fadeOut(fadeSpec) else imageDetailExit(fadeSpec, scaleSpec)
-                        targetState.isImage() -> fadeOut(fadeSpec)
-                        isContainerTransition() -> fadeOut(fadeSpec)
-                        involvesSecondary() -> sharedAxisXPopExit(slideSpec, fadeSpec)
-                        else -> fadeThroughExit()
-                    }
-                },
+                popEnterTransition = popEnter,
+                popExitTransition = popExit,
+                predictivePopEnterTransition = { popEnter() },
+                predictivePopExitTransition = { popExit() },
             ) {
                 page(ONBOARDING_ROUTE) {
                     OnboardingScreen(
