@@ -24,7 +24,7 @@ data class QqSourceAccountEntity(
         onDelete = ForeignKey.CASCADE,
     )],
     indices = [
-        Index("account_key"), Index("conversation_key"), Index("sender_key"),
+        Index("conversation_key"), Index("sender_key"),
         // 按家族键找一张图的消息，顺带带上清理规则要看的图片类型、会话类型与消息时间：规则只读这个索引，
         // 不用把热门表情的几千条消息逐条读出来（v29 起；这几列读取时写一次，之后不变）
         Index(value = ["family", "pic_type", "pic_sub_type", "chat_type", "message_time"]),
@@ -93,7 +93,6 @@ data class QqOriginPathEntity(
         ForeignKey(entity = ImageEntity::class, parentColumns = ["id"], childColumns = ["image_id"], onDelete = ForeignKey.CASCADE),
         ForeignKey(entity = QqOriginEntity::class, parentColumns = ["id"], childColumns = ["origin_id"], onDelete = ForeignKey.CASCADE),
     ],
-    indices = [Index("origin_id")],
 )
 data class ImageQqOriginEntity(
     @ColumnInfo(name = "image_id") val imageId: Long,

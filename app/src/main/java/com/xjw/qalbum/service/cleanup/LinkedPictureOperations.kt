@@ -486,9 +486,8 @@ internal class LinkedPictureOperations(
         return db.withTransaction {
         val now=System.currentTimeMillis()
         val drafts=usable.flatMap { group->group.assets.filter { it.id==null } }.map { asset ->
-            ImageEntity(path=asset.path,filename=asset.path.substringAfterLast('/'),parentDir=asset.path.substringBeforeLast('/'),sourceType=asset.sourceType,
-                cacheKey=asset.path.substringAfterLast('/').removePrefix("Cache_"),variantGroup=QqCachePaths.familyKey(asset.path),
-                variantBytes=asset.size,size=asset.size,mtime=asset.mtime,firstSeen=now,lastSeen=now,
+            ImageEntity(path=asset.path,sourceType=asset.sourceType,variantGroup=QqCachePaths.familyKey(asset.path),
+                size=asset.size,mtime=asset.mtime,firstSeen=now,lastSeen=now,
                 mime=types.getValue(asset.path).mime,width=0,height=0,isAnimated=types.getValue(asset.path).isAnimated,
                 status=if(asset.sourceType=="chatthumb")"thumbnail_trash" else "active")
         }

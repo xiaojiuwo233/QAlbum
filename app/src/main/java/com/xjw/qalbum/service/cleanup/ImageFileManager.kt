@@ -74,7 +74,7 @@ class ImageFileManager(
                 subdir?.let { SettingsRepository.sanitizeExportSubdir(it) }?.let { append("/").append(it) }
             }
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, image.filename.ifBlank { "qalbum_${image.id}.jpg" })
+                put(MediaStore.Images.Media.DISPLAY_NAME, image.filename)
                 put(MediaStore.Images.Media.MIME_TYPE, image.mime.ifBlank { "image/jpeg" })
                 // chatpic 缓存图普遍无 EXIF，不写 DATE_TAKEN 则批量导出的老照片在系统相册
                 // 全部堆在导出当天；mtime 是 app 内唯一时间源，透传给相册排序
@@ -117,9 +117,8 @@ class ImageFileManager(
 
         try {
             tempDirMutex.withLock {
-                val safeName = image.filename.ifBlank { "qalbum_${image.id}.jpg" }
                 val dir = tempDir(EXTERNAL_VIEW_DIR)
-                val dest = File(dir, "${image.id}_$safeName")
+                val dest = File(dir, "${image.id}_${image.filename}")
                 cleanStaleTempFiles(dir, keep = dest)
                 provider.readFile(image.path).use { input ->
                     dest.outputStream().use { output -> input.copyTo(output) }

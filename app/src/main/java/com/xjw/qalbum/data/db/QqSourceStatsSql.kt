@@ -300,8 +300,6 @@ object QqSourceStatsSql {
     /** 群名片按来源行号分段汇总时每段的行数 */
     const val MEMBER_ROWS = 20_000L
 
-    private fun SupportSQLiteDatabase.long(sql: String): Long = query(sql).use { c -> c.moveToFirst(); c.getLong(0) }
-
     private const val NEW_CONTEXTS = """INSERT OR IGNORE INTO temp.qq_new_contexts SELECT l.image_id, cf.id, sf.id
         FROM image_qq_origins l
         CROSS JOIN qq_origins o ON o.id = l.origin_id

@@ -76,13 +76,11 @@ abstract class AppDatabase : RoomDatabase() {
         const val DB_NAME = "qalbum.db"
 
         /** 当前数据库版本（启动时据此判断要不要显示升级进度） */
-        const val VERSION = 31
+        const val VERSION = 32
 
         /**
-         * v28 → v29：只换一个索引。来源表按家族键的索引带上图片类型、会话类型与消息时间：按聊天内容判断的清理规则
-         * （动图和表情包、群聊旧图、原图瘦身）看一张图的消息时只读这个索引。以前要把图片关联的消息逐条读出来，表情包多的
-         * 库上一张热门表情就关联几千条，一次统计要读几百万页，清理页一直「统计中」。
-         * 建索引要把来源表读一遍并排序（每条来源临时占几十字节内存），一两百万条来源在手机上约几十秒。
+         * v28 → v29：来源表按家族键的索引带上图片类型、会话类型与消息时间，按聊天内容判断的规则只读这个索引。
+         * 建索引在内存里排序，一两百万条来源在手机上约几十秒。
          */
         val MIGRATION_28_29 = object : Migration(28, 29) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -96,37 +94,64 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
-         * v29 → v30：只换索引。图库翻页原来没有合用的索引，每翻一页都要把全部图片读出来重排；换成两个按显示顺序排好的，
-         * 翻到哪里都只读索引里的一小段。单列的时间、大小、整组大小三个索引没有查询用得上，删掉。
-         * 建索引在内存里排序，五十万张在模拟器上约一秒。
+         * v29、v30、v31 → v32：图片表去掉能由路径算出的三列，换成翻页与统计各自合用的索引；来源表去掉没有查询用的两个索引。
+         * v30、v31 没有发布过，与 v29 只有图片表的索引不同，都在这里重建。
          */
-        val MIGRATION_29_30 = object : Migration(29, 30) {
+        private fun rebuildImages(from: Int) = object : Migration(from, 32) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                DatabaseUpgrade.report("整理图库索引")
-                listOf("mtime", "size", "variant_bytes").forEach { db.execSQL("DROP INDEX IF EXISTS `index_images_$it`") }
-                listOf("mtime", "variant_bytes").forEach {
-                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_images_variant_hidden_status_$it` ON `images` (`variant_hidden`, `status`, `$it`)")
+                // 删掉的页不清零、先不搬动，不然要多写几倍
+                val secureDelete = db.long("PRAGMA secure_delete")
+                db.long("PRAGMA secure_delete = 0")
+                db.long("PRAGMA auto_vacuum = 2")
+                db.names("trigger").forEach { db.execSQL("DROP TRIGGER `$it`") }
+                db.names("index", "AND tbl_name = 'images' AND sql IS NOT NULL").forEach { db.execSQL("DROP INDEX `$it`") }
+                db.execSQL("DROP INDEX IF EXISTS `index_qq_origins_account_key`")
+                db.execSQL("DROP INDEX IF EXISTS `index_image_qq_origins_origin_id`")
+
+                db.execSQL(
+                    "CREATE TABLE `images_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `path` TEXT NOT NULL, `source_type` TEXT NOT NULL, " +
+                        "`size` INTEGER NOT NULL, `variant_group` INTEGER, `variant_hidden` INTEGER NOT NULL DEFAULT 0, `variant_count` INTEGER NOT NULL DEFAULT 0, " +
+                        "`variant_bytes` INTEGER NOT NULL DEFAULT 0, `mtime` INTEGER NOT NULL, `date_bucket` INTEGER NOT NULL DEFAULT 0, " +
+                        "`first_seen` INTEGER NOT NULL, `last_seen` INTEGER NOT NULL, `mime` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, " +
+                        "`is_animated` INTEGER NOT NULL, `status` TEXT NOT NULL, `is_protected` INTEGER NOT NULL, `optimized` INTEGER NOT NULL DEFAULT 0, `deleted_at` INTEGER)",
+                )
+                // 路径索引边搬边建：搬完再建要把全部路径放进内存排序
+                db.execSQL("CREATE UNIQUE INDEX `index_images_path` ON `images_new` (`path`)")
+                val columns = "id, path, source_type, size, variant_group, variant_hidden, variant_count, variant_bytes, mtime, date_bucket, first_seen, " +
+                    "last_seen, mime, width, height, is_animated, status, is_protected, optimized, deleted_at"
+                val last = db.long("SELECT MAX(id) FROM images")
+                for (after in 0 until last step COPY_ROWS) {
+                    DatabaseUpgrade.report("精简图片索引", after, last)
+                    db.execSQL("INSERT INTO images_new($columns) SELECT $columns FROM images WHERE id > $after AND id <= ${after + COPY_ROWS}")
                 }
+                DatabaseUpgrade.report("建立图片索引")
+                db.execSQL("DROP TABLE images")
+                db.execSQL("ALTER TABLE images_new RENAME TO images")
+                for (key in listOf("variant_group", "status")) db.execSQL("CREATE INDEX `index_images_$key` ON `images` (`$key`)")
+                for (key in listOf("mtime", "variant_bytes")) {
+                    db.execSQL("CREATE INDEX `index_images_variant_hidden_status_$key` ON `images` (`variant_hidden`, `status`, `$key`)")
+                }
+                db.execSQL(
+                    "CREATE INDEX `index_images_stats` ON `images` (`status`, `source_type`, `mtime`, " +
+                        "`variant_hidden`, `is_protected`, `date_bucket`, `size`, `variant_bytes`, `deleted_at`)",
+                )
+                createTriggers(db)
+                // 1.0 之前移入回收站的记录没有组号：各自成一组，照样能看到、恢复和到期清理
+                db.execSQL("UPDATE quarantine SET group_id = 'single-' || id WHERE group_id IS NULL")
+
+                // 空页随这次提交还给系统；太多时要写很久，留给「精简数据库」
+                if (db.long("PRAGMA freelist_count") <= MAX_FREE_PAGES) db.long("PRAGMA auto_vacuum = 1")
+                db.long("PRAGMA secure_delete = $secureDelete")
             }
         }
 
-        /**
-         * v30 → v31：两个统计用的索引合成一个，带上大小、归档标记与删除时间：首页与清理页的张数、占用只读索引。
-         * 以前要把每张图从表里取出来加大小，五十万张的库首页刷新一次要读几十万页。
-         */
-        val MIGRATION_30_31 = object : Migration(30, 31) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                DatabaseUpgrade.report("整理统计索引")
-                db.execSQL("DROP INDEX IF EXISTS `index_images_status_source_type_date_bucket_is_protected_variant_hidden`")
-                db.execSQL("DROP INDEX IF EXISTS `index_images_status_source_type_mtime_variant_hidden`")
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_images_stats` ON `images` (`status`, `source_type`, `mtime`, " +
-                        "`variant_hidden`, `is_protected`, `date_bucket`, `size`, `variant_bytes`, `deleted_at`)",
-                )
-                // 1.0 之前移入回收站的记录没有组号：各自成一组，照样能看到、恢复和到期清理
-                db.execSQL("UPDATE quarantine SET group_id = 'single-' || id WHERE group_id IS NULL")
-            }
-        }
+        private const val COPY_ROWS = 50_000L
+
+        /** 512 MB */
+        private const val MAX_FREE_PAGES = 128 * 1024
+
+        private fun SupportSQLiteDatabase.names(type: String, where: String = ""): List<String> =
+            query("SELECT name FROM sqlite_master WHERE type = '$type' $where").use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
         /**
          * 关联触发器：图片入库、改路径（恢复）、改家族键（发送图片缓存并进原图那一家等）时，关联到家族键相同的消息
@@ -150,13 +175,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        /** 新建数据库时补上 Room 不负责的触发器（升级路径由各 Migration 建立同一套） */
+        /** Room 不负责的触发器：新建数据库时与重建图片表后建上 */
+        private fun createTriggers(db: SupportSQLiteDatabase) {
+            createQqSourceLinkTriggers(db)
+            QqSourceStatsSql.createTriggers(db)
+            ImageVariantSql.createTriggers(db)
+        }
+
         val creationCallback = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
-                createQqSourceLinkTriggers(db)
                 db.execSQL(QqSourceStatsSql.ENSURE_CACHE_ROW)
-                QqSourceStatsSql.createTriggers(db)
-                ImageVariantSql.createTriggers(db)
+                createTriggers(db)
             }
 
             /** 写入都走这个连接：默认的 2 MB 缓存在成批写入时不够，改过的页要反复写出去再读回来 */
@@ -164,7 +193,7 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /** 全部迁移，按版本顺序。公开版从 v28 起，更早的不再支持升级 */
-        fun allMigrations(): List<Migration> = listOf(MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31)
+        fun allMigrations(): List<Migration> = listOf(MIGRATION_28_29) + (29..31).map(::rebuildImages)
 
         /** 每个迁移开始时报告升级到哪一版（升级弹窗里显示），具体步骤由迁移自己细报 */
         private fun reporting(migration: Migration): Migration = object : Migration(migration.startVersion, migration.endVersion) {

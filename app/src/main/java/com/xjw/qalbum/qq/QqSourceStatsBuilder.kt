@@ -6,6 +6,7 @@ import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.QqSourceStatsSql
 import com.xjw.qalbum.data.db.QqSourceStatsSql.FacetKind
 import com.xjw.qalbum.data.db.dao.QqReadBaseline
+import com.xjw.qalbum.data.db.long
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -107,8 +108,6 @@ internal class QqSourceStatsBuilder(
         QqSourceStatsSql.applyNew(db.openHelper.writableDatabase, baseline.origins, baseline.links, renamed)
         true
     }
-
-    private fun androidx.sqlite.db.SupportSQLiteDatabase.long(sql: String): Long = query(sql).use { c -> c.moveToFirst(); c.getLong(0) }
 
     private fun fraction(done: Long, total: Long): Float = if (total <= 0) 1f else (done.toFloat() / total).coerceIn(0f, 1f)
 

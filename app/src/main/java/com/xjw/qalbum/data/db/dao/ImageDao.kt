@@ -165,10 +165,7 @@ interface ImageDao {
      */
     @Query("""
         UPDATE images
-        SET filename = :filename,
-            parent_dir = :parentDir,
-            source_type = :sourceType,
-            cache_key = :cacheKey,
+        SET source_type = :sourceType,
             size = :size,
             mtime = :mtime,
             date_bucket = CAST(strftime('%Y', :mtime / 1000, 'unixepoch', 'localtime') AS INTEGER) * 1000
@@ -189,10 +186,7 @@ interface ImageDao {
     """)
     suspend fun updateFromScanByPath(
         path: String,
-        filename: String,
-        parentDir: String,
         sourceType: String,
-        cacheKey: String,
         size: Long,
         mtime: Long,
         lastSeen: Long,
@@ -218,10 +212,7 @@ interface ImageDao {
         images.forEach { image ->
             updateFromScanByPath(
                 path = image.path,
-                filename = image.filename,
-                parentDir = image.parentDir,
                 sourceType = image.sourceType,
-                cacheKey = image.cacheKey,
                 size = image.size,
                 mtime = image.mtime,
                 lastSeen = image.lastSeen,

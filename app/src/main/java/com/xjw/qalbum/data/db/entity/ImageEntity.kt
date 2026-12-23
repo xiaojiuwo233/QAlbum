@@ -10,7 +10,6 @@ import com.xjw.qalbum.domain.model.dayKey
  * 图片表 —— QAlbum 的核心实体。只记录扫描能直接拿到的文件信息，不做任何内容分析。
  *
  * 设计要点：
- * - `cache_key`：从 `Cache_{hash}` 文件名中提取的 hash 部分。
  * - `variant_group`：图片家族键——同一张 QQ 图片的 chatimg / chatraw / chatthumb 由文件名 CRC 推出同一个键
  *   （见 QqCachePaths.familyKey）；`variant_hidden` / `variant_count` / `variant_bytes` 由触发器维护：
  *   图库合并显示时只露出家族中最大的那张，它带上家族的版本数与总大小。
@@ -49,17 +48,14 @@ data class ImageEntity(
 
     // --- 文件基础信息 ---
     @ColumnInfo(name = "path") val path: String,
-    @ColumnInfo(name = "filename") val filename: String,
-    @ColumnInfo(name = "parent_dir") val parentDir: String,
     @ColumnInfo(name = "source_type") val sourceType: String,
-    @ColumnInfo(name = "cache_key") val cacheKey: String,
+    @ColumnInfo(name = "size") val size: Long,
     @ColumnInfo(name = "variant_group") val variantGroup: Long? = null,
     // 家族里的其他版本（图库合并显示时隐藏）；仅 active 的非缩略图可能为真
     @ColumnInfo(name = "variant_hidden", defaultValue = "0") val variantHidden: Boolean = false,
     // 家族代表图（最大的那张）记录家族现存版本数（≥2 才记），其余为 0；variant_bytes 见类注释
     @ColumnInfo(name = "variant_count", defaultValue = "0") val variantCount: Int = 0,
-    @ColumnInfo(name = "variant_bytes", defaultValue = "0") val variantBytes: Long = 0,
-    @ColumnInfo(name = "size") val size: Long,
+    @ColumnInfo(name = "variant_bytes", defaultValue = "0") val variantBytes: Long = size,
     @ColumnInfo(name = "mtime") val mtime: Long,
     // 本地日分桶键（year*1000 + dayOfYear，与 strftime('%Y'/'%j', 'localtime') 同口径）：
     // 入库/扫描更新时预计算，分桶聚合走覆盖索引整列 GROUP BY，免逐行 strftime。
@@ -84,4 +80,6 @@ data class ImageEntity(
     // 永久删除时间戳：仅永久删除路径标记 deleted 时写入，用于首页「今日已清理」统计；
     // 功能上线前已删的历史行为 NULL，天然被任何「今日」窗口排除。
     @ColumnInfo(name = "deleted_at") val deletedAt: Long? = null,
-)
+) {
+    val filename: String get() = path.substringAfterLast('/')
+}

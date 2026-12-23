@@ -45,12 +45,12 @@ internal object BulkDeletes {
         db.withTransaction { sql.long("PRAGMA auto_vacuum = $FULL") }
     }
 
-    private fun SupportSQLiteDatabase.long(statement: String): Long =
-        query(statement).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
-
     private const val FULL = 1L
     private const val INCREMENTAL = 2L
 
     /** 空页少于这么多（16 MB）时切回自动回收不会卡 */
     private const val STEP_PAGES = 4_096
 }
+
+/** 只查一个数（也用来设 PRAGMA）；没有结果或为 NULL 时是 0 */
+internal fun SupportSQLiteDatabase.long(sql: String): Long = query(sql).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }

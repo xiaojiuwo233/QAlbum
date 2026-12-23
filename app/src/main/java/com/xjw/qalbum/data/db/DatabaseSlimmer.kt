@@ -1,7 +1,6 @@
 package com.xjw.qalbum.data.db
 
 import android.content.Context
-import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -51,7 +50,4 @@ class DatabaseSlimmer(private val context: Context, private val db: AppDatabase,
         Timber.i("Database slimmed: %d -> %d bytes", before, after)
         (before - after).coerceAtLeast(0)
     }
-
-    private fun SupportSQLiteDatabase.long(statement: String): Long =
-        query(statement).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
 }

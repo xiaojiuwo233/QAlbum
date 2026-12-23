@@ -274,10 +274,7 @@ class VideoViewModel(
 internal fun VideoEntity.asImage(): ImageEntity = ImageEntity(
     id = id,
     path = path,
-    filename = filename,
-    parentDir = path.substringBeforeLast('/'),
     sourceType = "video",
-    cacheKey = "",
     size = size,
     mtime = mtime,
     dateBucket = dateBucket,

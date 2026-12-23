@@ -343,20 +343,15 @@ class ScanPipeline(
         )
     }
 
-    /** 路径结构：…/{source_type}/{三字符}/{filename} */
+    /** 路径结构：…/{source_type}/{三字符}/{文件名} */
     private fun buildEntity(file: FileInfo, type: MagicBytesDetector.ImageType, width: Int, height: Int, now: Long): ImageEntity {
         val pathParts = file.path.split('/')
         val sourceType = pathParts.getOrNull(pathParts.size - 3) ?: "unknown"
         return ImageEntity(
             path = file.path,
-            filename = file.name,
-            parentDir = pathParts.getOrNull(pathParts.size - 2) ?: "unknown",
             sourceType = sourceType,
-            cacheKey = file.name.removePrefix("Cache_"),
             // 同一张图的原图、预览图、缩略图共用家族键，入库时由触发器归到一起
             variantGroup = QqCachePaths.familyKey(file.path),
-            // 先按自身大小，属于家族的由触发器改成整组合计
-            variantBytes = file.size,
             size = file.size,
             mtime = file.lastModified,
             firstSeen = now,

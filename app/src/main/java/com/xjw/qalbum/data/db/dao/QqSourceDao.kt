@@ -413,17 +413,18 @@ interface QqSourceDao {
     }
 
     /**
-     * 发送图片缓存的候选：[senders]（各账号自己）发的消息关联的 chatraw，配上修改时间比它早 [after] 毫秒到晚 [before] 毫秒内、
+     * 发送图片缓存的候选：[senders]（各账号自己）发的图的 chatraw，配上修改时间比它早 [after] 毫秒到晚 [before] 毫秒内、
      * 还没核对过（或文件变了）、也没关联任何消息的 chatimg（按消息 MD5 命名、QQ 显示用的都关联得上）。
      * 从自己发的消息出发，花费只随自己发的图涨；从 chatimg 出发要把时间挨着的每张原图的全部消息翻一遍，
      * 表情包多、成批下载的大号上一张热门表情就关联几千条消息，手机上要十几分钟。
      */
-    @Query("""WITH raws(id) AS (SELECT DISTINCT l.image_id FROM qq_origins o INDEXED BY index_qq_origins_sender_key
-            CROSS JOIN image_qq_origins l INDEXED BY index_image_qq_origins_origin_id ON l.origin_id = o.id
-            WHERE o.sender_key IN (:senders))
+    @Query("""WITH sent(family) AS (
+            SELECT o.family FROM qq_origins o INDEXED BY index_qq_origins_sender_key WHERE o.sender_key IN (:senders)
+            UNION SELECT f.family FROM qq_origins o INDEXED BY index_qq_origins_sender_key
+                CROSS JOIN qq_origin_families f ON f.origin_id = o.id WHERE o.sender_key IN (:senders))
         SELECT c.id AS previewId, c.path AS previewPath, c.size AS previewSize, c.width AS previewWidth,
         c.height AS previewHeight, c.mtime AS previewTime, r.path AS rawPath, r.width AS rawWidth, r.height AS rawHeight, r.mtime AS rawTime
-        FROM raws CROSS JOIN images r ON r.id = raws.id
+        FROM sent CROSS JOIN images r ON r.variant_group = sent.family
         CROSS JOIN images c INDEXED BY index_images_stats
             ON c.status IN ('active', 'archived') AND c.source_type = 'chatimg' AND c.mtime BETWEEN r.mtime - :after AND r.mtime + :before
         WHERE r.source_type = 'chatraw' AND r.status IN ('active', 'archived')

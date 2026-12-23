@@ -40,8 +40,10 @@ object ImageVariantSql {
     private const val VISIBLE = "'active', 'thumbnail_trash'"
 
     fun createTriggers(db: SupportSQLiteDatabase) {
+        // 家族里的第一张不用算：入库时就按自身大小写好了
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_variants_insert
-            AFTER INSERT ON images WHEN NEW.variant_group IS NOT NULL
+            AFTER INSERT ON images
+            WHEN EXISTS (SELECT 1 FROM images WHERE variant_group = NEW.variant_group AND id <> NEW.id)
             BEGIN ${recomputeFamily("NEW.variant_group")} END""")
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_variants_update
             AFTER UPDATE OF status, size, source_type ON images
@@ -52,10 +54,7 @@ object ImageVariantSql {
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_variants_delete
             AFTER DELETE ON images WHEN OLD.variant_group IS NOT NULL
             BEGIN ${recomputeFamily("OLD.variant_group")} END""")
-        // 不属于任何家族的图：合并显示时的大小就是自身大小（入库时通常已写好，触发器兜底）
-        db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_plain_bytes_insert
-            AFTER INSERT ON images WHEN NEW.variant_group IS NULL AND NEW.variant_bytes IS NOT NEW.size
-            BEGIN UPDATE images SET variant_bytes = NEW.size WHERE id = NEW.id; END""")
+        // 不属于任何家族的图：合并显示时的大小就是自身大小
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_plain_bytes_update
             AFTER UPDATE OF size ON images WHEN NEW.variant_group IS NULL AND NEW.variant_bytes IS NOT NEW.size
             BEGIN UPDATE images SET variant_bytes = NEW.size WHERE id = NEW.id; END""")

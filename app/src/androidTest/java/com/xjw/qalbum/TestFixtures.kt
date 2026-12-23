@@ -42,7 +42,7 @@ fun md5(n: Int): String = "%032x".format(n)
 /** 一张图在 chatimg、chatraw、chatthumb、chatthumb（_hd）下的缓存路径 */
 fun familyPaths(md5: String, root: String = CHATPIC): List<String> = QqCachePaths.relativePaths(md5).map { "$root/$it" }
 
-/** 一行图片记录：文件名、目录与家族键按路径推出，缩略图默认是 thumbnail_trash，首次与最近见到的时间同修改时间 */
+/** 一行图片记录：家族键按路径推出，缩略图默认是 thumbnail_trash，首次与最近见到的时间同修改时间 */
 fun imageRow(
     path: String,
     sourceType: String,
@@ -57,8 +57,7 @@ fun imageRow(
     optimized: Int = 0,
     variantGroup: Long? = QqCachePaths.familyKey(path),
 ) = ImageEntity(
-    path = path, filename = path.substringAfterLast('/'), parentDir = path.substringBeforeLast('/'), sourceType = sourceType,
-    cacheKey = path.substringAfterLast('/').removePrefix("Cache_"), variantGroup = variantGroup, size = size, mtime = mtime,
+    path = path, sourceType = sourceType, variantGroup = variantGroup, size = size, mtime = mtime,
     firstSeen = mtime, lastSeen = mtime, mime = mime, width = width, height = height, isAnimated = animated, status = status,
     isArchived = archived, optimized = optimized,
 )
