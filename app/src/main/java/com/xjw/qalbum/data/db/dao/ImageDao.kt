@@ -119,7 +119,7 @@ interface ImageDao {
         FROM images
         WHERE path >= :low AND path < :high
     """)
-    suspend fun listScanRowsInPathRange(low: String, high: String): List<ScanRow>
+    fun listScanRowsInPathRange(low: String, high: String): List<ScanRow>
 
     data class ScanRow(
         val id: Long,

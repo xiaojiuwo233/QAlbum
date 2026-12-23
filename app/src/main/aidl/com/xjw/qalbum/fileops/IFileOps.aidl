@@ -5,8 +5,7 @@
 //   - Shizuku：UserService（uid 2000，与现有 shell 命令同权限）
 //
 // 设计约束：
-//   - 单次 binder 事务 < 1MB，所以列举接口都带 offset/limit 分页；
-//     返回值用紧凑的打包字符串（相对名而非绝对路径），由客户端拼回完整路径。
+//   - 单次 binder 事务 < 1MB：可能很长的结果写进调用方给的管道，或者带 offset/limit 分页。
 //   - 文件头批量读取用「4 字节长度 + 负载」的拼接 byte[]（HeaderBatchCodec），
 //     避免 List<byte[]> 不被 AIDL 支持的问题。
 package com.xjw.qalbum.fileops;
@@ -15,15 +14,8 @@ interface IFileOps {
     // Shizuku UserService 约定的销毁事务号（Shizuku 服务端通过它通知退出进程）
     void destroy() = 16777114;
 
-    // 列出 root 直接子目录。每项 "mtimeMs|name"。
-    // 分页基于排序后的目录项，结果末尾追加 "+" 表示还有下一页。
-    // 同一目录从 offset==0 起的连续翻页基于服务端同一份快照（目录并发增删
-    // 不会造成窗口漂移导致的漏项/重项），换目录或重新从 0 翻页即刷新快照。
-    // 路径不存在返回空数组；拒绝访问与读取失败返回单项 "!errno|errno|path"，客户端必须中止本轮目录处理。
-    String[] listSubdirs(String root, int offset, int limit) = 1;
-
-    // 列出 dir 下深度 1 的普通文件。每项 "size|mtimeMs|name"，分页约定同上。
-    String[] listFiles(String dir, int offset, int limit) = 2;
+    // 扫描用：并行列出 dirs 各自的子目录（directories 为真）或普通文件，按 dirs 的顺序写进 output，格式见 DirListingCodec。
+    void listDirs(in String[] dirs, boolean directories, in ParcelFileDescriptor output) = 1;
 
     // 批量读取每个文件的前 n 字节。返回 HeaderBatchCodec 打包格式：
     // 每项 = 4 字节大端长度（-1 表示不可读）+ 实际字节。
@@ -52,8 +44,9 @@ interface IFileOps {
     boolean[] moveFilesChecked(in String[] sources, in String[] targets, in String[] stamps) = 10;
     boolean[] deleteFilesChecked(in String[] paths, in String[] stamps) = 11;
 
-    // 批量读图片宽高：只解析文件头（不解码），每个路径两个 int（宽、高），读不到为 0。
-    int[] readImageInfo(in String[] paths) = 12;
+    // 扫描用：并行认图片，只读文件头、不解码。每个路径三个 int：格式（MagicBytesDetector.ImageType 的序号，
+    // -1 不是图片，-2 读不了）、宽、高（读不到为 0）。
+    int[] probeImages(in String[] paths) = 12;
     // 原图压缩替换：核对 target 的 stamp → backup 非空时先把原图独占复制过去（不覆盖已有文件）
     // → content 写成同目录临时文件并把修改时间设为 mtimeMs → 再核对一次 → 原子改名替换 target。
     // 返回 0 成功；1 状态已变化；2 路径不允许；3 读写失败。
@@ -81,7 +74,8 @@ interface IFileOps {
     long[] clearQqCache(in String[] paths) = 21;
 
     // 视频页：递归列出 root 下的普通文件（不跟随符号链接，跳过 . 开头的项）。每项 "size|mtimeMs|相对路径"，
-    // 分页与快照约定同 listFiles。有目录读不了时多一项 "!errno||root"：名单不全，没列到的不能当成已删除。
+    // 按路径排序后分页，末尾追加 "+" 表示还有下一页；从 offset 0 起的连续翻页基于同一份快照。
+    // 有目录读不了时多一项 "!errno||root"：名单不全，没列到的不能当成已删除。
     String[] walkFiles(String root, int offset, int limit) = 22;
 
     // 删除规划：每个 (dirs[i], prefixes[i]) 列出目录里以前缀开头的文件，每项 "i|名字|状态"（状态同 statFiles）；

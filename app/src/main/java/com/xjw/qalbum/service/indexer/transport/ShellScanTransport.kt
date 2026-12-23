@@ -2,8 +2,7 @@ package com.xjw.qalbum.service.indexer.transport
 
 import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.domain.model.FileInfo
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import com.xjw.qalbum.service.indexer.MagicBytesDetector
 import kotlinx.coroutines.flow.toList
 
 /**
@@ -31,22 +30,21 @@ class ShellScanTransport(
         return shell.stream(cmd).toList().mapNotNull { parseDirLine(it) }
     }
 
-    override fun listFiles(dirs: List<String>): Flow<DirListing> = flow {
-        for (chunk in dirs.chunked(FIND_DIRS_PER_CMD)) {
-            val args = chunk.joinToString(" ") { "'${it.escapeShellArg()}'" }
-            val cmd = "find $args -mindepth 1 -maxdepth 1 -type f " +
-                "-exec stat -c '%s|%Y|%n' {} + 2>/dev/null"
-            val byDir = HashMap<String, MutableList<FileInfo>>(chunk.size * 2)
-            shell.stream(cmd).collect { line ->
-                parseFileLine(line)?.let { byDir.getOrPut(it.path.substringBeforeLast('/')) { ArrayList() } += it }
-            }
-            // shell 分不出「读不了」和「空目录」（见 StreamingShell），只能都当空的，由 ScanPipeline 的熔断兜底
-            for (dir in chunk) emit(DirListing(dir, byDir[dir].orEmpty()))
+    override suspend fun listFiles(dirs: List<String>): List<DirListing> = dirs.chunked(FIND_DIRS_PER_CMD).flatMap { chunk ->
+        val args = chunk.joinToString(" ") { "'${it.escapeShellArg()}'" }
+        val cmd = "find $args -mindepth 1 -maxdepth 1 -type f " +
+            "-exec stat -c '%s|%Y|%n' {} + 2>/dev/null"
+        val byDir = HashMap<String, MutableList<FileInfo>>(chunk.size * 2)
+        shell.stream(cmd).collect { line ->
+            parseFileLine(line)?.let { byDir.getOrPut(it.path.substringBeforeLast('/')) { ArrayList() } += it }
         }
+        // shell 分不出「读不了」和「空目录」（见 StreamingShell），只能都当空的，由 ScanPipeline 的熔断兜底
+        chunk.map { DirListing(it, byDir[it].orEmpty()) }
     }
 
-    override suspend fun readHeaders(paths: List<String>, n: Int): List<ByteArray?> =
-        headerReader(paths, n)
+    /** shell 读不出宽高，记 0，以后有特权服务时再补 */
+    override suspend fun probe(paths: List<String>): List<ImageProbe?> =
+        headerReader(paths, MagicBytesDetector.HEADER_BYTES).map { header -> header?.let { ImageProbe(MagicBytesDetector.detect(it), 0, 0) } }
 
     override fun close() {}
 

@@ -7,14 +7,13 @@ open class FileOpsBinder : IFileOps.Stub() {
     /** Root 宿主的生命周期由 libsu 管理，不用做什么；Shizuku 的见 [FileOpsUserService] */
     override fun destroy() = Unit
 
-    override fun listSubdirs(root: String, offset: Int, limit: Int): Array<String> = FileOpsImpl.listSubdirs(root, offset, limit)
-    override fun listFiles(dir: String, offset: Int, limit: Int): Array<String> = FileOpsImpl.listFiles(dir, offset, limit)
+    override fun listDirs(dirs: Array<String>, directories: Boolean, output: ParcelFileDescriptor) = FileOpsImpl.listDirs(dirs, directories, output)
+    override fun probeImages(paths: Array<String>): IntArray = FileOpsImpl.probeImages(paths)
     override fun walkFiles(root: String, offset: Int, limit: Int): Array<String> = FileOpsImpl.walkFiles(root, offset, limit)
     override fun findFiles(dirs: Array<String>, prefixes: Array<String>): Array<String> = FileOpsImpl.findFiles(dirs, prefixes)
     override fun statFiles(paths: Array<String>): Array<String> = FileOpsImpl.statFiles(paths)
 
     override fun readHeaders(paths: Array<String>, n: Int): ByteArray = FileOpsImpl.readHeaders(paths, n)
-    override fun readImageInfo(paths: Array<String>): IntArray = FileOpsImpl.readImageInfo(paths)
     override fun openRead(path: String): ParcelFileDescriptor? = FileOpsImpl.openRead(path)
 
     override fun deleteFiles(paths: Array<String>): BooleanArray = FileOpsImpl.deleteFiles(paths)

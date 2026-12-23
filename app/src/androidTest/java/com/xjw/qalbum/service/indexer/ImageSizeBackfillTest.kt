@@ -3,10 +3,10 @@ package com.xjw.qalbum.service.indexer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.appContext
-import com.xjw.qalbum.fileops.FileOpsImpl
+import com.xjw.qalbum.domain.model.AccessMode
+import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.imageRow
-import com.xjw.qalbum.service.indexer.transport.DirListing
-import com.xjw.qalbum.service.indexer.transport.DirStat
+import com.xjw.qalbum.service.indexer.transport.AidlScanTransport
 import com.xjw.qalbum.service.indexer.transport.ScanTransport
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.solidJpeg
@@ -15,8 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -87,17 +85,6 @@ class ImageSizeBackfillTest {
     private suspend fun insert(file: File, width: Int, height: Int, sourceType: String = "chatraw"): Long =
         db.imageDao().insert(imageRow(file.path, sourceType, file.length(), 1_700_000_000_000L, width = width, height = height))
 
-    /** 只会读宽高的传输：在本进程里解析文件头 */
-    private object InProcessSizes : ScanTransport {
-        override val name = "in-process"
-        override suspend fun listSubdirs(root: String): List<DirStat> = emptyList()
-        override fun listFiles(dirs: List<String>): Flow<DirListing> = emptyFlow()
-        override suspend fun readHeaders(paths: List<String>, n: Int): List<ByteArray?> = paths.map { null }
-        override val readsImageSizes = true
-        override suspend fun readImageSizes(paths: List<String>): List<Pair<Int, Int>?> {
-            val sizes = FileOpsImpl.readImageInfo(paths.toTypedArray())
-            return paths.indices.map { i -> (sizes[i * 2] to sizes[i * 2 + 1]).takeIf { it.first > 0 && it.second > 0 } }
-        }
-        override fun close() {}
-    }
+    /** 在本进程里解析文件头 */
+    private object InProcessSizes : ScanTransport by AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
 }

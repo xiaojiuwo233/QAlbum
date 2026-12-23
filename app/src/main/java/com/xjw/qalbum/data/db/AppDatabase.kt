@@ -158,6 +158,9 @@ abstract class AppDatabase : RoomDatabase() {
                 QqSourceStatsSql.createTriggers(db)
                 ImageVariantSql.createTriggers(db)
             }
+
+            /** 写入都走这个连接：默认的 2 MB 缓存在成批写入时不够，改过的页要反复写出去再读回来 */
+            override fun onOpen(db: SupportSQLiteDatabase) = db.execSQL("PRAGMA cache_size = -8000")
         }
 
         /** 全部迁移，按版本顺序。公开版从 v28 起，更早的不再支持升级 */

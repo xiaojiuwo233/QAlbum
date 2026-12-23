@@ -11,6 +11,9 @@ package com.xjw.qalbum.service.indexer
  */
 object MagicBytesDetector {
 
+    /** 认格式最少要读的字节数 */
+    const val HEADER_BYTES = 32
+
     enum class ImageType(val mime: String, val isAnimated: Boolean) {
         JPEG("image/jpeg", false),
         PNG("image/png", false),

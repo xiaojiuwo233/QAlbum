@@ -12,6 +12,7 @@ import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.int
 import com.xjw.qalbum.service.indexer.transport.AidlScanTransport
 import com.xjw.qalbum.service.indexer.transport.DirStat
+import com.xjw.qalbum.service.indexer.transport.ImageProbe
 import com.xjw.qalbum.service.indexer.transport.ScanTransport
 import com.xjw.qalbum.solidJpeg
 import kotlinx.coroutines.CancellationException
@@ -171,6 +172,27 @@ class ScanPipelineTest {
         )
         assertEquals(ScanProgress.Done(1), result)
         assertEquals(2, opened)
+    }
+
+    @Test
+    fun aConnectionLostMidwayIsReopenedAndNothingIsMissed() {
+        // 分几批扫：第一次连上的特权进程在认第二批图时没了
+        val files = (0 until 600).map { picture("chatimg/%03x/Cache_$it".format(it)) }
+        var probes = 0
+        val result = scan(
+            pipeline {
+                val real = aidl()
+                object : ScanTransport by real {
+                    override suspend fun probe(paths: List<String>): List<ImageProbe?> =
+                        if (++probes == 2) throw DeadObjectException() else real.probe(paths)
+                }
+            },
+        )
+        assertEquals(ScanProgress.Done(600), result)
+        assertEquals(2, opened)
+        assertEquals(600, files.sumOf(::active))
+        assertEquals(600, db.int("SELECT COUNT(*) FROM dir_snapshots"))
+        assertEquals(600, db.int("SELECT COUNT(*) FROM images WHERE width = 8 AND height = 8 AND mime = 'image/jpeg'"))
     }
 
     @Test

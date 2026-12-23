@@ -6,29 +6,24 @@ import android.system.OsConstants
 import android.system.ErrnoException
 import android.system.StructStat
 import android.os.Build
+import com.xjw.qalbum.service.indexer.MagicBytesDetector
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 
 /**
  * [IFileOps] 的真正实现，运行在特权进程内（Root 进程或 Shizuku 的 shell 进程）。
  *
- * 性能要点：
- * - `File.list()` 一次 getdents 拿目录项名字，再对每项 `Os.lstat` 一次拿
- *   类型/大小/mtime —— 每个文件恰好 1 次 stat 系统调用（java.io.File 的
- *   isFile/length/lastModified 是 3 次）。
- * - mtime 统一**截断到整秒**（×1000 返回毫秒）：与 shell `stat -c %Y` 及历史
- *   入库数据保持同一精度。若返回更高精度，升级后首次扫描会把所有未变文件
- *   误判为"已变化"，200w 行全部重新识别、压缩标记被清掉 —— 绝不能发生。
- *
- * 分页约定（规避 binder 1MB 事务上限）：
- * 对排序后的目录项按 [offset, offset+limit) 取窗口；窗口内不符合类型的项被
- * 过滤掉（所以单页返回数可能小于 limit）；若窗口之后还有原始项，结果末尾
- * 追加哨兵 [MORE_MARKER]，客户端据此继续翻页。同一目录从 offset==0 开始的
- * 连续翻页保证基于同一份快照（见 [DirSnapshot]），目录并发变动不会漏项/重项。
+ * mtime 统一截断到整秒（×1000 返回毫秒），与已入库的数据同一精度：精度变了，所有文件都会被当成改过、重新识别一遍。
  */
 internal object FileOpsImpl {
 
@@ -53,11 +48,86 @@ internal object FileOpsImpl {
     const val PATH_DENIED = -1L
     const val PATH_ERROR = -2L
 
-    fun listSubdirs(root: String, offset: Int, limit: Int): Array<String> =
-        listEntries(root, offset, limit, dirsOnly = true)
+    // ---- 扫描 ----
 
-    fun listFiles(dir: String, offset: Int, limit: Int): Array<String> =
-        listEntries(dir, offset, limit, dirsOnly = false)
+    /** 列目录、读文件头都在等存储：几个线程同时进行 */
+    private val io by lazy { Executors.newFixedThreadPool(IO_THREADS) { Thread(it, "file-ops-io").apply { isDaemon = true } } }
+    private const val IO_THREADS = 16
+
+    /** 一个任务处理这么多个文件 */
+    private const val IO_CHUNK = 32
+
+    /** 并行列出 [dirs] 各自的子目录或普通文件，按顺序写进 [out]（见 IFileOps.listDirs） */
+    fun listDirs(dirs: Array<String>, directories: Boolean, out: ParcelFileDescriptor) {
+        val readable = Array(dirs.size) { fastPath(dirs[it]) }
+        val names = readable.map { dir -> io.submit(Callable { File(dir).list() }) }
+        val listings = names.mapIndexed { i, listed ->
+            listed.get()?.asList()?.chunked(IO_CHUNK)?.map { page -> io.submit(Callable { page.mapNotNull { entry(readable[i], it, directories) } }) }
+        }
+        try {
+            DataOutputStream(BufferedOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(out), 64 * 1024)).use { stream ->
+                listings.forEachIndexed { i, pages ->
+                    val listing = try {
+                        if (pages == null) DirListingCodec.Listing(unreadable(readable[i])) else DirListingCodec.Listing(0, pages.flatMap { it.get() })
+                    } catch (e: ExecutionException) {
+                        // 有一项没有权限读：整个目录算读不了，免得没列到的图被标成已消失
+                        DirListingCodec.Listing((e.cause as? ErrnoException)?.errno ?: OsConstants.EIO)
+                    }
+                    DirListingCodec.write(stream, listing)
+                }
+            }
+        } catch (_: IOException) {
+            // 扫描停了，管道那头不再读
+        }
+    }
+
+    private fun entry(dir: String, name: String, directories: Boolean): DirListingCodec.Entry? {
+        val stat = try {
+            Os.lstat("$dir/$name")
+        } catch (e: ErrnoException) {
+            if (e.errno == OsConstants.EACCES || e.errno == OsConstants.EPERM) throw e
+            return null // 刚被删掉
+        }
+        val wanted = if (directories) OsConstants.S_ISDIR(stat.st_mode) else OsConstants.S_ISREG(stat.st_mode)
+        return if (wanted) DirListingCodec.Entry(name, stat.st_size, stat.st_mtime * 1000L) else null
+    }
+
+    /** 目录列不出来的原因；本来就没有这个目录为 0 */
+    private fun unreadable(dir: String): Int = try {
+        Os.close(Os.open(dir, OsConstants.O_RDONLY, 0))
+        OsConstants.EIO
+    } catch (e: ErrnoException) {
+        if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.ENOTDIR) 0 else e.errno
+    }
+
+    /** 并行认图片（见 IFileOps.probeImages）：每个文件只打开一次，格式与宽高一起读出来 */
+    fun probeImages(paths: Array<String>): IntArray {
+        val out = IntArray(paths.size * 3)
+        paths.indices.chunked(IO_CHUNK).map { page ->
+            io.submit { for (i in page) probe(fastPath(paths[i])).copyInto(out, i * 3) }
+        }.forEach { it.get() }
+        return out
+    }
+
+    private fun probe(path: String): IntArray = try {
+        RandomAccessFile(path, "r").use { file ->
+            // 大多数图的格式和宽高都在开头这一块里，不必一小段一小段地读
+            val head = file.readAt(0, HEAD_BYTES)
+            val type = MagicBytesDetector.detect(head)
+            val size = if (type == null) null else runCatching {
+                ImageHeaderParser.parse(file.length()) { offset, length ->
+                    if (offset + length <= head.size) head.copyOfRange(offset.toInt(), offset.toInt() + length) else file.readAt(offset, length)
+                }
+            }.getOrNull()
+            intArrayOf(if (head.isEmpty()) PROBE_UNREADABLE else type?.ordinal ?: PROBE_NOT_IMAGE, size?.width ?: 0, size?.height ?: 0)
+        }
+    } catch (_: Exception) {
+        intArrayOf(PROBE_UNREADABLE, 0, 0)
+    }
+
+    private const val HEAD_BYTES = 4096
+    const val PROBE_NOT_IMAGE = -1
+    const val PROBE_UNREADABLE = -2
 
     fun readHeaders(paths: Array<String>, n: Int): ByteArray {
         val headers = ArrayList<ByteArray?>(paths.size)
@@ -113,17 +183,11 @@ internal object FileOpsImpl {
     fun findFiles(dirs: Array<String>, prefixes: Array<String>): Array<String> {
         require(dirs.size == prefixes.size)
         val listed = HashMap<String, Array<String>?>()
-        val root = Os.getuid() == 0
-        // 底层目录与原路径是不是同一个目录（按图片根目录各核对一次 inode）
-        val same = HashMap<String, Boolean>()
         val out = ArrayList<String>()
         for (i in dirs.indices) {
             val dir = dirs[i]
-            // Root 直接读底层目录（不经 FUSE，快得多）；只读名字，状态仍按原路径取，与之后移动 / 删除时的核对一致
-            val names = if (dir in listed) listed[dir] else {
-                val lower = if (root) lowerPath(dir)?.takeIf { sameDirectory(dir, it, same) } else null
-                ((lower?.let { File(it).list() }) ?: File(dir).list()).also { listed[dir] = it }
-            }
+            // 名字从底层目录读，状态仍按原路径取，与之后移动 / 删除时的核对一致
+            val names = if (dir in listed) listed[dir] else (File(fastPath(dir)).list() ?: File(dir).list()).also { listed[dir] = it }
             if (names == null) {
                 out += "$i||" + if (statLine(dir) == "M") "M" else "E"
                 continue
@@ -155,15 +219,18 @@ internal object FileOpsImpl {
     }
 
     /**
-     * [dir] 的底层位置 [lower] 是不是同一个目录：两边看到的 inode 号相同（只有设备号不同）。按上两级目录（图片根目录）
-     * 核对一次，结果记在 [cache]；核对不了时不用底层路径。
+     * 只读时用的路径：Root 直接读外部存储的底层位置，不经 FUSE 快一二十倍；其余身份进不去，用原路径。
+     * 底层是不是同一个目录按应用的外部目录核对一次 inode（两边只有设备号不同），对不上也用原路径。
      */
-    private fun sameDirectory(dir: String, lower: String, cache: HashMap<String, Boolean>): Boolean {
-        val top = File(dir).parentFile?.parent ?: return false
-        return cache.getOrPut(top) {
-            runCatching { Os.lstat(top).st_ino == Os.lstat(File(lower).parentFile!!.parent!!).st_ino }.getOrDefault(false)
-        }
+    private fun fastPath(path: String): String {
+        if (Os.getuid() != 0) return path
+        val lower = lowerPath(path) ?: return path
+        val top = path.split('/', limit = 8).takeIf { it.size == 8 }?.dropLast(1)?.joinToString("/") ?: return path
+        val same = sameStorage.getOrPut(top) { runCatching { Os.lstat(top).st_ino == Os.lstat(lowerPath(top)!!).st_ino }.getOrDefault(false) }
+        return if (same) lower else path
     }
+
+    private val sameStorage = ConcurrentHashMap<String, Boolean>()
 
     /** 外部存储在底层文件系统上的位置：/storage/emulated/<用户>/… = /data/media/<用户>/…（属性只能在底层改，读目录也快） */
     private fun lowerPath(path: String): String? =
@@ -233,23 +300,6 @@ internal object FileOpsImpl {
                 true
             } catch (_: Exception) { false }
         }
-    }
-
-    /** 每个路径两个 int（宽、高），读不到为 0；只读文件头，见 [ImageHeaderParser] */
-    fun readImageInfo(paths: Array<String>): IntArray {
-        val out = IntArray(paths.size * 2)
-        for (i in paths.indices) {
-            val size = try {
-                RandomAccessFile(paths[i], "r").use { file ->
-                    ImageHeaderParser.parse(file.length()) { offset, length -> file.readAt(offset, length) }
-                }
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            out[i * 2] = size.width
-            out[i * 2 + 1] = size.height
-        }
-        return out
     }
 
     private fun RandomAccessFile.readAt(offset: Long, length: Int): ByteArray {
@@ -447,8 +497,8 @@ internal object FileOpsImpl {
     /** 每个路径 [状态, 文件数, 字节数]（见 IFileOps.pathStats） */
     fun pathStats(paths: Array<String>): LongArray {
         val out = LongArray(paths.size * 3)
-        paths.forEachIndexed { i, path ->
-            val tree = measure(path)
+        paths.map { io.submit(Callable { measure(fastPath(it)) }) }.forEachIndexed { i, measured ->
+            val tree = measured.get()
             out[i * 3] = tree.state
             out[i * 3 + 1] = tree.files
             out[i * 3 + 2] = tree.bytes
@@ -458,10 +508,11 @@ internal object FileOpsImpl {
 
     /** [dir] 下占用最大的 [limit] 项（见 IFileOps.largestChildren） */
     fun largestChildren(dir: String, limit: Int): Array<String> {
-        val names = File(dir).list() ?: return emptyArray()
+        val base = fastPath(dir)
+        val names = File(base).list() ?: return emptyArray()
         class Child(val kind: Char, val tree: Tree, val name: String)
         return names.mapNotNull { name ->
-            val child = "$dir/$name"
+            val child = "$base/$name"
             val stat = try {
                 Os.lstat(child)
             } catch (_: ErrnoException) {
@@ -597,7 +648,7 @@ internal object FileOpsImpl {
     fun walkFiles(root: String, offset: Int, limit: Int): Array<String> {
         val cached = walkSnapshot
         val snap = if (offset > 0 && cached != null && cached.root == root) cached else {
-            WalkSnapshot(root, collectFiles(root)).also { walkSnapshot = it }
+            WalkSnapshot(root, collectFiles(fastPath(root))).also { walkSnapshot = it }
         }
         val entries = snap.entries
         if (offset >= entries.size) {
@@ -612,31 +663,39 @@ internal object FileOpsImpl {
     }
 
     private fun collectFiles(root: String): Array<String> {
-        val found = ArrayList<Pair<String, String>>()
-        val pending = ArrayDeque<Pair<String, Int>>()
-        pending.add("" to 0)
-        var unreadable = false
-        while (pending.isNotEmpty()) {
-            val (relative, depth) = pending.removeLast()
+        class Listed(val dirs: List<String>, val files: List<Pair<String, String>>)
+
+        /** 一个目录里的子目录与文件；读不了为 null */
+        fun list(relative: String): Listed? {
             val dir = if (relative.isEmpty()) root else "$root/$relative"
-            val names = File(dir).list()
-            if (names == null) {
-                if (statLine(dir) != "M") unreadable = true
-                continue
-            }
+            val names = File(dir).list() ?: return if (statLine(dir) == "M") Listed(emptyList(), emptyList()) else null
+            val dirs = ArrayList<String>()
+            val files = ArrayList<Pair<String, String>>()
             for (name in names) {
                 if (name.startsWith('.')) continue
-                val childRelative = if (relative.isEmpty()) name else "$relative/$name"
+                val child = if (relative.isEmpty()) name else "$relative/$name"
                 val st = try {
-                    Os.lstat("$root/$childRelative")
+                    Os.lstat("$root/$child")
                 } catch (_: ErrnoException) {
                     continue
                 }
                 when {
-                    OsConstants.S_ISDIR(st.st_mode) -> if (depth < MAX_WALK_DEPTH) pending.add(childRelative to depth + 1)
-                    OsConstants.S_ISREG(st.st_mode) -> found += childRelative to "${st.st_size}|${st.st_mtime * 1000L}|$childRelative"
+                    OsConstants.S_ISDIR(st.st_mode) -> dirs += child
+                    OsConstants.S_ISREG(st.st_mode) -> files += child to "${st.st_size}|${st.st_mtime * 1000L}|$child"
                 }
             }
+            return Listed(dirs, files)
+        }
+
+        val found = ArrayList<Pair<String, String>>()
+        var unreadable = false
+        var level = listOf("")
+        // 一层一层往下，同一层的目录并行读
+        repeat(MAX_WALK_DEPTH + 1) {
+            val listed = level.map { dir -> io.submit(Callable { list(dir) }) }.map { it.get() }
+            if (null in listed) unreadable = true
+            listed.forEach { it?.files?.let(found::addAll) }
+            level = listed.flatMap { it?.dirs.orEmpty() }
         }
         found.sortBy { it.first }
         val entries = found.map { it.second }
@@ -644,76 +703,6 @@ internal object FileOpsImpl {
     }
 
     private const val MAX_WALK_DEPTH = 12
-
-    // ---- 内部实现 ----
-
-    /**
-     * 目录列举快照：同一目录的所有分页基于同一份不可变的排序名单。
-     *
-     * 早期实现每页都重新 list+sort 再按 offset 取窗——目录被其他 app 并发增删时
-     * 排序数组整体位移，窗口边界的条目会被漏掉（在架图片被误标 missing）或重复发出；
-     * 大目录（>limit 条）还要付 O(页数 × m·log m) 的重复 readdir+排序。
-     * 现在 offset==0 时构建一次快照并缓存，后续页直接切片：既根除窗口漂移，
-     * 也把大目录列举降为一次 O(m·log m)。扫描按目录串行翻页，单槽足够；
-     * 未命中（特权进程重启 / 交叉调用）时退回临时快照，行为等同旧实现。
-     */
-    private class DirSnapshot(val dir: String, val names: Array<String>)
-
-    @Volatile
-    private var dirSnapshot: DirSnapshot? = null
-
-    private fun listEntries(dir: String, offset: Int, limit: Int, dirsOnly: Boolean): Array<String> {
-        val cached = dirSnapshot
-        val snap = if (offset > 0 && cached != null && cached.dir == dir) cached else {
-            val names = File(dir).list() ?: run {
-                dirSnapshot = null
-                // File.list() 把 EACCES 和不存在都折叠成 null；只在失败时补一次 open 取 errno。
-                try {
-                    Os.close(Os.open(dir, OsConstants.O_RDONLY, 0))
-                } catch (e: ErrnoException) {
-                    if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.ENOTDIR) return emptyArray()
-                    return arrayOf("$DIRECTORY_ERROR_MARKER${e.errno}|$dir")
-                }
-                return arrayOf("$DIRECTORY_ERROR_MARKER${OsConstants.EIO}|$dir")
-            }
-            // 排序保证翻页窗口稳定（readdir 原始序在并发修改时不可靠）
-            names.sort()
-            DirSnapshot(dir, names).also { dirSnapshot = it }
-        }
-        val names = snap.names
-        if (offset >= names.size) {
-            if (dirSnapshot === snap) dirSnapshot = null
-            return emptyArray()
-        }
-        val end = minOf(offset + limit, names.size)
-        val out = ArrayList<String>(end - offset + 1)
-        for (i in offset until end) {
-            val name = names[i]
-            try {
-                val st = Os.lstat("$dir/$name")
-                val isDir = OsConstants.S_ISDIR(st.st_mode)
-                if (dirsOnly != isDir) continue
-                if (!dirsOnly && !OsConstants.S_ISREG(st.st_mode)) continue
-                val mtimeMs = st.st_mtime * 1000L
-                out.add(
-                    if (dirsOnly) "$mtimeMs|$name"
-                    else "${st.st_size}|$mtimeMs|$name"
-                )
-            } catch (e: ErrnoException) {
-                if (e.errno == OsConstants.EACCES || e.errno == OsConstants.EPERM) {
-                    return arrayOf("$DIRECTORY_ERROR_MARKER${e.errno}|$dir/$name")
-                }
-                // 翻页期间被删除的项可跳过，权限拒绝必须上报，避免把目录内文件误标 missing。
-            }
-        }
-        if (end < names.size) {
-            out.add(MORE_MARKER)
-        } else if (dirSnapshot === snap) {
-            // 末页发出后释放快照，长驻特权进程不长期钉住大目录的名单内存
-            dirSnapshot = null
-        }
-        return out.toTypedArray()
-    }
 
     private fun readHeader(path: String, n: Int, buf: ByteArray): ByteArray? = try {
         FileInputStream(path).use { stream ->

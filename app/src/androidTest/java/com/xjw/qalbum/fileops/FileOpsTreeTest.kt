@@ -5,16 +5,17 @@ import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.domain.model.AccessMode
+import com.xjw.qalbum.domain.model.FileInfo
+import com.xjw.qalbum.service.indexer.MagicBytesDetector
 import com.xjw.qalbum.service.indexer.transport.AidlScanTransport
 import com.xjw.qalbum.service.indexer.transport.DirectoryReadException
-import kotlinx.coroutines.flow.toList
+import com.xjw.qalbum.solidJpeg
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -40,47 +41,57 @@ class FileOpsTreeTest {
     private fun write(relative: String, bytes: Int): File =
         File(root, relative).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes)) }
 
+    private val transport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
+
     @Test
-    fun missingAndEmptyScanDirectoriesStillReturnEmptyPages() {
+    fun missingAndEmptyScanDirectoriesAreEmptyNotUnreadable() = runBlocking {
         val empty = File(root, "empty").apply { mkdirs() }
         for (dir in listOf(empty.path, "${root.path}/missing")) {
-            assertTrue(FileOpsImpl.listSubdirs(dir, 0, 10).isEmpty())
-            assertTrue(FileOpsImpl.listFiles(dir, 0, 10).isEmpty())
+            assertTrue(transport.listSubdirs(dir).isEmpty())
+            assertEquals(emptyList<FileInfo>(), transport.listFiles(listOf(dir)).single().files)
         }
     }
 
     @Test
-    fun deniedScanDirectoriesReportPermissionInsteadOfEmptyPages() {
+    fun deniedScanDirectoriesReportPermissionInsteadOfLookingEmpty() = runBlocking {
         val denied = write("denied/file", 1).parentFile!!
-        Os.chmod(denied.path, 0)
-        try {
-            val transport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
-            val dirs = assertThrows(DirectoryReadException::class.java) { runBlocking { transport.listSubdirs(denied.path) } }
-            // 列文件不抛异常（一个目录读不了不该让整场扫描失败），但也不能当成空目录
-            val files = runBlocking { transport.listFiles(listOf(denied.path)).toList() }.single()
-            assertEquals(OsConstants.EACCES, dirs.errno)
-            assertEquals(denied.path, files.dir)
-            assertNull(files.files)
-            transport.close()
-        } finally {
-            Os.chmod(denied.path, 0x1C0)
+        val readable = write("readable/file", 3).parentFile!!
+        // 0：列不出名字；0400：列得出名字、读不了里面的文件
+        for (mode in listOf(0, 0x100)) {
+            Os.chmod(denied.path, mode)
+            try {
+                assertEquals(OsConstants.EACCES, runCatching { transport.listSubdirs(denied.path) }.exceptionOrNull().let { (it as DirectoryReadException).errno })
+                // 列文件不抛异常：一个目录读不了，同一批里的别的照常
+                val (first, second) = transport.listFiles(listOf(denied.path, readable.path))
+                assertEquals(denied.path to null, first.dir to first.files)
+                assertEquals(listOf(3L), second.files!!.map { it.size })
+            } finally {
+                Os.chmod(denied.path, 0x1C0)
+            }
         }
     }
 
     @Test
-    fun permissionLostBetweenPagesDoesNotHideFiles() {
-        val dir = write("paged/a", 1).parentFile!!
-        write("paged/b", 2)
-        assertEquals(FileOpsImpl.MORE_MARKER, FileOpsImpl.listFiles(dir.path, 0, 1).last())
-        Os.chmod(dir.path, 0)
-        try {
-            assertEquals(
-                listOf("${FileOpsImpl.DIRECTORY_ERROR_MARKER}${OsConstants.EACCES}|${dir.path}/b"),
-                FileOpsImpl.listFiles(dir.path, 1, 1).toList(),
-            )
-        } finally {
-            Os.chmod(dir.path, 0x1C0)
-        }
+    fun largeDirectoriesAreListedInFullAndInOrder() = runBlocking {
+        // 名单比管道和一次 binder 调用都大
+        val names = (1..12_000).map { "Cache_${"%064x".format(it)}" }
+        val big = File(root, "big").apply { mkdirs() }
+        names.forEach { File(big, it).createNewFile() }
+        write("small/a", 5)
+        val (first, second) = transport.listFiles(listOf(big.path, "${root.path}/small"))
+        assertEquals(names.toSet(), first.files!!.map { it.name }.toSet())
+        assertEquals(listOf("${root.path}/small/a" to 5L), second.files!!.map { it.path to it.size })
+        assertEquals(setOf("big", "small"), transport.listSubdirs(root.path).map { it.path.substringAfterLast('/') }.toSet())
+    }
+
+    @Test
+    fun picturesAreRecognisedWithTheirSizeInOneGo() = runBlocking {
+        val picture = File(root, "jpeg").apply { writeBytes(solidJpeg(120, 90)) }
+        val text = write("text", 100)
+        val found = transport.probe(listOf(picture.path, text.path, "${root.path}/missing"))
+        assertEquals(listOf(MagicBytesDetector.ImageType.JPEG, 120, 90), found[0]!!.let { listOf(it.type, it.width, it.height) })
+        assertNull(found[1]!!.type)
+        assertNull(found[2])
     }
 
     @Test

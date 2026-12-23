@@ -62,10 +62,9 @@ class ImageSizeBackfill(
             val rows = imageDao.rowsMissingSize(afterId, PAGE)
             if (rows.isEmpty()) break
             afterId = rows.last().id
-            val sizes = transport.readImageSizes(rows.map { it.path })
-            imageDao.saveSizes(rows.mapIndexed { i, row ->
-                val size = sizes.getOrNull(i)
-                ImageDao.SizeWrite(row.id, size?.first ?: UNKNOWN, size?.second ?: UNKNOWN)
+            val found = transport.probe(rows.map { it.path })
+            imageDao.saveSizes(rows.zip(found) { row, image ->
+                if (image == null || image.width == 0) ImageDao.SizeWrite(row.id, UNKNOWN, UNKNOWN) else ImageDao.SizeWrite(row.id, image.width, image.height)
             })
             done += rows.size
             onProgress(done.coerceAtMost(pending))
