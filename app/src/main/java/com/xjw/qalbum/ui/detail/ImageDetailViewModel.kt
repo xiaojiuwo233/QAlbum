@@ -105,7 +105,7 @@ class ImageDetailViewModel(
             }
             stacked = !archiveOnly && settings.galleryStackVariants.first()
             if (archiveOnly) {
-                val ids = imageRepository.archiveTimelineIds(archive.pageStatuses.first(), settings.archiveSort.first())
+                val ids = archive.orderedIds(settings.archiveSort.first())
                 val index = ids.indexOf(imageId)
                 if (index < 0) {
                     _state.value = ImageDetailState.NotFound

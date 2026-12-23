@@ -26,21 +26,15 @@ class DashboardViewModel(
     chatFeatures: ChatFeatures,
 ) : ViewModel() {
 
-    private data class CoreStats(val imageCount: Int, val totalSize: Long)
-
     val uiState: StateFlow<DashboardUiState> = combine(
-        combine(
-            imageRepository.observeImageCount(),
-            imageRepository.observeTotalSize(),
-        ) { imageCount, totalSize -> CoreStats(imageCount, totalSize) },
         imageRepository.observeSourceBreakdown(),
         cleanupDao.observeQuarantineStats().calmDuringBulkWrites(),
         imageRepository.observeThumbnailTrashSummary(),
-    ) { core, breakdown, quarantine, thumbnailTrash ->
+    ) { breakdown, quarantine, thumbnailTrash ->
         DashboardUiState(
             loaded = true,
-            imageCount = core.imageCount,
-            totalSizeBytes = core.totalSize,
+            imageCount = breakdown.sumOf { it.count },
+            totalSizeBytes = breakdown.sumOf { it.bytes },
             breakdown = breakdown,
             quarantineCount = quarantine.count,
             quarantineBytes = quarantine.bytes,

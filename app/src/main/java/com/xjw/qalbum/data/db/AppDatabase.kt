@@ -76,7 +76,7 @@ abstract class AppDatabase : RoomDatabase() {
         const val DB_NAME = "qalbum.db"
 
         /** 当前数据库版本（启动时据此判断要不要显示升级进度） */
-        const val VERSION = 30
+        const val VERSION = 31
 
         /**
          * v28 → v29：只换一个索引。来源表按家族键的索引带上图片类型、会话类型与消息时间：按聊天内容判断的清理规则
@@ -107,6 +107,24 @@ abstract class AppDatabase : RoomDatabase() {
                 listOf("mtime", "variant_bytes").forEach {
                     db.execSQL("CREATE INDEX IF NOT EXISTS `index_images_variant_hidden_status_$it` ON `images` (`variant_hidden`, `status`, `$it`)")
                 }
+            }
+        }
+
+        /**
+         * v30 → v31：两个统计用的索引合成一个，带上大小、归档标记与删除时间：首页与清理页的张数、占用只读索引。
+         * 以前要把每张图从表里取出来加大小，五十万张的库首页刷新一次要读几十万页。
+         */
+        val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                DatabaseUpgrade.report("整理统计索引")
+                db.execSQL("DROP INDEX IF EXISTS `index_images_status_source_type_date_bucket_is_protected_variant_hidden`")
+                db.execSQL("DROP INDEX IF EXISTS `index_images_status_source_type_mtime_variant_hidden`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_images_stats` ON `images` (`status`, `source_type`, `mtime`, " +
+                        "`variant_hidden`, `is_protected`, `date_bucket`, `size`, `variant_bytes`, `deleted_at`)",
+                )
+                // 1.0 之前移入回收站的记录没有组号：各自成一组，照样能看到、恢复和到期清理
+                db.execSQL("UPDATE quarantine SET group_id = 'single-' || id WHERE group_id IS NULL")
             }
         }
 
@@ -143,7 +161,7 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /** 全部迁移，按版本顺序。公开版从 v28 起，更早的不再支持升级 */
-        fun allMigrations(): List<Migration> = listOf(MIGRATION_28_29, MIGRATION_29_30)
+        fun allMigrations(): List<Migration> = listOf(MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31)
 
         /** 每个迁移开始时报告升级到哪一版（升级弹窗里显示），具体步骤由迁移自己细报 */
         private fun reporting(migration: Migration): Migration = object : Migration(migration.startVersion, migration.endVersion) {

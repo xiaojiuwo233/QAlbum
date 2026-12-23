@@ -84,13 +84,13 @@ class RefreshGateTest {
                 LoadResult.Page(listOf(3L, 1L, 2L).map(ImageDao::IdRow), prevKey = 4, nextKey = 7, itemsBefore = 4, itemsAfter = 5)
         }
         val ids = Ids()
-        val source = IdPagingSource(ids) { page -> page.map { "$it" } }
+        val source = IdPagingSource(ids) { page -> page.associateWith { "$it" } }
         assertEquals(PagingSource.LoadResult.Page(listOf("3", "1", "2"), 4, 7, 4, 5), source.load(refresh))
         ids.invalidate()
         assertTrue(source.invalid)
 
         val other = Ids()
-        IdPagingSource(other) { page -> page }.invalidate()
+        IdPagingSource(other) { page -> page.associateWith { it } }.invalidate()
         assertTrue(other.invalid)
     }
 

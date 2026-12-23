@@ -44,7 +44,7 @@ data class QqSourceProgress(val label: String, val done: Long = 0, val total: Lo
 
 class QqSourceRepository(
     context: Context,
-    private val db: AppDatabase,
+    val db: AppDatabase,
     private val settings: SettingsRepository,
     client: FileOpsClient,
     private val quarantine: QuarantineManager,

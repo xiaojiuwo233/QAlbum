@@ -10,6 +10,7 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
+import com.xjw.qalbum.gridIds
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
 import com.xjw.qalbum.service.cleanup.ArchiveManager
@@ -30,7 +31,9 @@ class ArchiveQueryTest {
     private val db get() = database.db
     private val hidden = ArchiveManager.statusesOf(visible = false)
     private val shown = ArchiveManager.statusesOf(visible = true)
-    private val newest = SourceSort.DATE_DESC.ordinal
+
+    /** 归档页的内容，按显示顺序 */
+    private suspend fun page(statuses: List<String>, sort: SourceSort = SourceSort.DATE_DESC) = db.gridIds(ArchiveSql.index(statuses, sort))
 
     private fun image(path: String, sourceType: String, size: Long, mtime: Long = 1_000) = imageRow(path, sourceType, size, mtime)
 
@@ -60,14 +63,14 @@ class ArchiveQueryTest {
         assertEquals(1, dao.countActiveTimeline(stacked = true))
         assertEquals(emptyList<ImageEntity>(), dao.getLinkedCleanupEligible(listOf(imgId, rawId, thumbId)))
         // 归档页每张图一格：有原图的取原图，只有缩略图的也能看到
-        assertEquals(listOf(onlyThumbId, rawId), dao.archiveTimelineIds(hidden, newest))
+        assertEquals(listOf(onlyThumbId, rawId), page(hidden))
 
         // 照常显示：恢复原状态，仍是归档（受保护），归档页照样列出
         dao.syncArchive(hidden = false)
         assertEquals(listOf("active", "active", "thumbnail_trash"), listOf(imgId, rawId, thumbId).map(::status))
         assertTrue(archived(imgId))
         assertEquals(2, dao.countActiveTimeline(stacked = true))
-        assertEquals(listOf(onlyThumbId, rawId), dao.archiveTimelineIds(shown, newest))
+        assertEquals(listOf(onlyThumbId, rawId), page(shown))
         assertEquals(emptyList<ImageEntity>(), dao.getLinkedCleanupEligible(listOf(imgId)))
 
         // 之后才入库的高清缩略图跟随家族归档；再改回不显示
@@ -80,7 +83,7 @@ class ArchiveQueryTest {
         // 文件被 QQ 清掉 → missing；同样的文件回来 → 复活后由同步重新隐藏
         dao.markMissingByIds(listOf(imgId), scanStart = 5_000)
         assertEquals("missing", status(imgId))
-        assertEquals(listOf(onlyThumbId, rawId), dao.archiveTimelineIds(hidden, newest))
+        assertEquals(listOf(onlyThumbId, rawId), page(hidden))
         dao.reviveByIds(listOf(imgId))
         assertEquals("active", status(imgId))
         dao.syncArchive(hidden = true)
@@ -95,7 +98,7 @@ class ArchiveQueryTest {
         dao.unarchive(listOf(imgId))
         listOf(imgId, rawId, thumbId, hdId).forEach { assertEquals(false, archived(it)) }
         assertEquals(listOf("active", "active", "thumbnail_trash", "thumbnail_trash"), listOf(imgId, rawId, thumbId, hdId).map(::status))
-        assertEquals(listOf(onlyThumbId), dao.archiveTimelineIds(hidden, newest))
+        assertEquals(listOf(onlyThumbId), page(hidden))
         assertEquals(2, dao.countActiveTimeline(stacked = true))
     }
 
@@ -109,13 +112,11 @@ class ArchiveQueryTest {
         }
         dao.archive(ids, hidden = true)
         val (d, e, f) = ids
-        assertEquals(listOf(d, f, e), dao.archiveTimelineIds(hidden, SourceSort.DATE_DESC.ordinal))
-        assertEquals(listOf(e, f, d), dao.archiveTimelineIds(hidden, SourceSort.DATE_ASC.ordinal))
-        assertEquals(listOf(e, d, f), dao.archiveTimelineIds(hidden, SourceSort.SIZE_DESC.ordinal))
-        assertEquals(listOf(f, d, e), dao.archiveTimelineIds(hidden, SourceSort.SIZE_ASC.ordinal))
-        // 大小分组：300 B 与 50 B 都在「10 KB 以下」，2000 B 也是；点标题按区间全选
-        assertEquals(setOf(d, e, f), dao.archiveIdsBySize(hidden, 0, 10_240).toSet())
-        assertEquals(emptyList<Long>(), dao.archiveIdsBySize(hidden, 10_240, Long.MAX_VALUE))
+        assertEquals(listOf(d, f, e), page(hidden, SourceSort.DATE_DESC))
+        assertEquals(listOf(e, f, d), page(hidden, SourceSort.DATE_ASC))
+        assertEquals(listOf(e, d, f), page(hidden, SourceSort.SIZE_DESC))
+        assertEquals(listOf(f, d, e), page(hidden, SourceSort.SIZE_ASC))
+        assertEquals(3, dao.archiveCount(hidden))
     }
 
     @Test
@@ -141,8 +142,8 @@ class ArchiveQueryTest {
         listOf(sharedId, ownId, ownThumbId).forEach { assertEquals("archived", status(it)) }
         assertEquals("active", status(outsideId))
         // 归档后从这个范围（以及共用图所在的其他会话）里消失
-        assertEquals(emptyList<Long>(), sources.queryIds(QqScopeSql.ids(scope, QqContent.IMAGES, stacked = false)))
-        assertEquals(listOf(outsideId), sources.queryIds(QqScopeSql.ids(QqScopeIds(conversationId = 3), QqContent.IMAGES, stacked = false)))
+        assertEquals(emptyList<Long>(), db.gridIds(QqScopeSql.index(scope, QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)))
+        assertEquals(listOf(outsideId), db.gridIds(QqScopeSql.index(QqScopeIds(conversationId = 3), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)))
         val after = sources.queryArchiveCounts(QqScopeSql.archiveCounts(scope))
         assertEquals(0, after.images + after.thumbs)
     }

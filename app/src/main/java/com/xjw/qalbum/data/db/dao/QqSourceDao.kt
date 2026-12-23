@@ -1,6 +1,5 @@
 package com.xjw.qalbum.data.db.dao
 
-import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -9,17 +8,15 @@ import androidx.room.RawQuery
 import androidx.room.Upsert
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
-import com.xjw.qalbum.data.db.SizeBucketSql
-import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QqAutoArchiveEntity
-import com.xjw.qalbum.data.db.entity.QqImageContextEntity
 import com.xjw.qalbum.data.db.entity.QqOriginEntity
 import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
 import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.db.entity.QqPreviewCheckEntity
 import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
-import com.xjw.qalbum.domain.model.TimelineSection
+import com.xjw.qalbum.data.paging.gridQuery
+import com.xjw.qalbum.domain.model.SourceSort
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -257,7 +254,7 @@ interface QqSourceDao {
     @Query("SELECT id FROM qq_source_facets WHERE kind = :kind AND `key` = :key")
     suspend fun facetId(kind: Int, key: String): Long?
 
-    // ---- 浏览页的二级筛选（按会话 / 发送人在关联表上的索引范围聚合） ----
+    // ---- 浏览页的二级筛选（按会话 / 发送人在关联表上的索引范围聚合，沿索引顺序分组：先按图片排序会快些，但几百万行的大群放不进内存） ----
 
     /** 会话里的成员：群里优先显示群名片，昵称作为补充名称 */
     @Query("""SELECT * FROM (
@@ -290,13 +287,7 @@ interface QqSourceDao {
     ) WHERE count + thumbCount > 0 ORDER BY bytes + thumbBytes DESC, count + thumbCount DESC""")
     fun observeSenderConversations(senderId: Long): Flow<List<QqSourceFacet>>
 
-    // ---- 范围内的图片（SQL 由 QqScopeSql 按范围 / 内容 / 排序拼出） ----
-
-    @RawQuery(observedEntities = [ImageEntity::class, QqImageContextEntity::class])
-    fun pagingScope(query: SupportSQLiteQuery): PagingSource<Int, ImageEntity>
-
-    @RawQuery(observedEntities = [ImageEntity::class, QqImageContextEntity::class])
-    fun observeBuckets(query: SupportSQLiteQuery): Flow<List<ImageDao.BucketCountRow>>
+    // ---- 范围内的图片（SQL 由 QqScopeSql 按范围 / 内容拼出） ----
 
     @RawQuery
     suspend fun queryIds(query: SupportSQLiteQuery): List<Long>
@@ -429,7 +420,7 @@ interface QqSourceDao {
         SELECT c.id AS previewId, c.path AS previewPath, c.size AS previewSize, c.width AS previewWidth,
         c.height AS previewHeight, c.mtime AS previewTime, r.path AS rawPath, r.width AS rawWidth, r.height AS rawHeight, r.mtime AS rawTime
         FROM raws CROSS JOIN images r ON r.id = raws.id
-        CROSS JOIN images c INDEXED BY index_images_status_source_type_mtime_variant_hidden
+        CROSS JOIN images c INDEXED BY index_images_stats
             ON c.status IN ('active', 'archived') AND c.source_type = 'chatimg' AND c.mtime BETWEEN r.mtime - :after AND r.mtime + :before
         WHERE r.source_type = 'chatraw' AND r.status IN ('active', 'archived')
           AND NOT EXISTS (SELECT 1 FROM image_qq_origins l WHERE l.image_id = c.id)
@@ -489,29 +480,14 @@ interface QqSourceDao {
     suspend fun autoArchiveEntries(): List<QqAutoArchiveEntity>
 }
 
-/** 排序：日期 / 大小 × 降序 / 升序（与 SourceSort 的顺序一致）；合并显示时大小按整组合计 */
-enum class QqScopeOrder(private val column: String?, private val direction: String) {
-    DATE_DESC(null, "DESC"),
-    DATE_ASC(null, "ASC"),
-    SIZE_DESC("size", "DESC"),
-    SIZE_ASC("size", "ASC"),
-    ;
-
-    fun sql(stacked: Boolean): String {
-        val key = when {
-            column == null -> "i.mtime"
-            stacked -> "i.variant_bytes"
-            else -> "i.size"
-        }
-        return "$key $direction, i.id $direction"
-    }
-}
-
 /**
  * 浏览范围的 SQL。分类范围先从关联表按索引取出图片 id，再按主键回表（状态条件加 `+` 禁用索引，
  * 避免规划器改走 status 索引扫全库）；「全部」范围则沿用 images 上的状态 / 时间索引，逐行核对是否有关联。
  */
 object QqScopeSql {
+    /** 超过这么多张时，扫一遍统计索引比逐张按 id 取快 */
+    private const val MANY_PICTURES = 1_000
+
     private fun content(content: QqContent, indexed: Boolean): String {
         val p = if (indexed) "" else "+"
         return when (content) {
@@ -541,52 +517,23 @@ object QqScopeSql {
         return "${contents(set, indexed = all)} AND $scopeSql" to args
     }
 
-    /** 浏览网格的条件：合并显示时同一张图只留代表图（只对图片生效，缩略图本就各自独立） */
-    private fun browse(ids: QqScopeIds, content: QqContent, stacked: Boolean): Pair<String, List<Any>> {
-        val (w, args) = where(ids, setOf(content))
-        return (if (stacked(content, stacked)) "$w AND +i.variant_hidden = 0" else w) to args
-    }
-
-    private fun stacked(content: QqContent, stacked: Boolean) = stacked && content == QqContent.IMAGES
-
-    /** 合并显示时按整组合计的大小 */
-    private fun sizeColumn(content: QqContent, stacked: Boolean) = if (stacked(content, stacked)) "i.variant_bytes" else "i.size"
-
     private fun query(sql: String, args: List<Any>) = SimpleSQLiteQuery(sql, args.toTypedArray())
 
-    fun page(ids: QqScopeIds, content: QqContent, order: QqScopeOrder, stacked: Boolean): SupportSQLiteQuery {
-        val (w, args) = browse(ids, content, stacked)
-        return query("SELECT i.* FROM images i WHERE $w ORDER BY ${order.sql(stacked(content, stacked))}", args)
-    }
-
-    fun dateBuckets(ids: QqScopeIds, content: QqContent, stacked: Boolean): SupportSQLiteQuery {
-        val (w, args) = browse(ids, content, stacked)
-        return query("SELECT i.date_bucket AS bucketKey, COUNT(*) AS count FROM images i WHERE $w GROUP BY i.date_bucket", args)
-    }
-
-    /** 大小分桶与图库 sizeBucketId 一致 */
-    fun sizeBuckets(ids: QqScopeIds, content: QqContent, stacked: Boolean): SupportSQLiteQuery {
-        val (w, args) = browse(ids, content, stacked)
-        val size = sizeColumn(content, stacked)
-        return query("SELECT ${SizeBucketSql.key(size)} AS bucketKey, COUNT(*) AS count FROM images i WHERE $w GROUP BY bucketKey", args)
-    }
-
-    /** 网格里的全部图片（全选） */
-    fun ids(ids: QqScopeIds, content: QqContent, stacked: Boolean): SupportSQLiteQuery {
-        val (w, args) = browse(ids, content, stacked)
-        return query("SELECT i.id FROM images i WHERE $w", args)
-    }
-
-    /** 网格里某个分组的全部图片（点分组标题全选） */
-    fun sectionIds(ids: QqScopeIds, content: QqContent, stacked: Boolean, section: TimelineSection): SupportSQLiteQuery {
-        val (w, args) = browse(ids, content, stacked)
-        return when (section) {
-            is TimelineSection.Day -> query("SELECT i.id FROM images i WHERE $w AND +i.mtime >= ? AND +i.mtime < ?", args + listOf(section.from, section.until))
-            is TimelineSection.Size -> {
-                val size = sizeColumn(content, stacked)
-                query("SELECT i.id FROM images i WHERE $w AND +$size >= ? AND +$size < ?", args + listOf(section.low, section.high))
-            }
-        }
+    /**
+     * 浏览网格的有序清单。[stacked] 时同一张图只留代表图、大小按整组合计（只对图片生效，缩略图本就各自独立）。
+     * 全部来源、以及图多的范围（[count] 是范围里的张数）从统计索引里挑，不翻图片表；图少的直接按 id 取。
+     */
+    fun index(ids: QqScopeIds, content: QqContent, sort: SourceSort, stacked: Boolean, count: Int = 0): SupportSQLiteQuery {
+        val all = ids.conversationId == null && ids.senderId == null
+        val many = all || count > MANY_PICTURES
+        val (scopeSql, args) = scope(ids)
+        val merged = stacked && content == QqContent.IMAGES
+        // `+image_id`：先把有来源的 id 取成一个集合，不逐张到关联表里找
+        val scoped = if (all) "i.id IN (SELECT +image_id FROM qq_image_contexts)" else if (many) "+$scopeSql" else scopeSql
+        return gridQuery(
+            "images i WHERE ${content(content, indexed = many)} AND $scoped" + if (merged) " AND +i.variant_hidden = 0" else "", args, sort,
+            id = "i.id", time = "i.mtime", bytes = if (merged) "i.variant_bytes" else "i.size",
+        )
     }
 
     /** 也出现在范围之外（其他会话或其他发送人）的图片 */

@@ -276,7 +276,6 @@ private fun CleanupMainScreen(
     val storage by viewModel.storage.collectAsState()
     val archived by viewModel.archivedCount.collectAsState()
     val rules by viewModel.rules.collectAsState()
-    val chatRules by viewModel.chatRules.collectAsState()
     val sources by viewModel.sources.collectAsState()
     val running by viewModel.running.collectAsState()
     val quarantineStats by viewModel.quarantineStats.collectAsState()
@@ -329,6 +328,8 @@ private fun CleanupMainScreen(
                 }
             }
             if (chatAvailable) {
+                // 不显示时不订阅：这几条统计要翻几遍整张表
+                val chatRules by viewModel.chatRules.collectAsState()
                 StaggeredEntrance(2) {
                     SegmentedGroup(header = "按聊天") {
                         item("sources") { position ->

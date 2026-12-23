@@ -1,12 +1,14 @@
 package com.xjw.qalbum.ui.imageloading
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.asImage
+import coil3.decode.ContentMetadata
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.disk.DiskCache
@@ -23,6 +25,7 @@ import coil3.request.Options
 import coil3.request.crossfade
 import coil3.size.Dimension
 import coil3.size.Size
+import coil3.toUri
 import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.domain.model.AccessMode
@@ -56,11 +59,10 @@ import java.util.concurrent.atomic.AtomicReference
  * Coil3 自定义 Fetcher：图库/搜索/清理等网格缩略图与详情页原图的读取入口。
  *
  * 读取路径（快到慢）：
- * 1. Coil 磁盘缓存命中 → 本地文件直读，零 IPC（缓存由本文件的 fetcher 自行读写，
- *    Coil 内置磁盘缓存只服务网络 fetcher，对自定义 fetcher 不生效）；
- * 2. AIDL fd 快路径（[FdFastPath]）→ 一次 binder 往返拿 ParcelFileDescriptor 直读；
- * 3. provider（Shizuku shell / libsu）兜底 → 每图派生进程/串行 shell，读到后同样落盘缓存，
- *    保证滑回不再重走慢路径。
+ * 1. AIDL fd 快路径（[FdFastPath]）→ 一次 binder 往返拿 ParcelFileDescriptor，解码器直接从它读，不拷一份；
+ * 2. 快路径没就绪时先查磁盘缓存（由本文件的 fetcher 自行读写，Coil 内置的只服务网络 fetcher）；
+ * 3. 再没有就经 provider（Shizuku shell / libsu）读 → 每图派生进程/串行 shell，读到后存进磁盘缓存，
+ *    滑回来不再重走慢路径。
  *
  * 用法：UI 端用 `AsyncImage(model = ImageEntityModel(entity))`。
  *
@@ -102,7 +104,8 @@ private fun DemoMode.keySuffix(): String = if (isOn) "&demo" else ""
  */
 internal class FdFastPath(
     private val accessManager: AccessManager,
-    private val fileOpsClient: FileOpsClient,
+    /** 一般是 [FileOpsClient.bind] */
+    private val bind: suspend (AccessMode) -> BoundFileOps?,
 ) {
     private data class ActiveBinding(
         val mode: AccessMode,
@@ -146,6 +149,18 @@ internal class FdFastPath(
     }
 
     /**
+     * 打开 App 时先连上：Shizuku 新起特权进程要两三秒，等进图库才连，第一屏只能逐张派生进程慢慢读。
+     * Shizuku 的连接在 App 启动后稍晚才送到，等它一会儿；没授权的什么也不做。
+     */
+    suspend fun warmUp() {
+        val access = accessManager.current()
+        repeat(if (access.getAccessMode() == AccessMode.SHIZUKU) 10 else 1) {
+            if (access.isAvailable()) return maybeBindAsync(access.getAccessMode())
+            delay(300)
+        }
+    }
+
+    /**
      * 等快路径就绪（最多 [timeoutMs]）：视频取帧只能读 fd（要能随机读），不像图片可以降级成 provider 流式读。
      */
     suspend fun awaitReady(timeoutMs: Long): Boolean {
@@ -164,7 +179,7 @@ internal class FdFastPath(
         if (!binding.compareAndSet(false, true)) return
         scope.launch {
             try {
-                val fresh = fileOpsClient.bind(mode)
+                val fresh = bind(mode)
                 if (fresh != null) {
                     val active = ActiveBinding(mode, fresh)
                     if (accessManager.current().getAccessMode() != mode) {
@@ -215,14 +230,23 @@ private suspend fun acquireProviderStream(accessManager: AccessManager, path: St
     return stream
 }
 
-/** fd 快路径优先、provider 兜底；返回的流由 Coil 的 Source 生命周期负责关闭。 */
-private suspend fun openSourceStream(
-    fastPath: FdFastPath,
-    accessManager: AccessManager,
-    path: String,
-): InputStream = fastPath.openRead(path)
-    ?.let(ParcelFileDescriptor::AutoCloseInputStream)
-    ?: acquireProviderStream(accessManager, path)
+private fun streamResult(stream: InputStream, metadata: ImageSource.Metadata? = null): SourceFetchResult = SourceFetchResult(
+    source = ImageSource(source = stream.source().buffer(), fileSystem = FileSystem.SYSTEM, metadata = metadata),
+    mimeType = null,
+    dataSource = DataSource.DISK,
+)
+
+/** 特权进程打开的文件：带上 fd，Android 10 起解码器直接从它读，不先拷一份（以下的从流里读） */
+private fun fdResult(pfd: ParcelFileDescriptor): SourceFetchResult = streamResult(
+    ParcelFileDescriptor.AutoCloseInputStream(pfd),
+    ContentMetadata("content://fd".toUri(), AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)),
+)
+
+private fun cachedResult(cache: DiskCache, key: String, snapshot: DiskCache.Snapshot): SourceFetchResult = SourceFetchResult(
+    source = ImageSource(file = snapshot.data, fileSystem = cache.fileSystem, diskCacheKey = key, closeable = snapshot),
+    mimeType = null,
+    dataSource = DataSource.DISK,
+)
 
 private class ImageEntityFetcher(
     private val data: ImageEntityModel,
@@ -236,132 +260,35 @@ private class ImageEntityFetcher(
     override suspend fun fetch(): FetchResult {
         val entity = data.entity
         if (demo.current()) return demoResult(entity.demoSeed, entity.width, entity.height, options)
-        if (data.tile) {
-            for (path in smallerVersions(entity, options.size)) {
-                fetchSmallerVersion(path)?.let { return it }
-            }
+        // 更小的版本不一定在：打不开只多一次 binder 往返；QQ 留下的空文件也跳过
+        val smaller = if (data.tile) smallerVersions(entity, options.size) else emptyList()
+        for (path in smaller + entity.path) {
+            val file = fastPath.openRead(path) ?: continue
+            if (file.statSize > 0) return fdResult(file)
+            file.close()
         }
-        val diskKey = entityDiskKey(entity)
-        if (options.diskCachePolicy.readEnabled) {
-            readFromDiskCache(diskKey)?.let { return it }
-        }
-        if (options.diskCachePolicy.writeEnabled) {
-            writeToDiskCache(diskKey, entity.path, entity.size)?.let { return it }
-        }
-        val stream = openSourceStream(fastPath, accessManager, entity.path)
-        return SourceFetchResult(
-            source = ImageSource(source = stream.source().buffer(), fileSystem = FileSystem.SYSTEM),
-            mimeType = entity.mime,
-            dataSource = DataSource.DISK,
-        )
+        diskCache?.let { cachedByProvider(it, entity) }?.let { return it }
+        return streamResult(acquireProviderStream(accessManager, entity.path))
     }
 
-    private fun readFromDiskCache(key: String, mimeType: String? = data.entity.mime): SourceFetchResult? {
-        val cache = diskCache ?: return null
-        val snapshot = runCatching { cache.openSnapshot(key) }.getOrNull() ?: return null
-        return SourceFetchResult(
-            source = ImageSource(
-                file = snapshot.data,
-                fileSystem = cache.fileSystem,
-                diskCacheKey = key,
-                closeable = snapshot,
-            ),
-            mimeType = mimeType,
-            dataSource = DataSource.DISK,
-        )
-    }
-
-    /**
-     * 读同一张图的另一个（更小的）版本：先查磁盘缓存，再只走 fd 快路径打开（不存在时一次 binder 往返即返回 null，
-     * 快路径未就绪也返回 null，交给原文件的读取流程）。同一 MD5 的版本内容不变，缓存键不带大小 / 时间。
-     */
-    private suspend fun fetchSmallerVersion(path: String): SourceFetchResult? {
-        val key = "qalbum-version://$path"
-        if (options.diskCachePolicy.readEnabled) readFromDiskCache(key, mimeType = null)?.let { return it }
-        val pfd = fastPath.openRead(path) ?: return null
-        val stream = ParcelFileDescriptor.AutoCloseInputStream(pfd)
-        val cache = diskCache
-        val editor = if (cache != null && options.diskCachePolicy.writeEnabled) runCatching { cache.openEditor(key) }.getOrNull() else null
-        if (cache == null || editor == null) {
-            return SourceFetchResult(ImageSource(stream.source().buffer(), FileSystem.SYSTEM), mimeType = null, dataSource = DataSource.DISK)
-        }
+    /** 磁盘缓存里的那份，没有就经 provider 读来存下；存不了返回 null，不挡住显示 */
+    private suspend fun cachedByProvider(cache: DiskCache, entity: ImageEntity): FetchResult? {
+        val key = entityDiskKey(entity)
+        var editor: DiskCache.Editor? = null
         return try {
-            val copied = stream.source().use { source -> cache.fileSystem.write(editor.data) { writeAll(source) } }
-            if (copied <= 0L) throw IOException("图片为空：$path")
-            val snapshot = editor.commitAndOpenSnapshot() ?: return null
-            SourceFetchResult(
-                source = ImageSource(file = snapshot.data, fileSystem = cache.fileSystem, diskCacheKey = key, closeable = snapshot),
-                mimeType = null,
-                dataSource = DataSource.DISK,
-            )
-        } catch (ce: CancellationException) {
-            runCatching { editor.abort() }
-            throw ce
+            cache.openSnapshot(key)?.let { return cachedResult(cache, key, it) }
+            editor = cache.openEditor(key) ?: return null
+            val copied = acquireProviderStream(accessManager, entity.path).source().use { source ->
+                cache.fileSystem.write(editor.data) { writeAll(source) }
+            }
+            if (copied != entity.size) throw IOException("图片读取长度变化：${entity.path} ($copied != ${entity.size})")
+            editor.commitAndOpenSnapshot()?.let { cachedResult(cache, key, it) }
         } catch (t: Throwable) {
-            runCatching { editor.abort() }
-            Timber.w(t, "小版本读取失败，改读原文件：$path")
+            editor?.let { runCatching { it.abort() } }
+            if (t is CancellationException) throw t
+            Timber.w(t, "图片缓存失败：${entity.path}")
             null
         }
-    }
-
-    /** 完整源文件流式落盘；任何一步失败返回 null，缓存故障绝不挡住直接展示。 */
-    private suspend fun writeToDiskCache(key: String, path: String, expectedSize: Long): SourceFetchResult? {
-        val cache = diskCache ?: return null
-        val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return null
-        return try {
-            val copied = try {
-                copySourceTo(cache, editor.data, path, expectedSize, preferFastPath = true)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (io: IOException) {
-                Timber.w(io, "fd/cache 读取失败，provider 复读一次：$path")
-                copySourceTo(cache, editor.data, path, expectedSize, preferFastPath = false)
-            }
-            if (copied <= 0L) throw IOException("图片为空：$path")
-            val snapshot = editor.commitAndOpenSnapshot()
-            if (snapshot == null) {
-                editor.abort()
-                return null
-            }
-            SourceFetchResult(
-                source = ImageSource(
-                    file = snapshot.data,
-                    fileSystem = cache.fileSystem,
-                    diskCacheKey = key,
-                    closeable = snapshot,
-                ),
-                mimeType = data.entity.mime,
-                dataSource = DataSource.DISK,
-            )
-        } catch (ce: CancellationException) {
-            runCatching { editor.abort() }
-            throw ce
-        } catch (t: Throwable) {
-            runCatching { editor.abort() }
-            Timber.w(t, "图片磁盘缓存写入失败：$key")
-            null
-        }
-    }
-
-    private suspend fun copySourceTo(
-        cache: DiskCache,
-        target: okio.Path,
-        path: String,
-        expectedSize: Long,
-        preferFastPath: Boolean,
-    ): Long {
-        val stream = if (preferFastPath) {
-            openSourceStream(fastPath, accessManager, path)
-        } else {
-            acquireProviderStream(accessManager, path)
-        }
-        val copied = stream.source().use { source ->
-            cache.fileSystem.write(target) { writeAll(source) }
-        }
-        if (expectedSize > 0L && copied != expectedSize) {
-            throw IOException("图片读取长度变化：$path ($copied != $expectedSize)")
-        }
-        return copied
     }
 
     class Factory(
@@ -395,19 +322,8 @@ private class FilePathFetcher(
                 dataSource = DataSource.DISK,
             )
         }
-        // 裸路径无 size/mtime 版本信息，不落磁盘缓存（避免文件原位替换后读到陈旧内容）；
-        // fd 直读为流式，不整图进内存
-        val pfd = fastPath.openRead(data.path)
-        val source = if (pfd != null) {
-            ParcelFileDescriptor.AutoCloseInputStream(pfd).source().buffer()
-        } else {
-            acquireProviderStream(accessManager, data.path).source().buffer()
-        }
-        return SourceFetchResult(
-            source = ImageSource(source = source, fileSystem = FileSystem.SYSTEM),
-            mimeType = null,
-            dataSource = DataSource.DISK,
-        )
+        // 裸路径无 size/mtime 版本信息，不落磁盘缓存（避免文件原位替换后读到陈旧内容）
+        return fastPath.openRead(data.path)?.let(::fdResult) ?: streamResult(acquireProviderStream(accessManager, data.path))
     }
 
     class Factory(
@@ -440,13 +356,7 @@ private class VideoFrameFetcher(
         val key = "qalbum-video://${data.path}?size=${data.size}&mt=${data.mtime}"
         val cache = diskCache
         if (cache != null && options.diskCachePolicy.readEnabled) {
-            runCatching { cache.openSnapshot(key) }.getOrNull()?.let { snapshot ->
-                return SourceFetchResult(
-                    source = ImageSource(file = snapshot.data, fileSystem = cache.fileSystem, diskCacheKey = key, closeable = snapshot),
-                    mimeType = "image/jpeg",
-                    dataSource = DataSource.DISK,
-                )
-            }
+            runCatching { cache.openSnapshot(key) }.getOrNull()?.let { return cachedResult(cache, key, it) }
         }
         val own = File(data.path)
         val pfd = if (own.canRead()) {
@@ -465,11 +375,7 @@ private class VideoFrameFetcher(
                     val snapshot = editor.commitAndOpenSnapshot()
                     if (snapshot != null) {
                         frame.recycle()
-                        return SourceFetchResult(
-                            source = ImageSource(file = snapshot.data, fileSystem = cache.fileSystem, diskCacheKey = key, closeable = snapshot),
-                            mimeType = "image/jpeg",
-                            dataSource = DataSource.DISK,
-                        )
+                        return cachedResult(cache, key, snapshot)
                     }
                 } catch (ce: CancellationException) {
                     runCatching { editor.abort() }
@@ -557,9 +463,8 @@ internal fun buildImageLoader(
         .diskCache {
             DiskCache.Builder()
                 .directory(File(context.cacheDir, "image_cache").toOkioPath())
-                // 512 MB 磁盘缓存：由 ImageEntityFetcher 自行读写（Coil 内置只服务网络
-                // fetcher），滑动回读命中本地文件，不再逐图经特权 IPC 重读原图
-                .maxSizeBytes(512L * 1024 * 1024)
+                // 只存快路径没就绪时读过的图和视频封面
+                .maxSizeBytes(128L * 1024 * 1024)
                 .build()
         }
         .crossfade(180)

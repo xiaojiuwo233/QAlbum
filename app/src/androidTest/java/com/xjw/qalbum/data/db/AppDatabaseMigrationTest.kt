@@ -5,9 +5,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.xjw.qalbum.data.db.dao.QqContent
+import com.xjw.qalbum.data.db.dao.QqScopeIds
+import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.qq.QqCachePaths
+import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
+import com.xjw.qalbum.service.cleanup.rules.RuleSql
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +37,45 @@ class AppDatabaseMigrationTest {
         val migrations = AppDatabase.allMigrations()
         assertEquals((FIRST_PUBLISHED until AppDatabase.VERSION).toList(), migrations.map { it.startVersion })
         assertEquals((FIRST_PUBLISHED + 1..AppDatabase.VERSION).toList(), migrations.map { it.endVersion })
+    }
+
+    @Test
+    fun migrate30To31_statisticsReadOnlyTheIndex() {
+        val name = "migration-30-31"
+        helper.createDatabase(name, 30).use { db ->
+            image(db, 1, familyPaths("0123456789abcdef0123456789abcdef")[1])
+            // 1.0 之前的回收站记录没有组号
+            for (group in listOf("NULL", "NULL", "'a'")) {
+                db.execSQL("INSERT INTO quarantine(image_id, original_path, quarantine_path, reason, size, quarantined_at, expires_at, state, group_id) " +
+                    "VALUES((SELECT COALESCE(MAX(image_id), 0) + 1 FROM quarantine), '/a', '/b', '', 1, 1, 1, 'ready', $group)")
+            }
+        }
+        helper.runMigrationsAndValidate(name, 31, true, AppDatabase.MIGRATION_30_31).use { db ->
+            assertEquals(1L, scalarLong(db, "SELECT COUNT(*) FROM images WHERE size = 100"))
+            assertEquals(3L, scalarLong(db, "SELECT COUNT(DISTINCT group_id) FROM quarantine"))
+            val day = 24L * 60 * 60 * 1000
+            val rules = listOf(CleanupRule.Thumbnails, CleanupRule.OldPictures, CleanupRule.TimeRange(0, day, "")).flatMap { rule ->
+                val part = rule.where(rule.defaultOption, 400 * day)
+                listOf(RuleSql.stats(part, rule.scope), RuleSql.days(part, rule.scope)) + SourceSort.entries.map { RuleSql.index(part, rule.scope, it) }
+            }
+            val statistics = listOf(
+                "SELECT source_type, COUNT(*), SUM(size) FROM images WHERE status = 'active' AND source_type <> 'chatthumb' GROUP BY source_type",
+                "SELECT COUNT(*), SUM(size) FROM images WHERE source_type = 'chatthumb' AND status = 'thumbnail_trash'",
+                "SELECT COUNT(*), SUM(size) FROM images WHERE status = 'deleted' AND deleted_at >= 1",
+                "SELECT date_bucket, COUNT(*) FROM images WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0 GROUP BY date_bucket",
+            )
+            // 全部来源与图多的群
+            val sources = QqContent.entries.flatMap { content ->
+                SourceSort.entries.flatMap { sort ->
+                    listOf(QqScopeIds(), QqScopeIds(conversationId = 1), QqScopeIds(senderId = 1)).map { QqScopeSql.index(it, content, sort, stacked = true, count = 5_000) }
+                }
+            }
+            // 少一列就要把每张图从表里取一遍
+            for (sql in statistics + (rules + sources).map { it.sql.replace("?", "1") }) {
+                val plan = plan(db, sql)
+                assertTrue("$sql\n$plan", "COVERING INDEX index_images_stats" in plan)
+            }
+        }
     }
 
     @Test

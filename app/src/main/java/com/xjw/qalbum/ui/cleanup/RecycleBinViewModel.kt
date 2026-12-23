@@ -2,11 +2,8 @@ package com.xjw.qalbum.ui.cleanup
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import androidx.paging.map as pagingMap
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.analytics.elapsedMs
 import com.xjw.qalbum.analytics.originalsDeleted
@@ -23,7 +20,6 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.service.cleanup.ArchiveManager
@@ -33,8 +29,7 @@ import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
-import com.xjw.qalbum.ui.gallery.dateDirectory
-import com.xjw.qalbum.ui.gallery.sizeDirectory
+import com.xjw.qalbum.ui.gallery.IndexedGrid
 import com.xjw.qalbum.ui.gallery.withDayHeaders
 import com.xjw.qalbum.ui.gallery.withSizeBuckets
 import com.xjw.qalbum.ui.imageloading.FileAccessPath
@@ -52,8 +47,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -111,7 +104,7 @@ class RecycleBinViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupDao.QuarantineStatsRow(0, 0))
 
     /** 回收站里的删除原因，按张数从多到少 */
-    val reasons: StateFlow<List<ReasonFilter>> = dao.observeTrashReasons(RecycleBinSql.trashReasons()).calmDuringBulkWrites()
+    val reasons: StateFlow<List<ReasonFilter>> = dao.observeTrashReasons().calmDuringBulkWrites()
         .throttle()
         .map { rows ->
             rows.groupBy { trashReasonLabel(it.reason) }
@@ -152,55 +145,32 @@ class RecycleBinViewModel(
     /** 看图时取到的各组的各个版本：图片 id → 回收站记录（每次取版本时更新） */
     private val members = ConcurrentHashMap<Long, TrashUnit>()
 
-    /** 当前网格的分组计数（日期或大小）与排序：分组标题和快速滚动条共用 */
-    private class Groups(val counts: StateFlow<Map<Long, Int>?>, val sort: SourceSort)
-
-    private val groups = MutableStateFlow<Groups?>(null)
+    private val grid = IndexedGrid(db, refreshGate)
 
     val photos: Flow<PagingData<GalleryTimelineItem>> = key
         .flatMapLatest { k ->
-            val deleted = k.content == BinContent.DELETED
-            val buckets = if (deleted) RecycleBinSql.trashBuckets(k.sort.byDate, k.reasons) else RecycleBinSql.backupBuckets(k.sort.byDate)
-            groups.value = Groups(
-                dao.observeBinBuckets(buckets).calmDuringBulkWrites().map { rows -> rows.associate { it.bucketKey to it.count } }
-                    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null),
-                k.sort,
-            )
-            // 分组标题上的张数每次刷新时现查：刚恢复 / 删除完，标题与网格一致
-            val counts = flow { emit(dao.binBuckets(buckets).associate { it.bucketKey to it.count }) }
-            val pages: Flow<PagingData<GalleryTimelineItem.Photo>> = if (deleted) {
-                Pager(PAGING, pagingSourceFactory = refreshGate.gated { dao.pagingTrash(RecycleBinSql.trashPage(k.sort, k.reasons)) })
-                    .flow.map { data -> data.pagingMap { unit -> GalleryTimelineItem.Photo(unit.display(), unit) } }
+            val pages: Flow<PagingData<GalleryTimelineItem.Photo>> = if (k.content == BinContent.DELETED) {
+                grid.pages(RecycleBinSql.trashIndex(k.sort, k.reasons), k.sort, "quarantine") { ids ->
+                    dao.trashUnits(RecycleBinSql.trashUnits(ids)).associateBy({ it.image.id }) { GalleryTimelineItem.Photo(it.display(), it) }
+                }
             } else {
-                Pager(PAGING, pagingSourceFactory = refreshGate.gated { dao.pagingBackups(RecycleBinSql.backupPage(k.sort)) })
-                    .flow.map { data -> data.pagingMap { backup -> GalleryTimelineItem.Photo(backup.image, backup) } }
+                grid.pages(RecycleBinSql.backupIndex(k.sort), k.sort, "original_backups") { ids ->
+                    dao.backupUnits(RecycleBinSql.backupUnits(ids)).associateBy({ it.image.id }) { GalleryTimelineItem.Photo(it.image, it) }
+                }
             }
-            if (k.sort.byDate) pages.withDayHeaders(counts, note = ::expiryNote) { it.binTime() }
-            else pages.withSizeBuckets(counts) { it.binBytes() }
+            if (k.sort.byDate) pages.withDayHeaders(grid.counts, note = ::expiryNote) { it.binTime() }
+            else pages.withSizeBuckets(grid.counts) { it.binBytes() }
         }
         .cachedIn(viewModelScope)
 
-    val directory: StateFlow<ScrollDirectory?> = groups
-        .flatMapLatest { source ->
-            source?.counts?.map { counts ->
-                counts?.let {
-                    if (source.sort.byDate) dateDirectory(it, ascending = !source.sort.descending)
-                    else sizeDirectory(it, ascending = !source.sort.descending)
-                }
-            } ?: flowOf(null)
-        }
+    val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** 点分组标题全选：这一天 / 这个大小区间的全部 */
-    suspend fun sectionIds(section: TimelineSection): List<Long> = ids(section)
+    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
     /** 右上角全选：当前筛选下的全部 */
-    suspend fun allIds(): Set<Long> = ids(null).toSet()
-
-    private suspend fun ids(section: TimelineSection?): List<Long> {
-        val k = key.first()
-        return dao.binIds(if (k.content == BinContent.DELETED) RecycleBinSql.trashIds(k.reasons, section) else RecycleBinSql.backupIds(section))
-    }
+    suspend fun allIds(): Set<Long> = grid.allIds()
 
     /** 格子：回收站里的图显示移入时生成的缩略图（没有时读回收站里的文件），压缩前的原图显示压缩后的图片 */
     fun tileModel(photo: GalleryTimelineItem.Photo): Any = when (val tag = photo.tag) {
@@ -426,10 +396,6 @@ class RecycleBinViewModel(
         const val PAGE = 200
         const val SQL_CHUNK = 500
         const val DAY_MS = 24L * 60 * 60 * 1000
-        val PAGING = PagingConfig(
-            pageSize = 60, prefetchDistance = 120, initialLoadSize = 180,
-            enablePlaceholders = true, jumpThreshold = ImageRepository.JUMP_THRESHOLD,
-        )
     }
 
     /** 日期分组标题后附上到期天数 */

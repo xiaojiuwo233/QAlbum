@@ -8,7 +8,6 @@ import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.domain.model.GallerySort
-import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineWindow
 import com.xjw.qalbum.data.paging.BulkWrites
 import com.xjw.qalbum.data.paging.IdPagingSource
@@ -57,25 +56,7 @@ class ImageRepository(
             GallerySort.DATE_ASC -> if (stacked) imageDao.pagingStackedTimelineByDateAsc() else imageDao.pagingActiveTimelineByDateAsc()
             GallerySort.SIZE_DESC -> if (stacked) imageDao.pagingStackedTimelineBySize() else imageDao.pagingActiveTimelineBySize()
         }
-        return IdPagingSource(ids) { page ->
-            val images = imageDao.getAnyByIds(page).associateBy { it.id }
-            page.mapNotNull(images::get)
-        }
-    }
-
-    /** 归档页：每张图一格；[statuses] 见 ArchiveManager.statusesOf */
-    fun archiveTimelinePager(statuses: List<String>, sort: SourceSort, gate: RefreshGate): Flow<PagingData<ImageEntity>> {
-        return Pager(
-            config = PagingConfig(
-                pageSize = 50,
-                prefetchDistance = 100,
-                initialLoadSize = 150,
-                // 占位：快速滚动条可直接拖到任意位置（同 timelinePager）
-                enablePlaceholders = true,
-                jumpThreshold = JUMP_THRESHOLD,
-            ),
-            pagingSourceFactory = gate.gated { imageDao.pagingArchiveTimeline(statuses, sort.ordinal) },
-        ).flow
+        return IdPagingSource(ids, ::byIds)
     }
 
     fun observeTimelineDateBucketCounts(stacked: Boolean): Flow<Map<Long, Int>> =
@@ -93,22 +74,6 @@ class ImageRepository(
     /** 大小区间 [low, high)：合并显示时按整组合计 */
     suspend fun timelineIdsBySize(low: Long, high: Long, stacked: Boolean): List<Long> =
         if (stacked) imageDao.stackedIdsBySize(low, high) else imageDao.timelineIdsBySize(low, high)
-
-    suspend fun archiveIdsBetween(statuses: List<String>, from: Long, until: Long): List<Long> =
-        imageDao.archiveIdsBetween(statuses, from, until)
-
-    fun observeArchiveDateBucketCounts(statuses: List<String>): Flow<Map<Long, Int>> =
-        imageDao.observeArchiveDateBucketCounts(statuses).map { rows -> rows.toBucketCountMap() }.throttleLatest()
-
-    fun observeArchiveSizeBucketCounts(statuses: List<String>): Flow<Map<Long, Int>> =
-        imageDao.observeArchiveSizeBucketCounts(statuses).map { rows -> rows.toBucketCountMap() }.throttleLatest()
-
-    suspend fun archiveIdsBySize(statuses: List<String>, low: Long, high: Long): List<Long> =
-        imageDao.archiveIdsBySize(statuses, low, high)
-
-    /** 归档页看图仍全量取 id：集合由用户手动归档产生，规模与主时间线不同量级 */
-    suspend fun archiveTimelineIds(statuses: List<String>, sort: SourceSort): List<Long> =
-        imageDao.archiveTimelineIds(statuses, sort.ordinal)
 
     // ---- 详情页时间线窗口（keyset 定位，替代全量 id 装载）----
 
@@ -162,13 +127,14 @@ class ImageRepository(
 
     suspend fun getById(id: Long): ImageEntity? = imageDao.getById(id)
 
+    /** 网格一页的整行 */
+    suspend fun byIds(ids: List<Long>): Map<Long, ImageEntity> = imageDao.getAnyByIds(ids).associateBy { it.id }
+
     /** 同一张图的全部现存版本（原图 / 预览图 / 缩略图） */
     suspend fun familyMembers(group: Long): List<ImageEntity> = imageDao.familyMembers(group)
 
     // ---- 仪表盘统计 ----
 
-    fun observeImageCount(): Flow<Int> = imageDao.observeImageCount().throttleLatest()
-    fun observeTotalSize(): Flow<Long> = imageDao.observeTotalSize().throttleLatest()
     fun observeCleanedStats(): Flow<ImageDao.CleanedStatsRow> = imageDao.observeCleanedStats().calmDuringBulkWrites()
     fun observeCleanedStatsSince(since: Long): Flow<ImageDao.CleanedStatsRow> = imageDao.observeCleanedStatsSince(since).calmDuringBulkWrites()
     fun observeSourceBreakdown(): Flow<List<ImageDao.SourceBreakdownRow>> = imageDao.observeSourceBreakdown().throttleLatest()

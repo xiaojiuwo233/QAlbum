@@ -1,32 +1,16 @@
 package com.xjw.qalbum.data.db.dao
 
-import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.RawQuery
 import androidx.room.Update
-import androidx.sqlite.db.SupportSQLiteQuery
 import com.xjw.qalbum.data.db.entity.VideoEntity
 import kotlinx.coroutines.flow.Flow
 
-/** 视频页（查询由 VideoSql 拼出） */
+/** 视频页（网格的有序清单由 VideoSql 拼出） */
 @Dao
 interface VideoDao {
-
-    @RawQuery(observedEntities = [VideoEntity::class])
-    fun paging(query: SupportSQLiteQuery): PagingSource<Int, VideoEntity>
-
-    @RawQuery(observedEntities = [VideoEntity::class])
-    fun observeBuckets(query: SupportSQLiteQuery): Flow<List<ImageDao.BucketCountRow>>
-
-    /** 分组计数的一次性查询：每次网格刷新时现查，标题上的个数与刚做完的操作一致 */
-    @RawQuery
-    suspend fun buckets(query: SupportSQLiteQuery): List<ImageDao.BucketCountRow>
-
-    @RawQuery
-    suspend fun ids(query: SupportSQLiteQuery): List<Long>
 
     @Query("SELECT source, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM videos GROUP BY source")
     fun observeSources(): Flow<List<SourceStats>>

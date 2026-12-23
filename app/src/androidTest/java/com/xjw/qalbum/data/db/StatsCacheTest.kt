@@ -65,6 +65,14 @@ class StatsCacheTest {
     }
 
     @Test
+    fun aClosedPagesQueryIsNotUsedAgain() = runBlocking {
+        val cache = StatsCache(db, scope)
+        withTimeout(5_000) { assertEquals("closed", cache.observe("page") { "closed" }.first()) }
+        db.imageDao().insertAll(listOf(image(1)))
+        withTimeout(10_000) { assertEquals(listOf("closed", "open"), cache.observe("page") { "open" }.take(2).toList()) }
+    }
+
+    @Test
     fun resultsNeverComputedArriveEvenWhileHeld() = runBlocking {
         val cache = StatsCache(db, scope)
         db.imageDao().insertAll(listOf(image(1)))

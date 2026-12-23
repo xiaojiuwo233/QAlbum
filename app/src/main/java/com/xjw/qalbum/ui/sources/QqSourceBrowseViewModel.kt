@@ -3,16 +3,12 @@ package com.xjw.qalbum.ui.sources
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.dao.QqArchiveCounts
 import com.xjw.qalbum.data.db.dao.QqSourceCounts
 import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
-import com.xjw.qalbum.data.db.dao.QqScopeOrder
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.db.dao.QqSourceFacet
 import com.xjw.qalbum.data.db.entity.ImageEntity
@@ -36,9 +32,8 @@ import com.xjw.qalbum.ui.gallery.FileSize
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.IndexedGrid
 import com.xjw.qalbum.ui.gallery.StackedSize
-import com.xjw.qalbum.ui.gallery.dateDirectory
-import com.xjw.qalbum.ui.gallery.sizeDirectory
 import com.xjw.qalbum.ui.gallery.withDateHeaders
 import com.xjw.qalbum.ui.gallery.withSizeHeaders
 import kotlinx.coroutines.CoroutineScope
@@ -87,9 +82,6 @@ private data class BrowseKey(val ids: QqScopeIds, val content: QqContent, val so
     /** 合并只对图片生效（缩略图各自独立） */
     val stackedImages: Boolean get() = stacked && content == QqContent.IMAGES
 }
-
-/** 当前网格的分组计数及其顺序（快速滚动条的目录用） */
-private data class BucketSource(val counts: StateFlow<Map<Long, Int>?>, val sort: SourceSort)
 
 /**
  * 来源浏览页：某个会话（可再按成员筛选）/ 某个发送人（可再按会话筛选）/ 全部已关联图片。
@@ -205,53 +197,25 @@ class QqSourceBrowseViewModel(
             BrowseKey(ids, kind, order, stack)
         }.distinctUntilChanged()
 
-    private val buckets = MutableStateFlow<BucketSource?>(null)
-
     /** 删除 / 保存后移入回收站期间关上：网格保持原样，删完统一刷新一次（不逐批重排、不跳位置） */
     private val refreshGate = RefreshGate()
 
-    val photos: Flow<PagingData<GalleryTimelineItem>> =
-        browseKey
-            .flatMapLatest { key ->
-                val pager = Pager(
-                    // 占位：快速滚动条可直接拖到任意位置
-                    PagingConfig(
-                        pageSize = 60, prefetchDistance = 120, initialLoadSize = 180,
-                        enablePlaceholders = true, jumpThreshold = ImageRepository.JUMP_THRESHOLD,
-                    ),
-                    pagingSourceFactory = refreshGate.gated {
-                        dao.pagingScope(QqScopeSql.page(key.ids, key.content, QqScopeOrder.valueOf(key.sort.name), key.stacked))
-                    },
-                ).flow
-                // 分组计数固化为热流：扫描 / 读取来源期间 PagingSource 频繁失效，每代分页只取缓存值
-                if (key.sort.byDate) {
-                    val counts = bucketCounts { dao.observeBuckets(QqScopeSql.dateBuckets(key.ids, key.content, key.stacked)).calmDuringBulkWrites() }
-                    buckets.value = BucketSource(counts, key.sort)
-                    pager.withDateHeaders(counts)
-                } else {
-                    val counts = bucketCounts { dao.observeBuckets(QqScopeSql.sizeBuckets(key.ids, key.content, key.stacked)).calmDuringBulkWrites() }
-                    buckets.value = BucketSource(counts, key.sort)
-                    // 合并显示时按整组合计分组，与排序一致
-                    pager.withSizeHeaders(counts, if (key.stackedImages) StackedSize else FileSize)
-                }
-            }
-            .cachedIn(viewModelScope)
+    private val grid = IndexedGrid(repository.db, refreshGate)
 
-    /** 快速滚动条的目录：与网格同一份分组计数 */
-    val directory: StateFlow<ScrollDirectory?> = buckets
-        .flatMapLatest { source ->
-            source?.counts?.map { counts ->
-                counts?.let {
-                    if (source.sort.byDate) dateDirectory(it, ascending = !source.sort.descending)
-                    else sizeDirectory(it, ascending = !source.sort.descending)
-                }
-            } ?: flowOf(null)
+    val photos: Flow<PagingData<GalleryTimelineItem>> = browseKey
+        .flatMapLatest { key ->
+            val count = (filter.value ?: lookup.value?.facet)?.totalCount ?: 0
+            val query = QqScopeSql.index(key.ids, key.content, key.sort, key.stacked, count)
+            val pages = grid.pages(query, key.sort, "images", "qq_image_contexts") { ids -> images.byIds(ids) }
+            if (key.sort.byDate) pages.withDateHeaders(grid.counts)
+            // 合并显示时按整组合计分组，与排序一致
+            else pages.withSizeHeaders(grid.counts, if (key.stackedImages) StackedSize else FileSize)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .cachedIn(viewModelScope)
 
-    private fun bucketCounts(query: () -> Flow<List<ImageDao.BucketCountRow>>): StateFlow<Map<Long, Int>?> =
-        query().map { rows -> rows.associate { it.bucketKey to it.count } }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    /** 快速滚动条的目录 */
+    val directory: StateFlow<ScrollDirectory?> = grid.directory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // ---- 偏好 ----
 
@@ -280,16 +244,10 @@ class QqSourceBrowseViewModel(
     // ---- 多选与看图页操作 ----
 
     /** 当前筛选范围、当前内容下的全部图片（全选；合并显示时只取代表图） */
-    suspend fun allIds(): Set<Long> {
-        val ids = scopeIds.value ?: return emptySet()
-        return dao.queryIds(QqScopeSql.ids(ids, content.value, settings.galleryStackVariants.first())).toSet()
-    }
+    suspend fun allIds(): Set<Long> = grid.allIds()
 
     /** 点分组标题全选：当前范围里这一组的全部图片 */
-    suspend fun sectionIds(section: TimelineSection): List<Long> {
-        val ids = scopeIds.value ?: return emptyList()
-        return dao.queryIds(QqScopeSql.sectionIds(ids, content.value, settings.galleryStackVariants.first(), section))
-    }
+    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
     /** 看图快照里刷新一张（压缩后大小与状态变了） */
     suspend fun entity(id: Long): ImageEntity? = images.getById(id)

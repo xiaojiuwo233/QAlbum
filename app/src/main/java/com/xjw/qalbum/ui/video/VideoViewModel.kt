@@ -3,11 +3,8 @@ package com.xjw.qalbum.ui.video
 import android.os.ParcelFileDescriptor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import androidx.paging.map as pagingMap
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.VideoSql
 import com.xjw.qalbum.data.db.dao.VideoDao
@@ -15,7 +12,6 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.VideoEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.service.demo.DemoMode
@@ -29,9 +25,8 @@ import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.IndexedGrid
 import com.xjw.qalbum.ui.gallery.SizeBucketing
-import com.xjw.qalbum.ui.gallery.dateDirectory
-import com.xjw.qalbum.ui.gallery.sizeDirectory
 import com.xjw.qalbum.ui.gallery.withDayHeaders
 import com.xjw.qalbum.ui.gallery.withSizeBuckets
 import com.xjw.qalbum.ui.imageloading.VideoFrameModel
@@ -47,9 +42,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -64,7 +56,7 @@ enum class VideoFilter(val label: String, val source: String?) {
     FILE("文件", VideoEntity.SOURCE_FILE),
 }
 
-/** 视频按大小分组（与 VideoSql.sizeKey 同一套） */
+/** 视频按大小分组 */
 internal object VideoSizeBuckets : SizeBucketing {
     override fun bucketOf(size: Long): Long = VideoSql.sizeBucket(size)
     override fun labelOf(bucket: Long): String = VideoSql.sizeLabel(bucket)
@@ -195,43 +187,26 @@ class VideoViewModel(
     /** 删除期间关上：网格保持原样，删完统一刷新 */
     private val refreshGate = RefreshGate()
 
-    private class Groups(val counts: StateFlow<Map<Long, Int>?>, val sort: SourceSort)
-
-    private val groups = MutableStateFlow<Groups?>(null)
+    private val grid = IndexedGrid(db, refreshGate, VideoSizeBuckets)
 
     val videos: Flow<PagingData<GalleryTimelineItem>> = key
         .flatMapLatest { k ->
-            val buckets = VideoSql.buckets(k.sort.byDate, k.source)
-            groups.value = Groups(
-                dao.observeBuckets(buckets).map { rows -> rows.associate { it.bucketKey to it.count } }
-                    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null),
-                k.sort,
-            )
-            val counts = flow { emit(dao.buckets(buckets).associate { it.bucketKey to it.count }) }
-            val pages: Flow<PagingData<GalleryTimelineItem.Photo>> =
-                Pager(PAGING, pagingSourceFactory = refreshGate.gated { dao.paging(VideoSql.page(k.sort, k.source)) })
-                    .flow.map { data -> data.pagingMap { video -> GalleryTimelineItem.Photo(video.asImage(), video) } }
-            if (k.sort.byDate) pages.withDayHeaders(counts) { it.image.mtime }
-            else pages.withSizeBuckets(counts, VideoSizeBuckets) { it.image.size }
+            val pages = grid.pages(VideoSql.index(k.sort, k.source), k.sort, "videos") { ids ->
+                dao.byIds(ids).associateBy({ it.id }) { GalleryTimelineItem.Photo(it.asImage(), it) }
+            }
+            if (k.sort.byDate) pages.withDayHeaders(grid.counts) { it.image.mtime }
+            else pages.withSizeBuckets(grid.counts, VideoSizeBuckets) { it.image.size }
         }
         .cachedIn(viewModelScope)
 
-    val directory: StateFlow<ScrollDirectory?> = groups
-        .flatMapLatest { source ->
-            source?.counts?.map { counts ->
-                counts?.let {
-                    if (source.sort.byDate) dateDirectory(it, ascending = !source.sort.descending)
-                    else sizeDirectory(it, ascending = !source.sort.descending, buckets = VideoSizeBuckets)
-                }
-            } ?: flowOf(null)
-        }
+    val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** 点分组标题全选：这一天 / 这个大小区间的全部 */
-    suspend fun sectionIds(section: TimelineSection): List<Long> = dao.ids(VideoSql.ids(key.first().source, section))
+    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
     /** 右上角全选：当前筛选下的全部 */
-    suspend fun allIds(): Set<Long> = dao.ids(VideoSql.ids(key.first().source)).toSet()
+    suspend fun allIds(): Set<Long> = grid.allIds()
 
     /** 选中视频的个数与大小（确认删除时显示） */
     suspend fun selectionBytes(ids: Collection<Long>): Long =
@@ -286,10 +261,6 @@ class VideoViewModel(
 
     companion object {
         private const val SQL_CHUNK = 500
-        private val PAGING = PagingConfig(
-            pageSize = 60, prefetchDistance = 120, initialLoadSize = 180,
-            enablePlaceholders = true, jumpThreshold = ImageRepository.JUMP_THRESHOLD,
-        )
 
         /** 各来源的统计合成筛选条上的文案 */
         fun filterLabel(filter: VideoFilter, sources: List<VideoDao.SourceStats>): String {

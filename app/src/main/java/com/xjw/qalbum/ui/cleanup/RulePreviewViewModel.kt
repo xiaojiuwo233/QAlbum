@@ -3,18 +3,14 @@ package com.xjw.qalbum.ui.cleanup
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.StatsCache
-import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.dao.RuleStats
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.service.cleanup.ArchiveManager
@@ -31,9 +27,8 @@ import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.FileSize
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.IndexedGrid
 import com.xjw.qalbum.ui.gallery.StackedSize
-import com.xjw.qalbum.ui.gallery.dateDirectory
-import com.xjw.qalbum.ui.gallery.sizeDirectory
 import com.xjw.qalbum.ui.gallery.withDateHeaders
 import com.xjw.qalbum.ui.gallery.withSizeHeaders
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +43,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -95,52 +89,25 @@ class RulePreviewViewModel(
 
     private data class Key(val part: SqlPart, val sort: SourceSort)
 
-    /** 当前网格的分组计数（日期或大小）与排序：分组标题和快速滚动条共用 */
-    private class Groups(val counts: StateFlow<Map<Long, Int>?>, val sort: SourceSort)
-
-    private val groups = MutableStateFlow<Groups?>(null)
-
     /** 执行期间关上：网格保持原样，执行完统一刷新 */
     private val refreshGate = RefreshGate()
 
+    private val grid = IndexedGrid(db, refreshGate)
+
     val photos: Flow<PagingData<GalleryTimelineItem>> = combine(part, sort) { p, order -> Key(p, order) }
         .distinctUntilChanged()
-        .flatMapLatest { key ->
-            val pager = Pager(
-                PagingConfig(
-                    pageSize = 60, prefetchDistance = 120, initialLoadSize = 180,
-                    enablePlaceholders = true, jumpThreshold = ImageRepository.JUMP_THRESHOLD,
-                ),
-                pagingSourceFactory = refreshGate.gated { dao.paging(RuleSql.page(key.part, rule.scope, key.sort)) },
-            ).flow
-            if (key.sort.byDate) {
-                val counts = counts("rule-buckets:date:${key.part}") { dao.buckets(RuleSql.buckets(key.part)) }
-                groups.value = Groups(counts, key.sort)
-                pager.withDateHeaders(counts)
-            } else {
-                val counts = counts("rule-buckets:size:${rule.scope}:${key.part}") { dao.buckets(RuleSql.sizeBuckets(key.part, rule.scope)) }
-                groups.value = Groups(counts, key.sort)
-                // 整张图的规则按整组合计分组，与排序一致
-                pager.withSizeHeaders(counts, if (rule.scope == RuleScope.PICTURE) StackedSize else FileSize)
+        .flatMapLatest { (part, sort) ->
+            val pages = grid.pages(RuleSql.index(part, rule.scope, sort), sort, *StatsCache.TABLES) { ids ->
+                db.imageDao().getAnyByIds(ids).associateBy { it.id }
             }
+            if (sort.byDate) pages.withDateHeaders(grid.counts)
+            // 整张图的规则按整组合计分组，与排序一致
+            else pages.withSizeHeaders(grid.counts, if (rule.scope == RuleScope.PICTURE) StackedSize else FileSize)
         }
         .cachedIn(viewModelScope)
 
-    val directory: StateFlow<ScrollDirectory?> = groups
-        .flatMapLatest { source ->
-            source?.counts?.map { counts ->
-                counts?.let {
-                    if (source.sort.byDate) dateDirectory(it, ascending = !source.sort.descending)
-                    else sizeDirectory(it, ascending = !source.sort.descending)
-                }
-            } ?: flowOf(null)
-        }
+    val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    /** 分组计数经 StatsCache：再进来时直接用缓存，图片变了才重算 */
-    private fun counts(key: String, query: suspend () -> List<ImageDao.BucketCountRow>): StateFlow<Map<Long, Int>?> =
-        statsCache.observe(key, query).map { rows -> rows.associate { it.bucketKey to it.count } }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val columns: StateFlow<Int> = settings.galleryColumns
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsRepository.DEFAULT_GALLERY_COLUMNS)
@@ -181,20 +148,14 @@ class RulePreviewViewModel(
     }
 
     /** 点分组标题全选：这一天 / 这个大小区间的全部命中项 */
-    suspend fun sectionIds(section: TimelineSection): List<Long> {
-        val where = rule.where(option.value, now)
-        return when (section) {
-            is TimelineSection.Day -> dao.ids(RuleSql.idsBetween(where, section.from, section.until))
-            is TimelineSection.Size -> dao.ids(RuleSql.idsBySize(where, rule.scope, section.low, section.high))
-        }
-    }
+    suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
     fun setSort(next: SourceSort) {
         appScope.launch { settings.setCleanupRuleSort(next) }
     }
 
     /** 右上角全选：当前参数下的全部命中项 */
-    suspend fun allIds(): Set<Long> = dao.ids(RuleSql.ids(rule.where(option.value, now))).toSet()
+    suspend fun allIds(): Set<Long> = grid.allIds()
 
     /** 移入回收站（整张图的规则连同其他版本，只删某个版本的规则只删选中的文件），后台执行；演示模式下不执行，返回 false */
     fun trash(ids: Collection<Long>): Boolean {

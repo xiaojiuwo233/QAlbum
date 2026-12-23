@@ -7,8 +7,8 @@ import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
-import com.xjw.qalbum.data.db.dao.QqScopeOrder
 import com.xjw.qalbum.data.db.dao.QqScopeSql
+import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
@@ -94,10 +94,13 @@ class QqSourceStatsTest {
 
         // 浏览范围：群里的图片按时间倒序、共用统计、可清理 id
         val groupScope = QqScopeIds(conversationId = group)
-        assertEquals(listOf(other, image), ids(QqScopeSql.page(groupScope, QqContent.IMAGES, QqScopeOrder.DATE_DESC, stacked = false)))
-        assertEquals(listOf(newThumb), ids(QqScopeSql.page(groupScope, QqContent.THUMBNAILS, QqScopeOrder.SIZE_DESC, stacked = false)))
-        assertEquals(listOf(image), ids(QqScopeSql.page(QqScopeIds(group, alice), QqContent.IMAGES, QqScopeOrder.DATE_ASC, stacked = false)))
-        assertEquals(listOf(other, image), ids(QqScopeSql.page(QqScopeIds(), QqContent.IMAGES, QqScopeOrder.SIZE_DESC, stacked = false)))
+        assertEquals(listOf(other, image), ids(QqScopeSql.index(groupScope, QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)))
+        assertEquals(listOf(newThumb), ids(QqScopeSql.index(groupScope, QqContent.THUMBNAILS, SourceSort.SIZE_DESC, stacked = false)))
+        assertEquals(listOf(image), ids(QqScopeSql.index(QqScopeIds(group, alice), QqContent.IMAGES, SourceSort.DATE_ASC, stacked = false)))
+        assertEquals(listOf(other, image), ids(QqScopeSql.index(QqScopeIds(), QqContent.IMAGES, SourceSort.SIZE_DESC, stacked = false)))
+        // 图多的范围换一种找法，结果相同
+        assertEquals(listOf(other, image), ids(QqScopeSql.index(groupScope, QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false, count = 5_000)))
+        assertEquals(listOf(newThumb), ids(QqScopeSql.index(groupScope, QqContent.THUMBNAILS, SourceSort.SIZE_DESC, stacked = false, count = 5_000)))
         // shared, protected, removable, removableBytes
         assertEquals(listOf(1L, 0L, 1L, 250L), row(QqScopeSql.counts(groupScope, setOf(QqContent.IMAGES), includeShared = false), 4))
         assertEquals(listOf(other), ids(QqScopeSql.removableIds(groupScope, setOf(QqContent.IMAGES), false, 0, 99, 10)))

@@ -86,7 +86,7 @@ val appModule = module {
 
     single { ShizukuFileAccess() }
     single { RootFileAccess() }
-    single { AccessManager(get(), get(), get()) }
+    single { AccessManager(get(), get<ShizukuFileAccess>(), get<RootFileAccess>()) }
     // 聊天来源相关的入口在 Shizuku 模式下（没读过来源时）不显示
     single { com.xjw.qalbum.access.ChatFeatures(settings = get(), sources = get()) }
 
@@ -174,7 +174,7 @@ val appModule = module {
 
     // ---- Coil ImageLoader（全局单例，通过 Koin 暴露，App.onCreate 安装为 SingletonImageLoader） ----
 
-    single { FdFastPath(accessManager = get(), fileOpsClient = get()) }
+    single { FdFastPath(accessManager = get(), bind = get<FileOpsClient>()::bind) }
     single {
         val demo = get<DemoMode>()
         buildImageLoader(context = get(), accessManager = get(), fastPath = get(), demo = demo).also { loader ->
@@ -182,7 +182,7 @@ val appModule = module {
             get<CoroutineScope>().launch { demo.enabled.drop(1).collect { loader.memoryCache?.clear() } }
         }
     }
-    // 看图放大后分块解码（读磁盘缓存里的那份或特权进程的 fd）
+    // 看图放大后分块解码
     single { ImageTileSources(imageLoader = get(), fastPath = get(), demo = get()) }
 
     // 演示模式（截图用）：图片换成示意图、聊天来源换成虚构的名称，不执行改动图片的操作
@@ -218,6 +218,7 @@ val appModule = module {
     }
     viewModel {
         GalleryViewModel(
+            db = get(),
             imageRepository = get(),
             imageFileManager = get(),
             quarantineManager = get(),

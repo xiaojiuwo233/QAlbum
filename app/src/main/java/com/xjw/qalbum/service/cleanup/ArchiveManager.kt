@@ -3,10 +3,14 @@ package com.xjw.qalbum.service.cleanup
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.analytics.archived
 import com.xjw.qalbum.data.db.AppDatabase
+import com.xjw.qalbum.data.db.ArchiveSql
 import com.xjw.qalbum.data.db.dao.QqArchiveCounts
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
+import com.xjw.qalbum.data.paging.gridIndex
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.domain.model.SourceSort
+import com.xjw.qalbum.domain.model.TimelineSection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -36,7 +40,7 @@ class ArchiveManager(
     /** 归档页查询用的状态，随设置变化 */
     val pageStatuses: Flow<List<String>> = settings.archiveVisible.map(::statusesOf)
 
-    /** 启动时与设置切换后让数据库与设置一致（首次运行还会把旧版逐张收藏补齐为整张图） */
+    /** 启动时与设置切换后让数据库与设置一致 */
     fun start() {
         appScope.launch {
             settings.archiveVisible.collect { visible ->
@@ -44,6 +48,10 @@ class ArchiveManager(
             }
         }
     }
+
+    /** 归档页看图的左右滑动顺序：与归档页相同 */
+    suspend fun orderedIds(sort: SourceSort): List<Long> =
+        db.gridIndex(ArchiveSql.index(pageStatuses.first(), sort)) { 0L to TimelineSection.Size(0, Long.MAX_VALUE) }.ids.asList()
 
     /** 归档这些图（连同同一张图的其他版本）；返回处理的张数。[from] 是用户从哪里归档的（统计用，自动的不传） */
     suspend fun archive(ids: Collection<Long>, from: String? = null): Int = withContext(Dispatchers.IO) {
@@ -75,22 +83,22 @@ class ArchiveManager(
      * 归档一个来源范围（某个群 / 某人，可再按成员或会话筛选）里的全部图片与 QQ 缩略图：共用的照样归档，
      * 同一张图的其他版本一起。分块进行（每块一个事务），[onProgress]（已处理, 总数）。返回归档的张数。
      */
-    suspend fun archiveScope(scope: QqScopeIds, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int =
+    suspend fun archiveScope(scope: QqScopeIds, onProgress: ((done: Int, total: Int) -> Unit)? = null): Int =
         withContext(Dispatchers.IO) {
-            val counts = scopeCounts(scope)
-            val total = counts.images + counts.thumbs
+            // 总数只为显示进度：自动归档不显示，不必先把整个范围统计一遍
+            val total = if (onProgress == null) 0 else scopeCounts(scope).run { images + thumbs }
             val hidden = !settings.archiveVisible.first()
             val sources = db.qqSourceDao()
             var done = 0
             var afterId = 0L
-            onProgress(0, total)
+            onProgress?.invoke(0, total)
             while (true) {
                 val page = sources.queryIds(QqScopeSql.archiveIds(scope, afterId, SCOPE_PAGE))
                 if (page.isEmpty()) break
                 images.archive(page, hidden)
                 done += page.size
                 afterId = page.last()
-                onProgress(done.coerceAtMost(total), total)
+                onProgress?.invoke(done.coerceAtMost(total), total)
             }
             if (done > 0) analytics?.archived("chat_scope", add = true, count = done)
             done

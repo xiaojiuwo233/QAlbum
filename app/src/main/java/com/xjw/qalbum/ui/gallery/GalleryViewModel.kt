@@ -10,7 +10,12 @@ import com.xjw.qalbum.access.ChatFeatures
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.data.db.AppDatabase
+import com.xjw.qalbum.data.db.ArchiveSql
 import com.xjw.qalbum.data.repository.ImageRepository
+import com.xjw.qalbum.domain.model.dayGroup
+import com.xjw.qalbum.domain.model.sizeBucketId
+import com.xjw.qalbum.domain.model.sizeBucketSection
 import com.xjw.qalbum.domain.model.GallerySort
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
@@ -53,6 +58,7 @@ import com.xjw.qalbum.service.work.BackgroundTasks
  * 排序变化时用 [flatMapLatest] 切换到对应排序的 PagingSource，并按排序插入日期 / 大小分类标题。
  */
 class GalleryViewModel(
+    db: AppDatabase,
     private val imageRepository: ImageRepository,
     private val imageFileManager: ImageFileManager,
     private val quarantineManager: QuarantineManager,
@@ -125,17 +131,6 @@ class GalleryViewModel(
         // 重建 Pager（滚动位置回顶 + 全量重载），改列数/阈值等无关设置都会触发
         .distinctUntilChanged()
 
-    /** 归档页查询用的状态：随「归档的图片也在图库中显示」变化（见 ArchiveManager.statusesOf） */
-    private val archiveStatuses = archive.pageStatuses.distinctUntilChanged()
-
-    private val archiveDateBucketCounts: StateFlow<Map<Long, Int>?> =
-        archiveStatuses.flatMapLatest { imageRepository.observeArchiveDateBucketCounts(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    private val archiveSizeBucketCounts: StateFlow<Map<Long, Int>?> =
-        archiveStatuses.flatMapLatest { imageRepository.observeArchiveSizeBucketCounts(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
     /** 归档页排列顺序 */
     val archiveSort: StateFlow<SourceSort> = settings.archiveSort
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SourceSort.DATE_DESC)
@@ -144,7 +139,8 @@ class GalleryViewModel(
         viewModelScope.launch { settings.setArchiveSort(sort) }
     }
 
-    private val archiveQuery = combine(archiveStatuses, settings.archiveSort) { statuses, sort -> statuses to sort }.distinctUntilChanged()
+    /** 归档页的查询条件：状态随「归档的图片也在图库中显示」变化（见 ArchiveManager.statusesOf） */
+    private val archiveQuery = combine(archive.pageStatuses, settings.archiveSort) { statuses, sort -> statuses to sort }.distinctUntilChanged()
 
     val timeline: Flow<PagingData<GalleryTimelineItem>> =
         sortAndStack
@@ -184,27 +180,21 @@ class GalleryViewModel(
 
     // ---- 归档页 ----
 
-    suspend fun archiveSectionIds(section: TimelineSection): List<Long> = when (section) {
-        is TimelineSection.Day -> imageRepository.archiveIdsBetween(archive.pageStatuses.first(), section.from, section.until)
-        is TimelineSection.Size -> imageRepository.archiveIdsBySize(archive.pageStatuses.first(), section.low, section.high)
-    }
-
-    val archiveDirectory: StateFlow<ScrollDirectory?> = settings.archiveSort
-        .distinctUntilChanged()
-        .flatMapLatest { sort ->
-            if (sort.byDate) archiveDateBucketCounts.flowMap { counts -> counts?.let { dateDirectory(it, ascending = !sort.descending) } }
-            else archiveSizeBucketCounts.flowMap { counts -> counts?.let { sizeDirectory(it, ascending = !sort.descending) } }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    private val archiveGrid = IndexedGrid(db, refreshGate)
 
     /** 归档页：按日期排列时按天分组，按大小排列时按大小区间分组 */
     val archiveTimeline: Flow<PagingData<GalleryTimelineItem>> =
         archiveQuery
             .flatMapLatest { (statuses, sort) ->
-                val pager = imageRepository.archiveTimelinePager(statuses, sort, refreshGate)
-                if (sort.byDate) pager.withDateHeaders(archiveDateBucketCounts) else pager.withSizeHeaders(archiveSizeBucketCounts)
+                val pages = archiveGrid.pages(ArchiveSql.index(statuses, sort), sort, "images", rows = imageRepository::byIds)
+                if (sort.byDate) pages.withDateHeaders(archiveGrid.counts) else pages.withSizeHeaders(archiveGrid.counts)
             }
             .cachedIn(viewModelScope)
+
+    val archiveDirectory: StateFlow<ScrollDirectory?> = archiveGrid.directory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    suspend fun archiveSectionIds(section: TimelineSection): List<Long> = archiveGrid.sectionIds(section)
 
     /** 归档的图片也在图库中显示（关闭时只在归档页出现） */
     val archiveVisible: StateFlow<Boolean> = settings.archiveVisible
@@ -337,17 +327,19 @@ internal fun Flow<PagingData<GalleryTimelineItem.Photo>>.withDayHeaders(
 ): Flow<PagingData<GalleryTimelineItem>> =
     flowMap { pagingData: PagingData<GalleryTimelineItem.Photo> ->
         val counts = HeaderCounts(bucketCounts)
+        // 相邻的图多在同一天：记住上一组，不必每张都换算一次日期
+        var group: Pair<Long, TimelineSection.Day>? = null
         pagingData.insertSeparators<GalleryTimelineItem.Photo, GalleryTimelineItem> { before, after ->
             if (after == null) return@insertSeparators null
             val time = timeOf(after)
-            val key = dayKey(time)
-            if (before != null && dayKey(timeOf(before)) == key) return@insertSeparators null
+            val (key, day) = group?.takeIf { time in it.second } ?: dayGroup(time).also { group = it }
+            if (before != null && timeOf(before) in day) return@insertSeparators null
             val label = headerLabel(dayLabel(time), counts.get()[key])
             GalleryTimelineItem.Header(
                 key = "d-$key",
                 // 全角括号自带留白，后面的「·」不再空格
                 label = label + note(after)?.let { if (label.endsWith("）")) "· $it" else " · $it" }.orEmpty(),
-                section = daySection(time),
+                section = day,
             )
         }
     }
@@ -396,14 +388,6 @@ private fun headerLabel(label: String, count: Int?): String =
 
 // ---- 日期分桶 ----
 
-internal fun dayKey(timestampMs: Long): Long {
-    val calendar = Calendar.getInstance()
-    calendar.timeInMillis = timestampMs
-    val year = calendar.get(Calendar.YEAR)
-    val day = calendar.get(Calendar.DAY_OF_YEAR)
-    return year * 1000L + day
-}
-
 private val dateFormatter = SimpleDateFormat("yyyy年M月d日", Locale.CHINA)
 
 private fun dayLabel(timestampMs: Long): String {
@@ -420,20 +404,6 @@ private fun dayLabel(timestampMs: Long): String {
 private fun sameDay(a: Calendar, b: Calendar): Boolean =
     a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
         a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
-
-/** 时间戳所在的本地自然日 [0 点, 次日 0 点) */
-internal fun daySection(timestampMs: Long): TimelineSection.Day {
-    val start = Calendar.getInstance().apply {
-        timeInMillis = timestampMs
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-    val from = start.timeInMillis
-    start.add(Calendar.DAY_OF_YEAR, 1)
-    return TimelineSection.Day(from, start.timeInMillis)
-}
 
 /**
  * 快速滚动条的日期目录：按显示顺序列出每天的数量，气泡显示具体日期，落点对齐到当天的标题；
@@ -474,30 +444,9 @@ internal fun sizeDirectory(counts: Map<Long, Int>, ascending: Boolean = false, b
     return ScrollDirectory(entries)
 }
 
-// ---- 大小分桶（大到小排序时使用）----
-// ≥10MB 合并为一桶；1~9MB 每 1MB；100KB~1MB 每 100KB；10KB~100KB 每 10KB；<10KB 合并为一桶。
-// id 用互不重叠的数值区间，保证相邻桶判定唯一。
-
 private const val BYTES_MB = 1024L * 1024L
 private const val BYTES_100KB = 100L * 1024L
 private const val BYTES_10KB = 10L * 1024L
-
-internal fun sizeBucketId(size: Long): Long = when {
-    size >= 10 * BYTES_MB -> 100000L                       // 10MB 以上
-    size >= BYTES_MB -> 10000L + (size / BYTES_MB)         // 1~9MB → 10001..10009
-    size >= BYTES_100KB -> 1000L + (size / BYTES_100KB)    // 100KB~1MB → 1001..1010
-    size >= BYTES_10KB -> 100L + (size / BYTES_10KB)       // 10KB~100KB → 101..109
-    else -> 0L                                             // <10KB
-}
-
-/** 大小分组的区间 [low, high)，与 [sizeBucketId] 一一对应 */
-internal fun sizeBucketSection(bucket: Long): TimelineSection.Size = when {
-    bucket >= 100000L -> TimelineSection.Size(10 * BYTES_MB, Long.MAX_VALUE)
-    bucket >= 10000L -> (bucket - 10000L).let { TimelineSection.Size(it * BYTES_MB, (it + 1) * BYTES_MB) }
-    bucket >= 1000L -> (bucket - 1000L).let { TimelineSection.Size(it * BYTES_100KB, minOf((it + 1) * BYTES_100KB, BYTES_MB)) }
-    bucket >= 100L -> (bucket - 100L).let { TimelineSection.Size(it * BYTES_10KB, (it + 1) * BYTES_10KB) }
-    else -> TimelineSection.Size(0, BYTES_10KB)
-}
 
 internal fun sizeBucketLabel(size: Long): String = when {
     size >= 10 * BYTES_MB -> "10 MB 以上"

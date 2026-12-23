@@ -88,8 +88,8 @@ private class RegionTileSource(
 }
 
 /**
- * 给看图页打开某张图的分块解码器：图库的图读磁盘缓存里的那份（看图时整图已经读进去了），回收站里 App 自己的文件直接读，
- * 其余经特权进程拿 fd。动图、GIF 和解不了分块的格式返回 null（只显示整图）。
+ * 给看图页打开某张图的分块解码器：经特权进程拿 fd，拿不到时读磁盘缓存里的那份；回收站里 App 自己的文件直接读。
+ * 动图、GIF 和解不了分块的格式返回 null（只显示整图）。
  */
 class ImageTileSources internal constructor(
     private val imageLoader: ImageLoader,
@@ -104,7 +104,7 @@ class ImageTileSources internal constructor(
                 is ImageEntityModel -> {
                     val entity = model.entity
                     if (entity.isAnimated || entity.mime == "image/gif") return@withContext null
-                    cachedCopy(entityDiskKey(entity)) ?: fastPath.openRead(entity.path)
+                    fastPath.openRead(entity.path) ?: cachedCopy(entityDiskKey(entity))
                 }
                 is FileAccessPath -> File(model.path).takeIf { it.canRead() }
                     ?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }

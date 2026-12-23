@@ -1,30 +1,15 @@
 package com.xjw.qalbum.data.db.dao
 
-import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.RawQuery
 import androidx.sqlite.db.SupportSQLiteQuery
-import com.xjw.qalbum.data.db.entity.ImageEntity
-import com.xjw.qalbum.data.db.entity.ImageQqOriginEntity
-import com.xjw.qalbum.data.db.entity.QqOriginEntity
-import com.xjw.qalbum.data.db.entity.QqSourceCacheEntity
 
-/**
- * 清理规则的查询（SQL 由 RuleSql 按规则拼出，作用在别名为 i 的 images 上）。
- * 按聊天的规则还查来源关联与读取时间，读取来源后这些表变化也要刷新。
- */
+/** 清理规则的统计（SQL 由 RuleSql 按规则拼出，作用在别名为 i 的 images 上），结果经 StatsCache 缓存 */
 @Dao
 interface CleanupRuleDao {
 
-    @RawQuery(observedEntities = [ImageEntity::class, ImageQqOriginEntity::class, QqOriginEntity::class, QqSourceCacheEntity::class])
-    fun paging(query: SupportSQLiteQuery): PagingSource<Int, ImageEntity>
-
     @RawQuery
     suspend fun stats(query: SupportSQLiteQuery): RuleStats
-
-    /** 分组计数与按天汇总的一次性查询（经 StatsCache 缓存） */
-    @RawQuery
-    suspend fun buckets(query: SupportSQLiteQuery): List<ImageDao.BucketCountRow>
 
     @RawQuery
     suspend fun days(query: SupportSQLiteQuery): List<RuleDayRow>

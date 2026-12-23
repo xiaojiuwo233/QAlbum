@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.xjw.qalbum.domain.model.dayKey
 
 /**
  * 视频页的视频：QQ 聊天里的视频（shortvideo）与收到的文件里的视频（QQfile_recv）。打开视频页时扫描入库，
@@ -25,7 +26,7 @@ data class VideoEntity(
     @ColumnInfo(name = "size") val size: Long,
     @ColumnInfo(name = "mtime") val mtime: Long,
     /** 本地日分桶键（year*1000 + dayOfYear），与图片表同口径 */
-    @ColumnInfo(name = "date_bucket") val dateBucket: Long = computeDateBucket(mtime),
+    @ColumnInfo(name = "date_bucket") val dateBucket: Long = dayKey(mtime),
     @ColumnInfo(name = "duration_ms") val durationMs: Long = -1,
     /** 按显示方向（已按旋转换过宽高） */
     @ColumnInfo(name = "width") val width: Int = 0,

@@ -78,7 +78,7 @@ sealed class CleanupRule(val id: String) {
                 AND i.is_animated = 0 AND i.mime <> 'image/gif' AND i.size >= $SLIM_MIN_BYTES
                 AND EXISTS (SELECT 1 FROM images p WHERE p.variant_group = i.variant_group
                     AND p.source_type = 'chatimg' AND p.status = 'active' AND NOT ${sentPreview("p")})
-                AND NOT $STICKER_MESSAGE""",
+                AND NOT ${hasMessage("i", STICKER, each = true)}""",
             option, now,
         )
     }
@@ -122,9 +122,9 @@ sealed class CleanupRule(val id: String) {
         override fun where(option: Int, now: Long) = SqlPart(
             "$PICTURE AND " + when (option) {
                 ANIMATED_ONLY -> ANIMATED
-                STILL_ONLY -> "NOT $ANIMATED AND ($SMALL_SQUARE OR $STICKER_MESSAGE)"
-                // 聊天记录里是 GIF 的已经算在 STICKER_MESSAGE 里，不必再单独查一遍；先看文件自己的信息，查消息放最后
-                else -> "(i.is_animated = 1 OR $SMALL_SQUARE OR $STICKER_MESSAGE)"
+                STILL_ONLY -> "NOT $ANIMATED AND ($SMALL_SQUARE OR ${hasMessage("i", STICKER)})"
+                // 聊天记录里是 GIF 的已经算在 STICKER 里，不必再单独查一遍；先看文件自己的信息，查消息放最后
+                else -> "(i.is_animated = 1 OR $SMALL_SQUARE OR ${hasMessage("i", STICKER)})"
             },
         )
 
@@ -252,13 +252,19 @@ sealed class CleanupRule(val id: String) {
          * 会话类型、消息时间这几列。找法与图片和消息的关联（image_qq_origins）相同：消息主 MD5 的家族键、其余 MD5 的家族键、
          * 消息另记的路径，结果也相同。主 MD5 的走家族索引，这几列就在索引里，不用回表——一张热门表情关联几千条消息，
          * 从关联表逐条回表去读，表情包多的库上一次统计要读几百万页。
+         *
+         * 要看全部图片的规则先把满足条件的家族取成一个集合（顺着索引读一遍）；[each] 时逐张去找，给先筛得只剩少数图片的规则用。
+         * 两处 IS NOT NULL：集合里有 NULL 时 IN 的结果也是 NULL，取反后会漏掉不属于任何家族的图。
          */
-        private fun hasMessage(row: String, condition: String) =
-            """(EXISTS (SELECT 1 FROM qq_origins o WHERE o.family = $row.variant_group AND $condition)
+        private fun hasMessage(row: String, condition: String, each: Boolean = false): String {
+            val main = if (each) "EXISTS (SELECT 1 FROM qq_origins o WHERE o.family = $row.variant_group AND $condition)"
+            else "($row.variant_group IS NOT NULL AND $row.variant_group IN (SELECT o.family FROM qq_origins o WHERE o.family IS NOT NULL AND $condition))"
+            return """($main
             OR EXISTS (SELECT 1 FROM qq_origin_families f CROSS JOIN qq_origins o ON o.id = f.origin_id
                 WHERE f.family = $row.variant_group AND $condition)
             OR EXISTS (SELECT 1 FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id
                 WHERE p.path = $row.path AND $condition))"""
+        }
 
         /** [hasMessage] 里条件出现的次数（条件带参数时参数要重复这么多次） */
         private const val MESSAGE_LOOKUPS = 3
@@ -271,11 +277,10 @@ sealed class CleanupRule(val id: String) {
             AND MIN(i.width, i.height) * 5 >= MAX(i.width, i.height) * 4 AND i.size <= 204800)"""
 
         /**
-         * 聊天记录里是动图或表情的图：消息的图片类型是 GIF（2000），或子类型属于表情（QQ 按表情显示的
-         * 1–5、7–15，摘要为「[动画表情]」的也记成表情）。没读来源时恒为假。
+         * 是动图或表情的消息（见 [hasMessage]）：图片类型是 GIF（2000），或子类型属于表情（QQ 按表情显示的
+         * 1–5、7–15，摘要为「[动画表情]」的也记成表情）
          */
-        private val STICKER_MESSAGE =
-            hasMessage("i", "(o.pic_type = 2000 OR o.pic_sub_type IN (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15))")
+        private const val STICKER = "(o.pic_type = 2000 OR o.pic_sub_type IN (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15))"
 
         fun byId(id: String): CleanupRule? = (listed + chat).firstOrNull { it.id == id } ?: id.takeIf { it.startsWith("range:") }?.let {
             val parts = it.split(':')

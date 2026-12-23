@@ -2,13 +2,17 @@ package com.xjw.qalbum.service.cleanup
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.ACCOUNT
+import com.xjw.qalbum.CHATPIC
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.dao.RuleStats
 import com.xjw.qalbum.data.db.entity.QqOriginEntity
 import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
 import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
-import com.xjw.qalbum.data.db.entity.computeDateBucket
+import com.xjw.qalbum.data.paging.gridIndex
+import com.xjw.qalbum.domain.model.SourceSort
+import com.xjw.qalbum.domain.model.dayGroup
+import com.xjw.qalbum.domain.model.dayKey
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
@@ -118,11 +122,13 @@ class CleanupRuleQueryTest {
         val stickerMessage = insert(raw2, "chatraw", "active", 2 * mb, age = 100)
         origin(listOf(img2, raw2), 2, 100, picType = 1000, picSubType = 1)
         insert(family()[0], "chatimg", "active", 300_000, width = 800, height = 600)
+        // 不属于任何家族的小图，消息里也有没记家族的
+        val loose = insert("$CHATPIC/temp/x.png", "temp", "active", 50_000, width = 240, height = 240)
         db.qqSourceDao().reconcileLinks()
 
-        assertEquals(setOf(still, gif, gifMessage, stickerMessage), ids(CleanupRule.Stickers, 0))
+        assertEquals(setOf(still, gif, gifMessage, stickerMessage, loose), ids(CleanupRule.Stickers, 0))
         assertEquals(setOf(gif, gifMessage), ids(CleanupRule.Stickers, 1))
-        assertEquals(setOf(still, stickerMessage), ids(CleanupRule.Stickers, 2))
+        assertEquals(setOf(still, stickerMessage, loose), ids(CleanupRule.Stickers, 2))
         assertEquals(RuleStats(2, 3 * mb + 2 * mb + 200_000), stats(CleanupRule.Stickers, 1))
     }
 
@@ -143,7 +149,7 @@ class CleanupRuleQueryTest {
         val range = CleanupRule.TimeRange(now - 4 * 365 * day, now - 2 * 365 * day, "那段时间")
         assertEquals(setOf(oldRep), ids(range))
         val days = db.cleanupRuleDao().days(RuleSql.days(range.where(0, now), range.scope))
-        assertEquals(computeDateBucket(now - 3 * 365 * day), days.single().bucketKey)
+        assertEquals(dayKey(now - 3 * 365 * day), days.single().bucketKey)
         assertEquals(2 * mb + 320_000, days.single().bytes)
     }
 
@@ -151,13 +157,12 @@ class CleanupRuleQueryTest {
     fun timelineOrderAndDayRangeSelection() = runBlocking {
         val thumbs = (1..5).map { insert(family()[2], "chatthumb", "thumbnail_trash", 10_000L * it, age = 40 + it) }
         val part = CleanupRule.Thumbnails.where(30, now)
-        val dao = db.cleanupRuleDao()
-        // 时间线顺序：新的在前
-        val page = db.query(RuleSql.page(part, RuleScope.FILE)).use { c -> buildList { while (c.moveToNext()) add(c.getLong(c.getColumnIndexOrThrow("id"))) } }
-        assertEquals(thumbs, page)
-        val dayStart = now - 43 * day
-        assertEquals(listOf(thumbs[2]), dao.ids(RuleSql.idsBetween(part, dayStart, dayStart + 1)))
-        assertEquals(5, dao.buckets(RuleSql.buckets(part)).sumOf { it.count })
+        // 时间线顺序：新的在前；一天一组
+        val index = db.gridIndex(RuleSql.index(part, RuleScope.FILE, SourceSort.DATE_DESC), ::dayGroup)
+        assertEquals(thumbs, index.ids.asList())
+        assertEquals(listOf(thumbs[2]), index.idsIn(dayKey(now - 43 * day)))
+        assertEquals((1..5).map { dayKey(now - (40 + it) * day) }, index.counts.keys.toList())
+        assertEquals(thumbs.reversed(), db.gridIndex(RuleSql.index(part, RuleScope.FILE, SourceSort.DATE_ASC), ::dayGroup).ids.asList())
     }
 
     @Test

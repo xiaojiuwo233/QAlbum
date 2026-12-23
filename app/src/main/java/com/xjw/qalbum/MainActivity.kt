@@ -30,6 +30,7 @@ import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.common.LocalDemoMode
 import com.xjw.qalbum.ui.components.DatabaseUpgradeDialog
 import com.xjw.qalbum.ui.compress.CompressionHost
+import com.xjw.qalbum.ui.imageloading.FdFastPath
 import com.xjw.qalbum.ui.imageloading.ImageTileSources
 import com.xjw.qalbum.ui.imageloading.LocalImageTileSources
 import com.xjw.qalbum.ui.navigation.AppNavigation
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
     private val settings: SettingsRepository by inject()
     private val tasks: BackgroundTasks by inject()
     private val tileSources: ImageTileSources by inject()
+    private val imageAccess: FdFastPath by inject()
     private val demo: DemoMode by inject()
 
     // 结果不用处理：拒绝时任务照常在后台跑，只是看不到进度通知
@@ -77,6 +79,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        lifecycleScope.launch { imageAccess.warmUp() }
         askNotificationPermissionOnFirstTask()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) followThemeMode()
         lifecycleScope.launch {

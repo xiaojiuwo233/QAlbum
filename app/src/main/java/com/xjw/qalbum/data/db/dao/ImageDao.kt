@@ -107,14 +107,6 @@ interface ImageDao {
     """)
     suspend fun rollbackRestorePending(id: Long): Int
 
-    /** 旧版本终态行仍占真实路径时先迁到内部命名空间，随后扫描才能插入当前文件。 */
-    @Query("""
-        UPDATE images
-        SET path = 'qalbum-internal://' || status || '/' || id
-        WHERE id IN (:ids) AND status IN ('deleted', 'quarantined')
-    """)
-    suspend fun retireTerminalPaths(ids: List<Long>): Int
-
     // ---- 扫描（目录剪枝管线）----
 
     /**
@@ -266,38 +258,6 @@ interface ImageDao {
 
     data class SizeWrite(val id: Long, val width: Int, val height: Int)
 
-    /**
-     * 要核对宽高的行：长边不超过 [maxSide] 的非缩略图（旧版分析写入的缩小尺寸都在其中，见 ImageSizeBackfill）。
-     * 回收站里的读移进去的那份文件。
-     */
-    @Query("""
-        SELECT i.id, COALESCE(q.quarantine_path, i.path) AS path, i.width, i.height FROM images i
-        LEFT JOIN quarantine q ON q.image_id = i.id AND i.status = 'quarantined' AND q.state = 'ready'
-        WHERE i.id > :afterId AND i.width > 0 AND MAX(i.width, i.height) <= :maxSide AND i.source_type <> 'chatthumb'
-          AND (i.status IN ('active', 'archived') OR q.id IS NOT NULL)
-        ORDER BY i.id LIMIT :limit
-    """)
-    suspend fun rowsWithSmallSize(maxSide: Int, afterId: Long, limit: Int): List<SizeRow>
-
-    @Query("""
-        SELECT COUNT(*) FROM images WHERE width > 0 AND MAX(width, height) <= :maxSide AND source_type <> 'chatthumb'
-          AND status IN ('active', 'archived', 'quarantined')
-    """)
-    suspend fun countWithSmallSize(maxSide: Int): Int
-
-    /** 只改核对时读到的那个值（期间被扫描或压缩改过的不动） */
-    @Query("UPDATE images SET width = :width, height = :height WHERE id = :id AND width = :oldWidth AND height = :oldHeight")
-    suspend fun correctSize(id: Long, oldWidth: Int, oldHeight: Int, width: Int, height: Int)
-
-    @Transaction
-    suspend fun correctSizes(rows: List<SizeFix>) {
-        rows.forEach { correctSize(it.id, it.oldWidth, it.oldHeight, it.width, it.height) }
-    }
-
-    data class SizeRow(val id: Long, val path: String, val width: Int, val height: Int)
-
-    data class SizeFix(val id: Long, val oldWidth: Int, val oldHeight: Int, val width: Int, val height: Int)
-
     /** 压缩 / 还原成功后写回大小、宽高与格式（PNG 压缩后是 JPEG）；文件在此期间被扫描或 QQ 改过时不匹配，返回 0 */
     @Query("""
         UPDATE images SET size = :size, width = :width, height = :height, optimized = :optimized, mime = :mime
@@ -307,10 +267,6 @@ interface ImageDao {
         id: Long, size: Long, width: Int, height: Int, optimized: Int, mime: String, expectedSize: Long, expectedMtime: Long,
     ): Int
 
-    /** 压缩过或从压缩还原过的图片（启动时修正 0.2.1 留下的文件属主） */
-    @Query("SELECT id, path FROM images WHERE optimized IN (1, 2) AND id > :afterId ORDER BY id LIMIT :limit")
-    suspend fun optimizedPaths(afterId: Long, limit: Int): List<PathRow>
-
     /** 压缩不划算或无法处理：记下，规则不再列出 */
     @Query("UPDATE images SET optimized = :state WHERE id = :id AND optimized = 0")
     suspend fun markOptimized(id: Long, state: Int)
@@ -319,9 +275,6 @@ interface ImageDao {
 
     @Query("SELECT * FROM images WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ImageEntity?
-
-    @Query("SELECT * FROM images WHERE path = :path LIMIT 1")
-    suspend fun getByPath(path: String): ImageEntity?
 
     @Query("""
         SELECT COUNT(*) AS count, IFNULL(SUM(size), 0) AS bytes
@@ -435,7 +388,7 @@ interface ImageDao {
     // DATE_ASC 排序无需独立方法：after(asc) 即 [timelineIdsBeforeDateDesc]、before(asc) 即
     // [timelineIdsAfterDateDesc]，rank(asc) = 总数 - rankDesc - 1 或直接用 [timelineRankDateAsc]。
 
-    /** 主时间线总数（suspend 一次性查询；Flow 版见 [observeImageCount]） */
+    /** 主时间线总数 */
     @Query("SELECT COUNT(*) FROM images WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)")
     suspend fun countActiveTimeline(stacked: Boolean): Int
 
@@ -552,13 +505,6 @@ interface ImageDao {
 
     // ---- 仪表盘统计 ----
 
-    /** 主图库图片数（不含 chatthumb 缩略图） */
-    @Query("SELECT COUNT(*) FROM images WHERE status = 'active' AND source_type <> 'chatthumb'")
-    fun observeImageCount(): Flow<Int>
-
-    @Query("SELECT IFNULL(SUM(size), 0) FROM images WHERE status = 'active' AND source_type <> 'chatthumb'")
-    fun observeTotalSize(): Flow<Long>
-
     /**
      * 「已清理」累计：经本 app 永久删除的图片张数与原始字节总和。
      * status='deleted' 仅由三条永久删除路径写入（直接删除 / 回收站清空 / 缩略图清空），
@@ -627,19 +573,6 @@ interface ImageDao {
 
     data class FamilyMemberSize(val id: Long, val variantGroup: Long, val size: Long)
 
-    /** 回填家族键：按 id 分页取路径（已在回收站的图用原位置路径） */
-    @Query("""
-        SELECT i.id AS id, COALESCE(q.original_path, i.path) AS path FROM images i
-        LEFT JOIN quarantine q ON q.image_id = i.id
-        WHERE i.id > :afterId ORDER BY i.id LIMIT :limit
-    """)
-    suspend fun variantKeyRows(afterId: Long, limit: Int): List<VariantKeyRow>
-
-    data class VariantKeyRow(val id: Long, val path: String)
-
-    @Query("SELECT COALESCE(MAX(id), 0) FROM images")
-    suspend fun maxId(): Long
-
     // ---- 归档（is_protected，见 ImageEntity 与 ArchiveManager）----
     // 总是按整个家族（同一张图的原图 / 预览图 / 缩略图）设置；只动现存的行，回收站里的不碰。
     // :ids 在语句里出现两次，调用方按 SQLite 变量上限的一半以内分块。
@@ -684,12 +617,13 @@ interface ImageDao {
         ids.chunked(ARCHIVE_CHUNK).forEach { unprotectFamilies(it) }
     }
 
-    /** 后来入库 / 重新出现的版本（如之后才下载的原图）跟随已归档的家族一起归档 */
+    /** 后来入库 / 重新出现的版本（如之后才下载的原图）跟随已归档的家族一起归档；归档的行从统计索引里挑，不翻整张表 */
     @Query("""
         UPDATE images SET is_protected = 1
-        WHERE is_protected = 0 AND status IN ('active', 'thumbnail_trash', 'missing', 'archived')
-          AND variant_group IN (SELECT variant_group FROM images WHERE is_protected = 1 AND variant_group IS NOT NULL
-              AND status IN ('active', 'thumbnail_trash', 'missing', 'archived'))
+        WHERE is_protected = 0 AND +status IN ('active', 'thumbnail_trash', 'missing', 'archived')
+          AND variant_group IN (SELECT variant_group FROM images INDEXED BY index_images_stats
+              WHERE is_protected = 1 AND variant_group IS NOT NULL
+                AND status IN ('active', 'thumbnail_trash', 'missing', 'archived'))
     """)
     suspend fun protectArchivedFamilies(): Int
 
@@ -703,95 +637,9 @@ interface ImageDao {
     @Transaction
     suspend fun syncArchive(hidden: Boolean): Int = protectArchivedFamilies() + if (hidden) hideArchived() else showArchived()
 
-    // 归档页：每张图只显示一个版本（优先非缩略图、再取最大的），只有缩略图的图也能看到。
-    // [statuses] 不显示归档时为 archived，照常显示时为 active / thumbnail_trash。
-
-    @Query("""
-        SELECT * FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses)
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-        ORDER BY
-          CASE WHEN :sort = 0 THEN i.mtime END DESC,
-          CASE WHEN :sort = 1 THEN i.mtime END ASC,
-          CASE WHEN :sort = 2 THEN i.size END DESC,
-          CASE WHEN :sort = 3 THEN i.size END ASC,
-          CASE WHEN :sort IN (0, 2) THEN i.id END DESC,
-          CASE WHEN :sort IN (1, 3) THEN i.id END ASC
-    """)
-    /** 归档页：每张图只取一个版本；[sort] 是 SourceSort 的序号（0 新到旧、1 旧到新、2 大到小、3 小到大） */
-    fun pagingArchiveTimeline(statuses: List<String>, sort: Int): PagingSource<Int, ImageEntity>
-
-    /** 归档的张数（清理页经 StatsCache 缓存） */
-    @Query("""
-        SELECT COUNT(*) FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses)
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-    """)
+    /** 归档的张数：同一张图的各版本算一张（清理页经 StatsCache 缓存） */
+    @Query("SELECT COUNT(DISTINCT COALESCE(variant_group, -id)) FROM images WHERE is_protected = 1 AND status IN (:statuses)")
     suspend fun archiveCount(statuses: List<String>): Int
-
-    @Query("""
-        SELECT i.date_bucket AS bucketKey, COUNT(*) AS count FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses)
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-        GROUP BY i.date_bucket
-    """)
-    fun observeArchiveDateBucketCounts(statuses: List<String>): Flow<List<BucketCountRow>>
-
-    /** 归档页某一天的全部图片（点日期标题全选） */
-    @Query("""
-        SELECT i.id FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses) AND i.mtime >= :from AND i.mtime < :until
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-    """)
-    suspend fun archiveIdsBetween(statuses: List<String>, from: Long, until: Long): List<Long>
-
-    /** 归档页看图的左右滑动顺序（归档的图规模小，全量取 id；[sort] 同 [pagingArchiveTimeline]） */
-    @Query("""
-        SELECT i.id FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses)
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-        ORDER BY
-          CASE WHEN :sort = 0 THEN i.mtime END DESC,
-          CASE WHEN :sort = 1 THEN i.mtime END ASC,
-          CASE WHEN :sort = 2 THEN i.size END DESC,
-          CASE WHEN :sort = 3 THEN i.size END ASC,
-          CASE WHEN :sort IN (0, 2) THEN i.id END DESC,
-          CASE WHEN :sort IN (1, 3) THEN i.id END ASC
-    """)
-    suspend fun archiveTimelineIds(statuses: List<String>, sort: Int): List<Long>
-
-    /** 归档页按大小排列时的分组计数（分组同 [observeTimelineSizeBucketCounts]） */
-    @Query("""
-        SELECT
-            CASE
-                WHEN i.size >= 10485760 THEN 100000
-                WHEN i.size >= 1048576 THEN 10000 + (i.size / 1048576)
-                WHEN i.size >= 102400 THEN 1000 + (i.size / 102400)
-                WHEN i.size >= 10240 THEN 100 + (i.size / 10240)
-                ELSE 0
-            END AS bucketKey,
-            COUNT(*) AS count
-        FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses)
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-        GROUP BY bucketKey
-    """)
-    fun observeArchiveSizeBucketCounts(statuses: List<String>): Flow<List<BucketCountRow>>
-
-    /** 归档页某个大小区间 [low, high) 的全部图片（点大小标题全选） */
-    @Query("""
-        SELECT i.id FROM images i
-        WHERE i.is_protected = 1 AND i.status IN (:statuses) AND i.size >= :low AND i.size < :high
-          AND (i.variant_group IS NULL OR i.id = (SELECT f.id FROM images f WHERE f.variant_group = i.variant_group
-              AND f.is_protected = 1 AND f.status IN (:statuses) ORDER BY f.source_type = 'chatthumb', f.size DESC, f.id LIMIT 1))
-    """)
-    suspend fun archiveIdsBySize(statuses: List<String>, low: Long, high: Long): List<Long>
 }
 
 /** 归档按家族更新时每块的 id 数（:ids 在语句里出现两次，须在 SQLite 变量上限的一半以内） */

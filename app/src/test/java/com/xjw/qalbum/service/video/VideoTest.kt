@@ -89,13 +89,6 @@ class VideoTest {
     }
 
     @Test
-    fun `SQL 分组键与界面用同样的分界`() {
-        val sql = VideoSql.sizeKey("size")
-        assertTrue(sql.startsWith("CASE WHEN size >= ${1024 * mb} THEN 1024"))
-        assertTrue(sql.contains("WHEN size >= $mb THEN 1 ELSE 0 END"))
-    }
-
-    @Test
     fun `时长取整到秒，超过一小时才显示小时`() {
         assertNull(formatDuration(-1))
         assertNull(formatDuration(0))

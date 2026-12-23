@@ -1,14 +1,11 @@
 package com.xjw.qalbum.data.db.dao
 
-import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.sqlite.db.SupportSQLiteQuery
-import com.xjw.qalbum.data.db.entity.ImageEntity
-import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -21,7 +18,7 @@ interface CleanupDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertQuarantineAll(items: List<QuarantineEntity>): List<Long>
 
-    @Query("SELECT COUNT(DISTINCT COALESCE(group_id,'legacy:'||id)) FROM quarantine WHERE state='ready'")
+    @Query("SELECT COUNT(DISTINCT group_id) FROM quarantine WHERE state='ready'")
     suspend fun countQuarantine(): Int
 
     /** 最后一条回收站记录的 id：清空时只清到这里，之后才移入的不算 */
@@ -30,7 +27,7 @@ interface CleanupDao {
 
     /** keyset 分页遍历（一键清理逐页 purge，避免全量装载）；purge 删行后旧 id ≤ afterId 自然出后续页。 */
     @Query("""SELECT q.* FROM quarantine q WHERE q.state='ready' AND q.id>:afterId AND q.id<=:upTo
-        AND (q.group_id IS NULL OR q.id=(SELECT MIN(s.id) FROM quarantine s WHERE s.group_id=q.group_id AND s.state='ready'))
+        AND q.id=(SELECT MIN(s.id) FROM quarantine s WHERE s.group_id=q.group_id AND s.state='ready')
         ORDER BY q.id LIMIT :limit""")
     suspend fun listQuarantinePaged(afterId: Long, limit: Int, upTo: Long = Long.MAX_VALUE): List<QuarantineEntity>
 
@@ -40,7 +37,7 @@ interface CleanupDao {
      * quarantine 行数最多数万，expires_at 无索引的逐行过滤可接受，不为此加索引。
      */
     @Query("""SELECT q.* FROM quarantine q WHERE q.state='ready' AND q.expires_at<=:now AND q.id>:afterId
-        AND (q.group_id IS NULL OR q.id=(SELECT MIN(s.id) FROM quarantine s WHERE s.group_id=q.group_id AND s.state='ready'))
+        AND q.id=(SELECT MIN(s.id) FROM quarantine s WHERE s.group_id=q.group_id AND s.state='ready')
         ORDER BY q.id LIMIT :limit""")
     suspend fun listExpiredQuarantinePaged(now: Long, afterId: Long, limit: Int): List<QuarantineEntity>
 
@@ -65,9 +62,6 @@ interface CleanupDao {
     @Query("UPDATE quarantine SET state = 'ready', thumbnail_path = :thumbnailPath WHERE id = :id")
     suspend fun markQuarantineReady(id: Long, thumbnailPath: String?)
 
-    @Query("UPDATE quarantine SET state = 'restoring' WHERE id = :id AND state = 'ready'")
-    suspend fun markQuarantineRestoring(id: Long): Int
-
     @Query("UPDATE quarantine SET state = 'restoring' WHERE id IN (:ids) AND state = 'ready'")
     suspend fun markQuarantineRestoringBatch(ids: List<Long>): Int
 
@@ -84,32 +78,20 @@ interface CleanupDao {
     @Query("DELETE FROM quarantine WHERE id IN (:ids)")
     suspend fun deleteQuarantineByIds(ids: List<Long>)
 
-    @Query("SELECT COUNT(DISTINCT COALESCE(group_id,'legacy:'||id)) AS count, IFNULL(SUM(size), 0) AS bytes FROM quarantine WHERE state='ready'")
+    @Query("SELECT COUNT(DISTINCT group_id) AS count, IFNULL(SUM(size), 0) AS bytes FROM quarantine WHERE state='ready'")
     fun observeQuarantineStats(): Flow<QuarantineStatsRow>
 
     // ---- 回收站页（查询由 RecycleBinSql 拼出） ----
 
-    @RawQuery(observedEntities = [QuarantineEntity::class, ImageEntity::class])
-    fun pagingTrash(query: SupportSQLiteQuery): PagingSource<Int, TrashUnit>
-
-    @RawQuery(observedEntities = [OriginalBackupEntity::class, ImageEntity::class])
-    fun pagingBackups(query: SupportSQLiteQuery): PagingSource<Int, BackupUnit>
-
-    @RawQuery(observedEntities = [QuarantineEntity::class, OriginalBackupEntity::class, ImageEntity::class])
-    fun observeBinBuckets(query: SupportSQLiteQuery): Flow<List<ImageDao.BucketCountRow>>
-
-    @RawQuery(observedEntities = [QuarantineEntity::class, ImageEntity::class])
-    fun observeTrashReasons(query: SupportSQLiteQuery): Flow<List<TrashReasonRow>>
-
-    @RawQuery
-    suspend fun binIds(query: SupportSQLiteQuery): List<Long>
-
-    /** 分组计数的一次性查询：每次网格刷新时现查，分组标题上的张数与刚做完的操作一致 */
-    @RawQuery
-    suspend fun binBuckets(query: SupportSQLiteQuery): List<ImageDao.BucketCountRow>
-
     @RawQuery
     suspend fun trashUnits(query: SupportSQLiteQuery): List<TrashUnit>
+
+    @RawQuery
+    suspend fun backupUnits(query: SupportSQLiteQuery): List<BackupUnit>
+
+    /** 回收站里的删除原因与各自的张数 */
+    @Query("SELECT reason, COUNT(DISTINCT group_id) AS count FROM quarantine WHERE state = 'ready' GROUP BY reason")
+    fun observeTrashReasons(): Flow<List<TrashReasonRow>>
 
     /** 选中的图（每组的代表图）对应的回收站记录；`+state` 让它按图片 id 找，不然每批都把整个回收站翻一遍 */
     @Query("SELECT * FROM quarantine WHERE +state = 'ready' AND image_id IN (:imageIds)")

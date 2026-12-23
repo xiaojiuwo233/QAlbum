@@ -1,5 +1,9 @@
 package com.xjw.qalbum.ui.gallery
 
+import com.xjw.qalbum.domain.model.dayKey
+import com.xjw.qalbum.domain.model.dayGroup
+import com.xjw.qalbum.domain.model.sizeBucketId
+import com.xjw.qalbum.domain.model.sizeBucketSection
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.components.scrubGain
@@ -40,7 +44,7 @@ class TimelineSectionsTest {
         val random = Random(7)
         repeat(2_000) {
             val time = random.nextLong(1_500_000_000_000, 1_800_000_000_000)
-            val day = daySection(time)
+            val day = dayGroup(time).second
             assertTrue(time >= day.from && time < day.until)
             assertEquals(dayKey(time), dayKey(day.from))
             assertEquals(dayKey(time), dayKey(day.until - 1))

@@ -7,13 +7,13 @@ import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
-import com.xjw.qalbum.data.db.dao.QqScopeOrder
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.domain.model.GallerySort
-import com.xjw.qalbum.domain.model.TimelineSection
+import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
+import com.xjw.qalbum.gridIds
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.longs
 import com.xjw.qalbum.md5
@@ -106,10 +106,9 @@ class PictureFamilyTest {
         }
         val sources = db.qqSourceDao()
         val all = QqScopeIds()
-        assertEquals(setOf(rawId, otherId), sources.queryIds(QqScopeSql.ids(all, QqContent.IMAGES, stacked = true)).toSet())
-        assertEquals(setOf(rawId, imgId, otherId), sources.queryIds(QqScopeSql.ids(all, QqContent.IMAGES, stacked = false)).toSet())
-        assertEquals(listOf(rawId, otherId), sources.queryIds(QqScopeSql.page(all, QqContent.IMAGES, QqScopeOrder.SIZE_DESC, stacked = true)))
-        assertEquals(listOf(rawId), sources.queryIds(QqScopeSql.sectionIds(all, QqContent.IMAGES, stacked = true, TimelineSection.Size(2_100, 3_000))))
+        assertEquals(setOf(rawId, otherId), db.gridIds(QqScopeSql.index(all, QqContent.IMAGES, SourceSort.DATE_DESC, stacked = true)).toSet())
+        assertEquals(setOf(rawId, imgId, otherId), db.gridIds(QqScopeSql.index(all, QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)).toSet())
+        assertEquals(listOf(rawId, otherId), db.gridIds(QqScopeSql.index(all, QqContent.IMAGES, SourceSort.SIZE_DESC, stacked = true)))
     }
 
     /** 图库翻页：各种排序、合并与否，一页页取下来的顺序和总数都与一次查出来的一样，同一时刻、同样大小的图不重不漏 */
@@ -161,8 +160,8 @@ class PictureFamilyTest {
         val group = sources.facetId(0, "group")!!
         val sender = sources.facetId(1, "sender")!!
         val forwarded = sources.facetId(0, "forwarded")!!
-        assertEquals(listOf(jpgId), sources.queryIds(QqScopeSql.ids(QqScopeIds(group, sender), QqContent.IMAGES, stacked = true)))
-        assertEquals(listOf(jpgId), sources.queryIds(QqScopeSql.ids(QqScopeIds(conversationId = forwarded), QqContent.IMAGES, stacked = true)))
+        assertEquals(listOf(jpgId), db.gridIds(QqScopeSql.index(QqScopeIds(group, sender), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = true)))
+        assertEquals(listOf(jpgId), db.gridIds(QqScopeSql.index(QqScopeIds(conversationId = forwarded), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = true)))
         // 别名所在的家族出现在两个会话里：删除规划据此判断「共用」
         val range = sources.familyContextRange(listOf(QqCachePaths.familyKey(raw)!!)).single()
         assertNotEquals(range.low, range.high)
@@ -178,7 +177,7 @@ class PictureFamilyTest {
         val jpgId = insert("$raw.jpg", "chatraw", 1_000)
         assertEquals(2, sources.observeImageOrigins(jpgId).first().size)
         val group = sources.facetId(0, "group")!!
-        assertEquals(listOf(jpgId), sources.queryIds(QqScopeSql.ids(QqScopeIds(conversationId = group), QqContent.IMAGES, stacked = true)))
+        assertEquals(listOf(jpgId), db.gridIds(QqScopeSql.index(QqScopeIds(conversationId = group), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = true)))
         val summary = sources.observeSummary().first()!!
         assertFalse(summary.dirty)
         assertEquals(1, summary.imageCount)

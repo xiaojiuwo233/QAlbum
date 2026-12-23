@@ -4,8 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import java.time.Instant
-import java.time.ZoneId
+import com.xjw.qalbum.domain.model.dayKey
 
 /**
  * 图片表 —— QAlbum 的核心实体。只记录扫描能直接拿到的文件信息，不做任何内容分析。
@@ -37,12 +36,12 @@ import java.time.ZoneId
         // variant_hidden 放最前：status 打头的话，只按 status 统计的查询会误选它，变成乱序逐张回表。
         Index("variant_hidden", "status", "mtime"),
         Index("variant_hidden", "status", "variant_bytes"),
-        // 分桶计数覆盖索引：observeTimelineDateBucketCounts / 归档页分桶
-        // 只扫索引条目做 GROUP BY date_bucket，免 200w 行全表逐行 strftime。
-        Index("status", "source_type", "date_bucket", "is_protected", "variant_hidden"),
-        // 时间线定位覆盖索引：timelineRank* / timelineIds*（keyset 定位与窗口）只扫索引条目计数，
-        // 不做 200w 次行回表；按时间的清理规则同样走它。
-        Index("status", "source_type", "mtime", "variant_hidden"),
+        // 统计用：首页与清理页的张数、占用、按天分组、看图定位、按时间的规则，要的列都在里面，只读索引不回表。
+        // 往这些查询里加列时一起加进来，缺一列就要把几十万张图逐张从表里取出来。
+        Index(
+            "status", "source_type", "mtime", "variant_hidden", "is_protected", "date_bucket", "size", "variant_bytes", "deleted_at",
+            name = "index_images_stats",
+        ),
     ]
 )
 data class ImageEntity(
@@ -65,7 +64,7 @@ data class ImageEntity(
     // 本地日分桶键（year*1000 + dayOfYear，与 strftime('%Y'/'%j', 'localtime') 同口径）：
     // 入库/扫描更新时预计算，分桶聚合走覆盖索引整列 GROUP BY，免逐行 strftime。
     // 时区变更后存量值仍是旧时区口径，由下一次扫描 updateFromScanByPath 逐步矫正（可接受的近似）。
-    @ColumnInfo(name = "date_bucket", defaultValue = "0") val dateBucket: Long = computeDateBucket(mtime),
+    @ColumnInfo(name = "date_bucket", defaultValue = "0") val dateBucket: Long = dayKey(mtime),
     @ColumnInfo(name = "first_seen") val firstSeen: Long,
     @ColumnInfo(name = "last_seen") val lastSeen: Long,
 
@@ -86,13 +85,3 @@ data class ImageEntity(
     // 功能上线前已删的历史行为 NULL，天然被任何「今日」窗口排除。
     @ColumnInfo(name = "deleted_at") val deletedAt: Long? = null,
 )
-
-/**
- * 由 mtime 计算本地日分桶键（year*1000 + dayOfYear）。
- * 必须与 SQL 侧 `CAST(strftime('%Y', mtime/1000, 'unixepoch', 'localtime') AS INTEGER) * 1000
- * + CAST(strftime('%j', …) AS INTEGER)` 严格同口径（updateFromScanByPath 与 v10 迁移回填用后者）。
- */
-fun computeDateBucket(mtime: Long): Long {
-    val d = Instant.ofEpochMilli(mtime).atZone(ZoneId.systemDefault()).toLocalDate()
-    return d.year * 1000L + d.dayOfYear
-}

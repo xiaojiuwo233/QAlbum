@@ -1,20 +1,21 @@
 package com.xjw.qalbum.data.db
 
-import androidx.paging.PagingSource
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.data.db.dao.TrashUnit
 import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.domain.model.SourceSort
-import com.xjw.qalbum.domain.model.TimelineSection
+import com.xjw.qalbum.data.paging.GridIndex
+import com.xjw.qalbum.data.paging.gridIndex
 import com.xjw.qalbum.familyPaths
+import com.xjw.qalbum.gridIds
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.md5
-import com.xjw.qalbum.ui.gallery.dayKey
-import com.xjw.qalbum.ui.gallery.daySection
-import com.xjw.qalbum.ui.gallery.sizeBucketId
-import com.xjw.qalbum.ui.gallery.sizeBucketSection
+import com.xjw.qalbum.domain.model.dayGroup
+import com.xjw.qalbum.domain.model.dayKey
+import com.xjw.qalbum.domain.model.sizeBucketId
+import com.xjw.qalbum.domain.model.sizeBucketSection
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -37,35 +38,30 @@ class RecycleBinQueryTest {
 
     @Test
     fun eachDeletionIsOneTileRepresentedByItsLargestFile() = runBlocking {
-        // 旧图片：原图、预览图、缩略图一起删（3 天前）；缩略图规则只删了一张缩略图（今天）；旧版的单条记录
+        // 旧图片：原图、预览图、缩略图一起删（3 天前）；缩略图规则只删了一张缩略图（今天）；只删了一张原图（昨天）
         val old = trashGroup("旧图片", now - 3 * day, "chatimg" to 200_000L, "chatraw" to 2_000_000L, "chatthumb" to 20_000L)
         val thumb = trashGroup("QQ 缩略图", now, "chatthumb" to 30_000L)
-        val legacy = trashGroup("用户批量删除", now - day, "chatraw" to 500_000L, legacy = true)
+        val single = trashGroup("用户批量删除", now - day, "chatraw" to 500_000L)
         // 还在移入途中的记录不显示
         trashGroup("旧图片", now, "chatraw" to 9_000_000L, state = "pending")
 
         val byTime = units(SourceSort.DATE_DESC)
-        assertEquals(listOf(thumb.rep, legacy.rep, old.rep), byTime.map { it.image.id })
+        assertEquals(listOf(thumb.rep, single.rep, old.rep), byTime.map { it.image.id })
         val oldUnit = byTime.last()
         assertEquals("chatraw", oldUnit.image.sourceType)
         assertEquals(3, oldUnit.files)
         assertEquals(2_220_000L, oldUnit.bytes)
         assertEquals("旧图片", oldUnit.reason)
-        assertEquals(listOf(old.rep, legacy.rep, thumb.rep), units(SourceSort.SIZE_DESC).map { it.image.id })
-        assertEquals(listOf(thumb.rep, legacy.rep, old.rep), units(SourceSort.SIZE_ASC).map { it.image.id })
-
-        // 分页源与列表查询给出同样的行（@Embedded 的图片 + 回收站列）
-        val page = db.cleanupDao().pagingTrash(RecycleBinSql.trashPage(SourceSort.DATE_DESC, null))
-            .load(PagingSource.LoadParams.Refresh(null, 10, false)) as PagingSource.LoadResult.Page
-        assertEquals(byTime, page.data)
+        assertEquals(listOf(old.rep, single.rep, thumb.rep), units(SourceSort.SIZE_DESC).map { it.image.id })
+        assertEquals(listOf(thumb.rep, single.rep, old.rep), units(SourceSort.SIZE_ASC).map { it.image.id })
 
         // 按原因筛选；原因统计按组
         assertEquals(listOf(old.rep), units(SourceSort.DATE_DESC, listOf("旧图片")).map { it.image.id })
-        val reasons = db.cleanupDao().observeTrashReasons(RecycleBinSql.trashReasons()).first().associate { it.reason to it.count }
+        val reasons = db.cleanupDao().observeTrashReasons().first().associate { it.reason to it.count }
         assertEquals(mapOf("旧图片" to 1, "QQ 缩略图" to 1, "用户批量删除" to 1), reasons)
 
         // 一组里的各个版本，大的在前
-        assertEquals(listOf("chatraw", "chatimg", "chatthumb"), db.cleanupDao().trashUnits(RecycleBinSql.trashMembers(old.group!!)).map { it.image.sourceType })
+        assertEquals(listOf("chatraw", "chatimg", "chatthumb"), db.cleanupDao().trashUnits(RecycleBinSql.trashMembers(old.group)).map { it.image.sourceType })
 
         // 清空只清到确认时最后一条，之后才移入的留着
         val last = db.cleanupDao().lastQuarantineId()
@@ -81,16 +77,15 @@ class RecycleBinQueryTest {
         val todayToo = trashGroup("QQ 缩略图", now - 1_000, "chatthumb" to 40_000L)
         val earlier = trashGroup("旧图片", now - 3 * day, "chatimg" to 200_000L, "chatraw" to 2_000_000L)
 
-        val days = buckets(byDate = true, reasons = null)
-        assertEquals(mapOf(dayKey(now) to 2, dayKey(now - 3 * day) to 1), days)
-        assertEquals(setOf(today.rep, todayToo.rep), ids(null, daySection(now)))
+        val days = index(SourceSort.DATE_DESC)
+        assertEquals(mapOf(dayKey(now) to 2, dayKey(now - 3 * day) to 1), days.counts)
+        assertEquals(listOf(today.rep, todayToo.rep), days.idsIn(dayKey(now)))
         // 按大小分组用整组合计：2.2 MB 那组在「2 MB」
-        val sizes = buckets(byDate = false, reasons = null)
-        assertEquals(1, sizes[sizeBucketId(2_200_000L)])
-        assertEquals(setOf(earlier.rep), ids(null, sizeBucketSection(sizeBucketId(2_200_000L))))
+        assertEquals(listOf(earlier.rep), index(SourceSort.SIZE_DESC).idsIn(sizeBucketId(2_200_000L)))
         // 筛选后计数与全选都只算这一类
-        assertEquals(mapOf(dayKey(now) to 2), buckets(byDate = true, reasons = listOf("QQ 缩略图")))
-        assertEquals(setOf(today.rep, todayToo.rep), ids(listOf("QQ 缩略图"), null))
+        val filtered = index(SourceSort.DATE_DESC, listOf("QQ 缩略图"))
+        assertEquals(mapOf(dayKey(now) to 2), filtered.counts)
+        assertEquals(listOf(today.rep, todayToo.rep), filtered.ids.asList())
     }
 
     @Test
@@ -100,26 +95,22 @@ class RecycleBinQueryTest {
         // 已经删掉备份的不算
         backup(createdAt = now, originalSize = 9_000_000L, kept = false)
 
-        fun page(sort: SourceSort) = runBlocking {
-            (db.cleanupDao().pagingBackups(RecycleBinSql.backupPage(sort)).load(PagingSource.LoadParams.Refresh(null, 10, false))
-                as PagingSource.LoadResult.Page).data.map { it.image.id }
-        }
-        assertEquals(listOf(small, large), page(SourceSort.DATE_DESC))
-        assertEquals(listOf(large, small), page(SourceSort.SIZE_DESC))
-        assertEquals(setOf(large), db.cleanupDao().binIds(RecycleBinSql.backupIds(TimelineSection.Size(4_000_000L, 6_000_000L))).toSet())
-        assertEquals(setOf(small, large), db.cleanupDao().binIds(RecycleBinSql.backupIds()).toSet())
+        assertEquals(listOf(small, large), db.gridIds(RecycleBinSql.backupIndex(SourceSort.DATE_DESC)))
+        assertEquals(listOf(large, small), db.gridIds(RecycleBinSql.backupIndex(SourceSort.SIZE_DESC)))
+        val units = db.cleanupDao().backupUnits(RecycleBinSql.backupUnits(listOf(large, small)))
+        assertEquals(mapOf(small to 1_000_000L, large to 5_000_000L), units.associate { it.image.id to it.originalSize })
     }
 
     // ---- 数据 ----
 
-    private data class Group(val rep: Long, val group: String?)
+    private data class Group(val rep: Long, val group: String)
 
     /** 一次删除的一组文件；返回组里最大的那张的图片 id */
     private suspend fun trashGroup(
-        reason: String, at: Long, vararg files: Pair<String, Long>, legacy: Boolean = false, state: String = "ready",
+        reason: String, at: Long, vararg files: Pair<String, Long>, state: String = "ready",
     ): Group {
         val paths = familyPaths(md5(++families))
-        val token = if (legacy) null else "group-$families"
+        val token = "group-$families"
         var rep = 0L
         var top = -1L
         files.forEach { (type, size) ->
@@ -159,12 +150,15 @@ class RecycleBinQueryTest {
         return id
     }
 
-    private suspend fun units(sort: SourceSort, reasons: List<String>? = null): List<TrashUnit> =
-        db.cleanupDao().trashUnits(RecycleBinSql.trashPage(sort, reasons))
+    /** 网格的内容：先取清单，再按 id 取这些格子 */
+    private suspend fun units(sort: SourceSort, reasons: List<String>? = null): List<TrashUnit> {
+        val ids = db.gridIds(RecycleBinSql.trashIndex(sort, reasons))
+        val units = db.cleanupDao().trashUnits(RecycleBinSql.trashUnits(ids)).associateBy { it.image.id }
+        return ids.map(units::getValue)
+    }
 
-    private suspend fun buckets(byDate: Boolean, reasons: List<String>?): Map<Long, Int> =
-        db.cleanupDao().observeBinBuckets(RecycleBinSql.trashBuckets(byDate, reasons)).first().associate { it.bucketKey to it.count }
-
-    private suspend fun ids(reasons: List<String>?, section: TimelineSection?): Set<Long> =
-        db.cleanupDao().binIds(RecycleBinSql.trashIds(reasons, section)).toSet()
+    private suspend fun index(sort: SourceSort, reasons: List<String>? = null): GridIndex =
+        db.gridIndex(RecycleBinSql.trashIndex(sort, reasons)) { value ->
+            if (sort.byDate) dayGroup(value) else sizeBucketId(value).let { it to sizeBucketSection(it) }
+        }
 }

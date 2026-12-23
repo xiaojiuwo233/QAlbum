@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.first
  */
 class AccessManager(
     private val settingsRepository: SettingsRepository,
-    private val shizukuFileAccess: ShizukuFileAccess,
-    private val rootFileAccess: RootFileAccess,
+    private val shizukuFileAccess: FileAccessProvider,
+    private val rootFileAccess: FileAccessProvider,
 ) {
 
     /** 根据用户设置返回当前模式对应的实现 */
