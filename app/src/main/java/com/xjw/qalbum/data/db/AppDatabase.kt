@@ -18,8 +18,7 @@ import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
 import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import com.xjw.qalbum.data.db.entity.QqPreviewCheckEntity
-import com.xjw.qalbum.data.db.entity.ImageQqOriginEntity
-import com.xjw.qalbum.data.db.entity.QqSourceFacetCacheEntity
+import com.xjw.qalbum.data.db.entity.QqSourceFacetEntity
 import com.xjw.qalbum.data.db.entity.QqSourceCacheEntity
 import com.xjw.qalbum.data.db.entity.QqImageContextEntity
 import com.xjw.qalbum.data.db.entity.QqSourceMemberEntity
@@ -42,8 +41,7 @@ import com.xjw.qalbum.data.db.entity.VideoEntity
         QqOriginEntity::class,
         QqOriginPathEntity::class,
         QqOriginFamilyEntity::class,
-        ImageQqOriginEntity::class,
-        QqSourceFacetCacheEntity::class,
+        QqSourceFacetEntity::class,
         QqSourceCacheEntity::class,
         QqImageContextEntity::class,
         QqSourceMemberEntity::class,
@@ -70,72 +68,118 @@ abstract class AppDatabase : RoomDatabase() {
         const val DB_NAME = "qalbum.db"
 
         /** 启动时据此判断是否需要升级 */
-        const val VERSION = 32
+        const val VERSION = 33
 
         /**
-         * v28 → v29：来源表按家族键的索引带上图片类型、会话类型与消息时间，按聊天内容判断的规则只读这个索引。
-         * 建索引在内存里排序，一两百万条来源在手机上约几十秒。
+         * v28–v32 → v33：图片表去掉能由路径算出的三列（v32 起已没有），换成翻页与统计用的索引；聊天来源改用整数编号，名称只存一份，
+         * 图片出现在哪些消息里由家族键直接查出。v29–v32 与 v28 只有索引和这三列不同
          */
-        val MIGRATION_28_29 = object : Migration(28, 29) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                DatabaseUpgrade.report("整理聊天来源索引")
-                db.execSQL("DROP INDEX IF EXISTS `index_qq_origins_family`")
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_qq_origins_family_pic_type_pic_sub_type_chat_type_message_time` " +
-                        "ON `qq_origins` (`family`, `pic_type`, `pic_sub_type`, `chat_type`, `message_time`)",
-                )
-            }
-        }
-
-        /**
-         * v29、v30、v31 → v32：图片表去掉能由路径算出的三列，换成翻页与统计用的索引；来源表去掉没有查询用的两个索引。
-         * v30、v31 没有发布过，与 v29 只有图片表的索引不同
-         */
-        private fun rebuildImages(from: Int) = object : Migration(from, 32) {
+        private fun rebuild(from: Int) = object : Migration(from, VERSION) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // 删掉的页先不清零、不搬动，否则要多写几倍
                 val secureDelete = db.long("PRAGMA secure_delete")
                 db.long("PRAGMA secure_delete = 0")
                 db.long("PRAGMA auto_vacuum = 2")
                 db.names("trigger").forEach { db.execSQL("DROP TRIGGER `$it`") }
-                db.names("index", "AND tbl_name = 'images' AND sql IS NOT NULL").forEach { db.execSQL("DROP INDEX `$it`") }
-                db.execSQL("DROP INDEX IF EXISTS `index_qq_origins_account_key`")
-                db.execSQL("DROP INDEX IF EXISTS `index_image_qq_origins_origin_id`")
-
-                db.execSQL(
-                    "CREATE TABLE `images_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `path` TEXT NOT NULL, `source_type` TEXT NOT NULL, " +
-                        "`size` INTEGER NOT NULL, `variant_group` INTEGER, `variant_hidden` INTEGER NOT NULL DEFAULT 0, `variant_count` INTEGER NOT NULL DEFAULT 0, " +
-                        "`variant_bytes` INTEGER NOT NULL DEFAULT 0, `mtime` INTEGER NOT NULL, `date_bucket` INTEGER NOT NULL DEFAULT 0, " +
-                        "`first_seen` INTEGER NOT NULL, `last_seen` INTEGER NOT NULL, `mime` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, " +
-                        "`is_animated` INTEGER NOT NULL, `status` TEXT NOT NULL, `is_protected` INTEGER NOT NULL, `optimized` INTEGER NOT NULL DEFAULT 0, `deleted_at` INTEGER)",
-                )
-                // 路径索引边搬边建：搬完再建要把全部路径放进内存排序
-                db.execSQL("CREATE UNIQUE INDEX `index_images_path` ON `images_new` (`path`)")
-                val columns = "id, path, source_type, size, variant_group, variant_hidden, variant_count, variant_bytes, mtime, date_bucket, first_seen, " +
-                    "last_seen, mime, width, height, is_animated, status, is_protected, optimized, deleted_at"
-                val last = db.long("SELECT MAX(id) FROM images")
-                for (after in 0 until last step COPY_ROWS) {
-                    DatabaseUpgrade.report("精简图片索引", after, last)
-                    db.execSQL("INSERT INTO images_new($columns) SELECT $columns FROM images WHERE id > $after AND id <= ${after + COPY_ROWS}")
-                }
-                DatabaseUpgrade.report("建立图片索引")
-                db.execSQL("DROP TABLE images")
-                db.execSQL("ALTER TABLE images_new RENAME TO images")
-                for (key in listOf("variant_group", "status")) db.execSQL("CREATE INDEX `index_images_$key` ON `images` (`$key`)")
-                for (key in listOf("mtime", "variant_bytes")) {
-                    db.execSQL("CREATE INDEX `index_images_variant_hidden_status_$key` ON `images` (`variant_hidden`, `status`, `$key`)")
-                }
-                db.execSQL(
-                    "CREATE INDEX `index_images_stats` ON `images` (`status`, `source_type`, `mtime`, " +
-                        "`variant_hidden`, `is_protected`, `date_bucket`, `size`, `variant_bytes`, `deleted_at`)",
-                )
+                if (from < 32) rebuildImages(db)
+                rebuildSources(db)
                 createTriggers(db)
-                // 1.0 之前的回收站记录没有组号，各自成一组
-                db.execSQL("UPDATE quarantine SET group_id = 'single-' || id WHERE group_id IS NULL")
 
                 // 空页随这次提交还给系统；太多时要写很久，留给「精简数据库」
                 if (db.long("PRAGMA freelist_count") <= MAX_FREE_PAGES) db.long("PRAGMA auto_vacuum = 1")
                 db.long("PRAGMA secure_delete = $secureDelete")
+            }
+        }
+
+        private fun rebuildImages(db: SupportSQLiteDatabase) {
+            db.names("index", "AND tbl_name = 'images' AND sql IS NOT NULL").forEach { db.execSQL("DROP INDEX `$it`") }
+            db.execSQL(
+                "CREATE TABLE `images_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `path` TEXT NOT NULL, `source_type` TEXT NOT NULL, " +
+                    "`size` INTEGER NOT NULL, `variant_group` INTEGER, `variant_hidden` INTEGER NOT NULL DEFAULT 0, `variant_count` INTEGER NOT NULL DEFAULT 0, " +
+                    "`variant_bytes` INTEGER NOT NULL DEFAULT 0, `mtime` INTEGER NOT NULL, `date_bucket` INTEGER NOT NULL DEFAULT 0, " +
+                    "`first_seen` INTEGER NOT NULL, `last_seen` INTEGER NOT NULL, `mime` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, " +
+                    "`is_animated` INTEGER NOT NULL, `status` TEXT NOT NULL, `is_protected` INTEGER NOT NULL, `optimized` INTEGER NOT NULL DEFAULT 0, `deleted_at` INTEGER)",
+            )
+            // 路径索引边搬边建：搬完再建要把全部路径放进内存排序
+            db.execSQL("CREATE UNIQUE INDEX `index_images_path` ON `images_new` (`path`)")
+            val columns = "id, path, source_type, size, variant_group, variant_hidden, variant_count, variant_bytes, mtime, date_bucket, first_seen, " +
+                "last_seen, mime, width, height, is_animated, status, is_protected, optimized, deleted_at"
+            db.copy("images", "id", "精简图片索引", "INSERT INTO images_new($columns) SELECT $columns FROM images WHERE")
+            DatabaseUpgrade.report("建立图片索引")
+            db.execSQL("DROP TABLE images")
+            db.execSQL("ALTER TABLE images_new RENAME TO images")
+            for (key in listOf("variant_group", "status")) db.execSQL("CREATE INDEX `index_images_$key` ON `images` (`$key`)")
+            for (key in listOf("mtime", "variant_bytes")) {
+                db.execSQL("CREATE INDEX `index_images_variant_hidden_status_$key` ON `images` (`variant_hidden`, `status`, `$key`)")
+            }
+            db.execSQL(
+                "CREATE INDEX `index_images_stats` ON `images` (`status`, `source_type`, `mtime`, " +
+                    "`variant_hidden`, `is_protected`, `date_bucket`, `size`, `variant_bytes`, `deleted_at`)",
+            )
+            // 1.0 之前的回收站记录没有组号，各自成一组
+            db.execSQL("UPDATE quarantine SET group_id = 'single-' || id WHERE group_id IS NULL")
+        }
+
+        private fun rebuildSources(db: SupportSQLiteDatabase) {
+            val facetColumns = "kind, `key`, name, account_key, chat_type, image_count, image_bytes, thumb_count, thumb_bytes, latest_time"
+            db.execSQL(
+                "CREATE TABLE `facets_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` INTEGER NOT NULL, `key` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                    "`account_key` TEXT NOT NULL, `chat_type` INTEGER NOT NULL, `image_count` INTEGER NOT NULL, `image_bytes` INTEGER NOT NULL, " +
+                    "`thumb_count` INTEGER NOT NULL, `thumb_bytes` INTEGER NOT NULL, `latest_time` INTEGER NOT NULL)",
+            )
+            db.execSQL("DROP INDEX `index_qq_source_facets_kind_key`")
+            db.execSQL("CREATE UNIQUE INDEX `index_qq_source_facets_kind_key` ON `facets_new` (`kind`, `key`)")
+            db.execSQL("INSERT INTO facets_new(id, $facetColumns) SELECT id, $facetColumns FROM qq_source_facets")
+            // 读取中途退出时可能还没建分类
+            listOf("conversation" to "MAX(chat_type)", "sender" to "0").forEachIndexed { kind, (of, chatType) ->
+                db.execSQL("""INSERT INTO facets_new($facetColumns)
+                    SELECT $kind, ${of}_key, MAX(${of}_name), MAX(account_key), $chatType, 0, 0, 0, 0, MAX(message_time) FROM qq_origins
+                    WHERE ${of}_key IN (SELECT DISTINCT ${of}_key FROM qq_origins WHERE ${of}_key NOT IN (SELECT `key` FROM facets_new WHERE kind = $kind))
+                    GROUP BY ${of}_key""")
+            }
+
+            db.execSQL(
+                "CREATE TABLE `origins_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `message_key` INTEGER NOT NULL, `conversation_id` INTEGER NOT NULL, " +
+                    "`sender_id` INTEGER NOT NULL, `chat_type` INTEGER NOT NULL, `message_time` INTEGER NOT NULL, `seen_at` INTEGER NOT NULL, " +
+                    "`pic_type` INTEGER NOT NULL, `pic_sub_type` INTEGER NOT NULL, `sent_original` INTEGER NOT NULL, `family` INTEGER)",
+            )
+            // 原来的标识是十六进制文本，取前 16 位换成整数（见 messageKey）
+            val messageKey = (1..16).joinToString(" | ") { "(instr('123456789abcdef', substr(o.id, $it, 1)) << ${64 - it * 4})" }
+            db.copy("qq_origins", "o.rowid", "精简聊天来源", """INSERT INTO origins_new
+                SELECT o.rowid, $messageKey, c.id, s.id, o.chat_type, o.message_time, o.seen_at, o.pic_type, o.pic_sub_type, o.sent_original, o.family
+                FROM qq_origins o CROSS JOIN facets_new c ON c.kind = 0 AND c.`key` = o.conversation_key
+                CROSS JOIN facets_new s ON s.kind = 1 AND s.`key` = o.sender_key WHERE""")
+            for ((table, column) in listOf("qq_origin_families" to "`family` INTEGER", "qq_origin_paths" to "`path` TEXT")) {
+                val name = column.substringBefore(' ')
+                db.execSQL("CREATE TABLE `${table}_new` ($column NOT NULL, `origin_id` INTEGER NOT NULL, PRIMARY KEY($name, `origin_id`))")
+                db.execSQL("INSERT INTO ${table}_new(rowid, $name, origin_id) SELECT t.rowid, t.$name, o.rowid FROM $table t CROSS JOIN qq_origins o ON o.id = t.origin_id")
+            }
+            DatabaseUpgrade.report("建立聊天来源索引")
+            for (table in listOf("image_qq_origins", "qq_origin_families", "qq_origin_paths", "qq_origins", "qq_source_facets")) db.execSQL("DROP TABLE $table")
+            db.execSQL("ALTER TABLE facets_new RENAME TO qq_source_facets")
+            db.execSQL("ALTER TABLE origins_new RENAME TO qq_origins")
+            db.execSQL("CREATE UNIQUE INDEX `index_qq_origins_message_key` ON `qq_origins` (`message_key`)")
+            db.execSQL("CREATE INDEX `index_qq_origins_sender_id` ON `qq_origins` (`sender_id`)")
+            db.execSQL(
+                "CREATE INDEX `index_qq_origins_family_pic_type_pic_sub_type_chat_type_message_time_conversation_id_sender_id` ON `qq_origins` " +
+                    "(`family`, `pic_type`, `pic_sub_type`, `chat_type`, `message_time`, `conversation_id`, `sender_id`)",
+            )
+            for (table in listOf("qq_origin_families", "qq_origin_paths")) {
+                db.execSQL("ALTER TABLE ${table}_new RENAME TO $table")
+                db.execSQL("CREATE INDEX `index_${table}_origin_id` ON `$table` (`origin_id`)")
+            }
+            db.execSQL("CREATE TABLE `accounts_new` (`account_key` TEXT NOT NULL, `display_name` TEXT NOT NULL, `imported_at` INTEGER NOT NULL, PRIMARY KEY(`account_key`))")
+            db.execSQL("INSERT INTO accounts_new SELECT account_key, display_name, imported_at FROM qq_source_accounts")
+            db.execSQL("DROP TABLE qq_source_accounts")
+            db.execSQL("ALTER TABLE accounts_new RENAME TO qq_source_accounts")
+        }
+
+        /** 按行号分段搬表，只为显示进度；[insert] 以 WHERE 结尾 */
+        private fun SupportSQLiteDatabase.copy(table: String, rowid: String, label: String, insert: String) {
+            val last = long("SELECT MAX(rowid) FROM $table")
+            for (after in 0 until last step COPY_ROWS) {
+                DatabaseUpgrade.report(label, after, last)
+                execSQL("$insert $rowid > $after AND $rowid <= ${after + COPY_ROWS}")
             }
         }
 
@@ -147,29 +191,8 @@ abstract class AppDatabase : RoomDatabase() {
         private fun SupportSQLiteDatabase.names(type: String, where: String = ""): List<String> =
             query("SELECT name FROM sqlite_master WHERE type = '$type' $where").use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
-        /**
-         * 图片入库、改路径、改家族键时，关联到同一家族或记着这条路径的消息。
-         * 移入回收站时换成的内部路径不用关联，否则每张图都要把几十条消息再试插一遍
-         */
-        internal fun createQqSourceLinkTriggers(db: SupportSQLiteDatabase) {
-            val origins = """SELECT id FROM qq_origins WHERE family = NEW.variant_group
-                UNION SELECT origin_id FROM qq_origin_families WHERE family = NEW.variant_group
-                UNION SELECT origin_id FROM qq_origin_paths WHERE path = NEW.path"""
-            listOf(
-                "INSERT" to "",
-                "UPDATE OF path" to "WHEN OLD.path IS NOT NEW.path AND NEW.path NOT LIKE 'qalbum-internal://%'",
-                "UPDATE OF variant_group" to "WHEN NEW.variant_group IS NOT OLD.variant_group",
-            ).forEachIndexed { index, (operation, condition) ->
-                db.execSQL("""CREATE TRIGGER IF NOT EXISTS link_qq_image_origin_$index
-                    AFTER $operation ON images $condition BEGIN
-                    INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id) SELECT NEW.id, id FROM ($origins);
-                    END""")
-            }
-        }
-
         /** Room 不负责的触发器 */
         private fun createTriggers(db: SupportSQLiteDatabase) {
-            createQqSourceLinkTriggers(db)
             QqSourceStatsSql.createTriggers(db)
             ImageVariantSql.createTriggers(db)
         }
@@ -185,7 +208,7 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /** 公开版从 v28 起，更早的不支持升级 */
-        fun allMigrations(): List<Migration> = listOf(MIGRATION_28_29) + (29..31).map(::rebuildImages)
+        fun allMigrations(): List<Migration> = (28 until VERSION).map(::rebuild)
 
         /** 在升级弹窗里显示升到哪一版 */
         private fun reporting(migration: Migration): Migration = object : Migration(migration.startVersion, migration.endVersion) {

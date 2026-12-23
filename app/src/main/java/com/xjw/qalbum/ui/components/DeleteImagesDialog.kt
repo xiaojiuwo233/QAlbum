@@ -25,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.xjw.qalbum.qq.QqSourceScope
+import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.service.cleanup.PictureDeleteFacts
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.QuarantineManager
@@ -43,7 +43,7 @@ fun DeleteImagesDialog(
     onDismiss: () -> Unit,
     onTrash: (PictureDeleteOptions) -> Unit,
     onPermanent: (PictureDeleteOptions) -> Unit,
-    sourceScope: QqSourceScope? = null,
+    sourceScope: QqScopeIds? = null,
     initialOptions: PictureDeleteOptions = PictureDeleteOptions(),
     noun: String = "图片",
     includeArchived: Boolean = false,

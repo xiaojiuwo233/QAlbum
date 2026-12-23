@@ -23,8 +23,8 @@ internal class QqSentPreviewLinker(
     private val db: AppDatabase,
     private val open: suspend (path: String) -> InputStream?,
 ) {
-    /** [selfSenders] 是各账号自己的发送人键，返回认出的张数 */
-    suspend fun link(selfSenders: List<String>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
+    /** [selfSenders] 是各账号自己作为发送人的编号，返回认出的张数 */
+    suspend fun link(selfSenders: List<Long>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
         if (selfSenders.isEmpty()) return 0
         val dao = db.qqSourceDao()
         val candidates = dao.sentPreviewCandidates(selfSenders, BEFORE_MS, AFTER_MS)

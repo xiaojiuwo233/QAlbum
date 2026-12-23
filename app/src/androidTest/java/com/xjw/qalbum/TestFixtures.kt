@@ -4,19 +4,23 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.google.protobuf.CodedOutputStream
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.dao.QqReadBaseline
-import com.xjw.qalbum.data.db.dao.QqSourceDao
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QqOriginEntity
+import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
+import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
-import com.xjw.qalbum.data.paging.gridIndex
+import com.xjw.qalbum.data.db.entity.QqSourceFacetEntity
+import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.qq.QqCachePaths
+import com.xjw.qalbum.qq.QqSourceStatsBuilder
+import com.xjw.qalbum.qq.messageKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,27 +66,50 @@ fun imageRow(
     isArchived = archived, optimized = optimized,
 )
 
-/** 一条聊天来源：[sender] 在 [conversation] 里发的 [md5] 那张图 */
+/** 一条聊天来源，见 [qqOrigin] */
+class TestOrigin(
+    val id: String, val md5: String?, val conversation: String, val sender: String, val time: Long, val chatType: Int, val senderName: String,
+    val conversationName: String, val others: List<String>, val paths: List<String>, val picType: Int, val picSubType: Int, val seenAt: Long,
+)
+
+/** [sender] 在 [conversation] 里发的 [md5] 那张图；[others] 是消息另记的 MD5，[paths] 是另记的路径 */
 fun qqOrigin(
     id: String,
-    md5: String,
+    md5: String?,
     conversation: String = "group",
     sender: String = "sender",
     time: Long = 1_000,
     chatType: Int = 2,
     senderName: String = sender,
     conversationName: String = conversation,
-    memberName: String = "",
-) = QqOriginEntity(id, ACCOUNT, conversation, conversationName, chatType, sender, senderName, memberName, time, md5, family = QqCachePaths.md5Family(md5))
+    others: List<String> = emptyList(),
+    paths: List<String> = emptyList(),
+    picType: Int = 0,
+    picSubType: Int = -1,
+    seenAt: Long = 0,
+) = TestOrigin(id, md5, conversation, sender, time, chatType, senderName, conversationName, others, paths, picType, picSubType, seenAt)
 
-/** 把全部来源与图片重新关联一遍 */
-suspend fun QqSourceDao.reconcileLinks() = linkAfter(QqReadBaseline.START)
-
-/** 写入来源，账号不存在时先建 */
-suspend fun AppDatabase.addOrigins(vararg origins: QqOriginEntity) {
-    qqSourceDao().putAccount(QqSourceAccountEntity(ACCOUNT, "账号", 1_000, 0))
-    qqSourceDao().insertOrigins(origins.toList())
+/** 写入来源，账号、会话与发送人不存在时先建。已入库的图片由 [linkSources] 补上 */
+suspend fun AppDatabase.addOrigins(vararg origins: TestOrigin) = withTransaction {
+    val sources = qqSourceDao()
+    sources.putAccount(QqSourceAccountEntity(ACCOUNT, "账号", 1_000))
+    suspend fun facet(kind: Int, key: String, name: String, chatType: Int) = sources.facetId(kind, key)
+        ?: sources.addFacet(QqSourceFacetEntity(kind = kind, key = key, name = name, accountKey = ACCOUNT, chatType = chatType))
+    for (origin in origins) {
+        val key = messageKey(origin.id)
+        sources.insertOrigins(listOf(QqOriginEntity(
+            messageKey = key, conversationId = facet(0, origin.conversation, origin.conversationName, origin.chatType),
+            senderId = facet(1, origin.sender, origin.senderName, 0), chatType = origin.chatType, messageTime = origin.time, seenAt = origin.seenAt,
+            picType = origin.picType, picSubType = origin.picSubType, family = origin.md5?.let(QqCachePaths::md5Family),
+        )))
+        val id = sources.originIds(listOf(key)).single().id
+        sources.insertFamilies(origin.others.map { QqOriginFamilyEntity(QqCachePaths.md5Family(it)!!, id) })
+        sources.insertPaths(origin.paths.map { QqOriginPathEntity(it, id) })
+    }
 }
+
+/** 给已入库的图片补上全部来源并算好统计 */
+suspend fun AppDatabase.linkSources() = QqSourceStatsBuilder(this).update(QqReadBaseline.START)
 
 fun AppDatabase.exec(sql: String, vararg args: Any) = openHelper.writableDatabase.execSQL(sql, args)
 
@@ -92,8 +119,7 @@ fun AppDatabase.long(sql: String, vararg args: Any): Long = query(sql, args).use
 fun AppDatabase.int(sql: String, vararg args: Any): Int = long(sql, *args).toInt()
 
 /** 网格清单的 id，按显示顺序 */
-suspend fun AppDatabase.gridIds(query: SupportSQLiteQuery): List<Long> =
-    gridIndex(query) { 0L to TimelineSection.Size(0, Long.MAX_VALUE) }.ids.asList()
+suspend fun AppDatabase.gridIds(query: SupportSQLiteQuery): List<Long> = ids(query)
 
 /** 查询结果的第一列 */
 fun AppDatabase.longs(sql: String, vararg args: Any): List<Long> = query(sql, args).use { c ->

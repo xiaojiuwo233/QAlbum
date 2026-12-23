@@ -23,7 +23,6 @@ import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsClient
-import com.xjw.qalbum.qq.QqSourceScope
 import com.xjw.qalbum.service.cleanup.LinkedPictureOperations.RestoreOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -77,8 +76,8 @@ class QuarantineManager(
     /** 正在移动、恢复或清除的图片。同一张图不能同时操作两次，否则会把刚移好的文件当成半截文件删掉 */
     private val inFlight: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
-    /** 删除确认弹窗的数据，只查库不碰文件。「共用」的判断与执行时一致；[includeArchived] 时归档不算保护 */
-    suspend fun deleteFacts(ids: Collection<Long>, scope: QqSourceScope? = null, includeArchived: Boolean = false): PictureDeleteFacts =
+    /** 删除确认弹窗的数据，只查库不碰文件。[scope] 为 null 时出现在几个聊天里就算共用，否则指也出现在范围之外；[includeArchived] 时归档不算保护 */
+    suspend fun deleteFacts(ids: Collection<Long>, scope: QqScopeIds? = null, includeArchived: Boolean = false): PictureDeleteFacts =
         withContext(Dispatchers.IO) {
             val rows = ids.distinct().chunked(SQL_CHUNK).flatMap { imageDao.deleteFactRows(it) }
             val members = rows.mapNotNullTo(HashSet()) { it.variantGroup }.chunked(SQL_CHUNK)
@@ -87,14 +86,8 @@ class QuarantineManager(
             fun protected(row: ImageDao.DeleteFactRow) = row.isArchived && !includeArchived
             val open = rows.filterNot(::protected)
             val sources = db.qqSourceDao()
-            val projected = projectedScope(scope)
-            val sharedIds = open.map { it.id }.chunked(PATH_CHUNK).flatMapTo(HashSet()) { page ->
-                when {
-                    projected == null ->
-                        if (scope == null) sources.idsInSeveralContexts(page) else sources.idsOutsideScope(page, scope.groupKey, scope.senderKey)
-                    scope == null -> sources.idsInSeveralProjectedContexts(page)
-                    else -> sources.idsOutsideProjectedScope(page, projected.conversationId, projected.senderId)
-                }
+            val sharedIds = open.map { it.id }.chunked(SQL_CHUNK).flatMapTo(HashSet()) { page ->
+                if (scope == null) sources.idsInSeveralContexts(page) else sources.idsOutsideScope(page, scope.conversationId, scope.senderId)
             }
             fun sizeOf(selected: List<ImageDao.DeleteFactRow>) = PictureDeleteFacts.Size(
                 own = selected.sumOf { it.size },
@@ -112,18 +105,6 @@ class QuarantineManager(
             )
         }
 
-    /**
-     * 「共用」能按去重后的投影判断时返回 [scope] 对应的分类 id，否则为 null，只能逐条消息核对，热门表情会很慢。
-     * 投影与关联一致才能用：没在等重建、没有读取进行到一半、分类已经建好
-     */
-    private suspend fun projectedScope(scope: QqSourceScope?): QqScopeIds? {
-        val sources = db.qqSourceDao()
-        if (sources.cacheDirty() || settings.qqReadBaseline.first() != null) return null
-        val conversation = scope?.groupKey?.let { sources.facetId(0, it) ?: return null }
-        val sender = scope?.senderKey?.let { sources.facetId(1, it) ?: return null }
-        return QqScopeIds(conversation, sender)
-    }
-
     /** 文件访问没就绪时返回原因 */
     suspend fun fileAccessError(): String? = withContext(Dispatchers.IO) {
         if (accessManager.current().isAvailable()) null else "文件访问未授权，请前往「设置 → 文件访问」"
@@ -131,7 +112,7 @@ class QuarantineManager(
 
     /** [onProgress]：已处理的所选张数与总数。[from] 是入口，供统计用；分批调用的自己汇总，不传 */
     suspend fun quarantinePictures(
-        ids: Collection<Long>, options: PictureDeleteOptions, reason: String, scope: QqSourceScope? = null,
+        ids: Collection<Long>, options: PictureDeleteOptions, reason: String, scope: QqScopeIds? = null,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }, from: String? = null,
     ): PictureDeleteResult {
         val started = System.nanoTime()
@@ -139,7 +120,7 @@ class QuarantineManager(
     }
 
     suspend fun deletePicturesPermanently(
-        ids: Collection<Long>, options: PictureDeleteOptions, scope: QqSourceScope? = null,
+        ids: Collection<Long>, options: PictureDeleteOptions, scope: QqScopeIds? = null,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }, from: String? = null,
     ): PictureDeleteResult {
         val started = System.nanoTime()
@@ -153,7 +134,7 @@ class QuarantineManager(
 
     /** 按规划器的分块整批处理 */
     private suspend fun performPictures(
-        ids: Collection<Long>, options: PictureDeleteOptions, reason: String, scope: QqSourceScope?, permanent: Boolean,
+        ids: Collection<Long>, options: PictureDeleteOptions, reason: String, scope: QqScopeIds?, permanent: Boolean,
         onProgress: (done: Int, total: Int) -> Unit,
     ): PictureDeleteResult = statsCache.holding {
         withContext(Dispatchers.IO) {

@@ -134,7 +134,7 @@ class ArchiveQueryTest {
         val counts = sources.queryArchiveCounts(QqScopeSql.archiveCounts(scope))
         assertEquals(QqArchiveCounts(images = 2, imageBytes = 300, thumbs = 1, thumbBytes = 10, shared = 1), counts)
 
-        dao.archive(sources.queryIds(QqScopeSql.archiveIds(scope, afterId = 0, limit = 100)), hidden = true)
+        dao.archive(db.gridIds(QqScopeSql.archiveIds(scope)), hidden = true)
         listOf(sharedId, ownId, ownThumbId).forEach { assertEquals("archived", status(it)) }
         assertEquals("active", status(outsideId))
         // 归档后从这个范围（以及共用图所在的其他会话）里消失

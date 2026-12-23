@@ -146,7 +146,7 @@ fun QqSourceBrowseScreen(
     val sort by viewModel.sort.collectAsState()
     val columns by viewModel.columns.collectAsState()
     val filter by viewModel.filter.collectAsState()
-    val deleteScope by viewModel.scope.collectAsState()
+    val deleteScope by viewModel.scopeIds.collectAsState()
     val filterOptions by viewModel.filterOptions.collectAsState()
     val confirmation by viewModel.confirmation.collectAsState()
     val progress by viewModel.progress.collectAsState()

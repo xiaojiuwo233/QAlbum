@@ -23,8 +23,13 @@ internal fun ByteArray.toHex(): String {
     return String(chars)
 }
 
-internal fun opaqueKey(vararg parts: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(parts.joinToString("\u0000").toByteArray()).toHex()
+private fun digest(parts: Array<out String>): ByteArray =
+    MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray())
+
+internal fun opaqueKey(vararg parts: String): String = digest(parts).toHex()
+
+/** [opaqueKey] 的前 64 位，消息多，只存这么长 */
+internal fun messageKey(vararg parts: String): Long = ByteBuffer.wrap(digest(parts)).long
 
 internal fun md5Hex(value: String): String = MessageDigest.getInstance("MD5")
     .digest(value.toByteArray()).toHex()

@@ -46,17 +46,27 @@ fun gridQuery(
 
 /** 执行 [gridQuery]；[groupOf] 给出排序键所在的分组与范围 */
 suspend fun RoomDatabase.gridIndex(query: SupportSQLiteQuery, groupOf: (Long) -> Pair<Long, TimelineSection>): GridIndex =
-    suspendCancellableCoroutine { continuation ->
-        val signal = CancellationSignal()
-        continuation.invokeOnCancellation { signal.cancel() }
-        queryExecutor.execute {
-            continuation.resumeWith(runCatching { query(query, signal).use { readIndex(it, groupOf) } })
-        }
+    read(query) { readIndex(it, groupOf) }
+
+/** 查询结果第一列的全部 id */
+suspend fun RoomDatabase.ids(query: SupportSQLiteQuery): List<Long> =
+    read(query) { cursor -> LongArray(cursor.count) { cursor.moveToPosition(it); cursor.getLong(0) }.asList() }
+
+private suspend fun <T> RoomDatabase.read(query: SupportSQLiteQuery, block: (Cursor) -> T): T = suspendCancellableCoroutine { continuation ->
+    val signal = CancellationSignal()
+    continuation.invokeOnCancellation { signal.cancel() }
+    queryExecutor.execute {
+        continuation.resumeWith(runCatching {
+            query(query, signal).use { cursor ->
+                // 默认的游标窗口只有 2 MB（约六万行），装不下时会从头再查一遍
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) (cursor as? AbstractWindowedCursor)?.window = CursorWindow("ids", WINDOW_BYTES)
+                block(cursor)
+            }
+        })
     }
+}
 
 private fun readIndex(cursor: Cursor, groupOf: (Long) -> Pair<Long, TimelineSection>): GridIndex {
-    // 默认的游标窗口只有 2 MB（约六万行），装不下时会从头再查一遍
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) (cursor as? AbstractWindowedCursor)?.window = CursorWindow("grid", WINDOW_BYTES)
     val ids = LongArray(cursor.count)
     val counts = LinkedHashMap<Long, Int>()
     var group = 0L

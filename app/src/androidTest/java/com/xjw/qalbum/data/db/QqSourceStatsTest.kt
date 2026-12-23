@@ -6,6 +6,7 @@ import com.xjw.qalbum.CHATPIC
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.dao.QqContent
+import com.xjw.qalbum.data.db.dao.QqReadBaseline
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.domain.model.SourceSort
@@ -13,7 +14,7 @@ import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
-import com.xjw.qalbum.longs
+import com.xjw.qalbum.linkSources
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
@@ -25,7 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 聊天来源的关联与统计：增量维护的结果始终与整体重建一致 */
+/** 聊天来源的关联与统计：增量维护的结果始终与从头重算一致 */
 @RunWith(AndroidJUnit4::class)
 class QqSourceStatsTest {
     @get:Rule val database = TestDatabase()
@@ -35,12 +36,12 @@ class QqSourceStatsTest {
     private val shared = "22222222222222222222222222222222"
 
     @Test
-    fun rebuildInStepsThenTriggersKeepStatsInStep() = runBlocking {
+    fun triggersKeepStatsInStepWithEveryChangeOfAPicture() = runBlocking {
         val sources = db.qqSourceDao()
         db.addOrigins(
-            qqOrigin("o1", photo, "g1", "s1", 1_000, conversationName = "摄影群", senderName = "小明", memberName = "名片1"),
-            qqOrigin("o2", shared, "g1", "s2", 2_000, conversationName = "摄影群", senderName = "小红"),
-            qqOrigin("o3", photo, "p1", "s1", 3_000, chatType = 1, conversationName = "小明", senderName = "小明"),
+            qqOrigin("o1", photo, "g1", "s1", 1_000),
+            qqOrigin("o2", shared, "g1", "s2", 2_000),
+            qqOrigin("o3", photo, "p1", "s1", 3_000, chatType = 1),
         )
         val (photoImg, _, photoThumb) = familyPaths(photo)
         val (sharedImg, _, sharedThumb) = familyPaths(shared)
@@ -48,7 +49,7 @@ class QqSourceStatsTest {
         val thumb = insert(photoThumb, "chatthumb", 10)
         val other = insert(sharedImg, "chatimg", 200)
         insert("$CHATPIC/temp/unlinked", "temp", 50)
-        QqSourceStatsBuilder(db, linkRows = 2).rebuild {}
+        QqSourceStatsBuilder(db, imageRows = 2).update(QqReadBaseline.START)
 
         val group = sources.facetId(0, "g1")!!
         val private = sources.facetId(0, "p1")!!
@@ -60,7 +61,6 @@ class QqSourceStatsTest {
         assertFacet(alice, images = 1, imageBytes = 100, thumbs = 1, thumbBytes = 10)
         assertFacet(bob, images = 1, imageBytes = 200, thumbs = 0, thumbBytes = 0)
         assertEquals(listOf(2L, 300L, 1L, 10L, 0L), cache())
-        assertEquals(1, db.int("SELECT COUNT(*) FROM qq_source_members WHERE conversation_id = $group AND sender_id = $alice AND card = '名片1'"))
 
         // 移入回收站：先 pending（减掉），再落定（不变）
         db.exec("UPDATE images SET status = 'quarantine_pending' WHERE id = $image")
@@ -100,15 +100,15 @@ class QqSourceStatsTest {
         assertEquals(listOf(newThumb), ids(QqScopeSql.index(groupScope, QqContent.THUMBNAILS, SourceSort.SIZE_DESC, stacked = false, count = 5_000)))
         // shared, protected, removable, removableBytes
         assertEquals(listOf(1L, 0L, 1L, 250L), row(QqScopeSql.counts(groupScope, setOf(QqContent.IMAGES), includeShared = false), 4))
-        assertEquals(listOf(other), ids(QqScopeSql.removableIds(groupScope, setOf(QqContent.IMAGES), false, 0, 99, 10)))
+        assertEquals(listOf(other), ids(QqScopeSql.removableIds(groupScope, setOf(QqContent.IMAGES), includeShared = false)))
         // 连同其他版本：加上同一张图的缩略图，每个文件只算一次
         assertEquals(listOf(270L), row(QqScopeSql.linkedBytes(groupScope, setOf(QqContent.IMAGES), includeShared = false), 1))
         assertEquals(listOf(370L), row(QqScopeSql.linkedBytes(groupScope, QqContent.entries.toSet(), includeShared = true), 1))
-        assertEquals(listOf(image, other, newThumb), ids(QqScopeSql.removableIds(groupScope, QqContent.entries.toSet(), true, 0, 99, 10)))
+        assertEquals(listOf(image, other, newThumb), ids(QqScopeSql.removableIds(groupScope, QqContent.entries.toSet(), includeShared = true)))
     }
 
     @Test
-    fun linksAddedByFamilyKeepStatsInStepWithARecount() = runBlocking {
+    fun picturesAndMessagesAddedLaterKeepStatsInStepWithARecount() = runBlocking {
         val sources = db.qqSourceDao()
         db.addOrigins(
             qqOrigin("o1", photo, "g1", "s1", 1_000),
@@ -118,8 +118,8 @@ class QqSourceStatsTest {
         val (photoImg, photoRaw, photoThumb) = familyPaths(photo)
         insert(photoImg, "chatimg", 100)
         insert(photoThumb, "chatthumb", 10)
-        // 第一次整体重建之后才增量维护
-        QqSourceStatsBuilder(db).rebuild {}
+        // 第一次算好之后才增量维护
+        db.linkSources()
         assertFalse(sources.cacheDirty())
         assertConsistent()
 
@@ -127,80 +127,65 @@ class QqSourceStatsTest {
         insert(familyPaths(shared)[0], "chatimg", 200)
         insert(photoRaw, "chatraw", 1_000)
         insert("$photoRaw.png", "chatraw", 900)
-        assertEquals(2, links(photoRaw))
+        assertEquals(2, contexts(photoRaw))
         assertConsistent()
 
         // 发送图片缓存：先按自己内容的家族入库（没有来源），并进原图那一家后关联
         val preview = insert("$CHATPIC/chatimg/abc/Cache_123abc", "chatimg", 50)
-        assertEquals(0, links(preview))
+        assertEquals(0, contexts(preview))
         db.exec("UPDATE images SET variant_group = ${QqCachePaths.md5Family(photo)} WHERE id = $preview")
-        assertEquals(2, links(preview))
+        assertEquals(2, contexts(preview))
         assertConsistent()
 
-        // 移入回收站再恢复
+        // 移入回收站期间读到新消息，恢复时补上
         db.exec("UPDATE images SET status = 'quarantined', path = 'qalbum-internal://quarantine/$preview' WHERE id = $preview")
         assertConsistent()
-        db.exec("UPDATE images SET status = 'active', path = '$CHATPIC/chatimg/abc/Cache_123abc' WHERE id = $preview")
-        assertConsistent()
-
-        // 读到新消息：已有的群里来了新发送人，读取结束时补上分类
         val baseline = sources.readBaseline()
         db.addOrigins(qqOrigin("o4", shared, "g1", "s3", 4_000), qqOrigin("o5", photo, "g2", "s1", 5_000))
-        sources.linkAfter(baseline)
-        QqSourceStatsBuilder(db).applyNew(baseline, emptySet())
+        QqSourceStatsBuilder(db).update(baseline)
+        assertFalse(sources.cacheDirty())
+        assertEquals(3, contexts(photoRaw))
+        assertEquals(2, contexts(preview))
         assertConsistent()
-        assertEquals(listOf(3L, 3L), db.longs("SELECT COUNT(*) FROM qq_source_facets WHERE kind = 0 UNION ALL SELECT COUNT(*) FROM qq_source_facets WHERE kind = 1"))
+        db.exec("UPDATE images SET status = 'active', path = '$CHATPIC/chatimg/abc/Cache_123abc' WHERE id = $preview")
+        assertEquals(3, contexts(preview))
+        assertConsistent()
     }
 
-    /** 按行数分段与一次算完的结果相同，进度一直往前 */
+    /** 新增很多、已经标脏、分段提交时，结果都与逐条增减相同，进度一直往前 */
     @Test
-    fun rebuildInRowStepsMatchesOneStep() = runBlocking {
+    fun recountingInStepsMatchesCountingOneByOne() = runBlocking {
+        val sources = db.qqSourceDao()
         val sticker = "33333333333333333333333333333333"
-        db.addOrigins(
-            qqOrigin("o1", photo, "g1", "s1", 1_000, conversationName = "摄影群", senderName = "小明", memberName = "名片1"),
-            qqOrigin("o2", shared, "g1", "s2", 2_000, conversationName = "摄影群", senderName = "小红"),
-            qqOrigin("o3", photo, "p1", "s1", 3_000, chatType = 1, conversationName = "小明", senderName = "小明"),
-            qqOrigin("o4", sticker, "g1", "s3", 4_000, conversationName = "摄影群改名", senderName = "小刚", memberName = "名片3"),
-            qqOrigin("o5", sticker, "g2", "s1", 5_000, conversationName = "表情群", senderName = "小明", memberName = "名片2"),
-            qqOrigin("o6", sticker, "g2", "s2", 6_000, conversationName = "表情群", senderName = "小红"),
-        )
         listOf(photo to 100L, shared to 200L, sticker to 300L).forEach { (md5, size) ->
             familyPaths(md5).zip(listOf("chatimg", "chatraw", "chatthumb")).forEach { (path, type) -> insert(path, type, size) }
         }
-        val progress = mutableListOf<Float?>()
-        QqSourceStatsBuilder(db, facetRows = 2, linkRows = 2).rebuild { progress += it }
-        val stepped = snapshot()
-        assertEquals(null, progress.first())
-        val values = progress.drop(1).map { it!! }
-        assertEquals(values.sorted(), values)
-        assertTrue(values.last() > 0.99f && values.last() <= 1f)
-
-        QqSourceStatsSql.clearDerived.forEach(db.openHelper.writableDatabase::execSQL)
-        QqSourceStatsBuilder(db).rebuild {}
-        assertEquals(snapshot(), stepped)
-    }
-
-    /** 新增太多时不增量汇总，标脏后整体重建 */
-    @Test
-    fun largeIncrementsFallBackToARebuild() = runBlocking {
-        val sources = db.qqSourceDao()
+        val odd = insert("$CHATPIC/temp/odd", "temp", 50)
         db.addOrigins(qqOrigin("o1", photo, "g1", "s1", 1_000))
-        insert(familyPaths(photo)[0], "chatimg", 100)
-        insert(familyPaths(shared)[0], "chatimg", 200)
-        QqSourceStatsBuilder(db).rebuild {}
+        db.linkSources()
         val baseline = sources.readBaseline()
-        db.addOrigins(qqOrigin("o2", shared, "g1", "s2", 2_000), qqOrigin("o3", shared, "g2", "s2", 3_000))
-        sources.linkAfter(baseline)
+        db.addOrigins(
+            qqOrigin("o2", shared, "g1", "s2", 2_000),
+            qqOrigin("o3", photo, "p1", "s1", 3_000, chatType = 1, others = listOf(shared)),
+            qqOrigin("o4", sticker, "g1", "s3", 4_000, paths = listOf("$CHATPIC/temp/odd")),
+            qqOrigin("o5", sticker, "g2", "s1", 5_000),
+        )
+        QqSourceStatsBuilder(db).update(baseline)
+        val expected = snapshot()
+        assertEquals(1, db.int("SELECT COUNT(*) FROM qq_image_contexts WHERE image_id = $odd"))
 
-        assertFalse(QqSourceStatsBuilder(db, maxNewLinks = 1).applyNew(baseline, emptySet()))
-        assertTrue(sources.cacheDirty())
-        sources.markClean()
-        assertFalse(QqSourceStatsBuilder(db, maxNewOrigins = 1).applyNew(baseline, emptySet()))
-        assertTrue(sources.cacheDirty())
-        QqSourceStatsBuilder(db).rebuild {}
-        assertFalse(sources.cacheDirty())
+        suspend fun again(builder: QqSourceStatsBuilder, from: QqReadBaseline, dirty: Boolean) {
+            db.exec("DELETE FROM qq_image_contexts")
+            if (dirty) sources.markDirty()
+            val progress = mutableListOf<Float>()
+            builder.update(from) { progress += it }
+            assertEquals(expected, snapshot())
+            assertEquals(progress.sorted(), progress)
+            assertEquals(1f, progress.last())
+        }
+        again(QqSourceStatsBuilder(db, maxIncrement = 1), QqReadBaseline.START, dirty = false)
+        again(QqSourceStatsBuilder(db, imageRows = 2, originRows = 1), QqReadBaseline.START, dirty = true)
         assertConsistent()
-        assertEquals(listOf(1L, 200L), row("SELECT image_count, image_bytes FROM qq_source_facets WHERE kind = 0 AND `key` = 'g2'", 2))
     }
 
     /** 带后缀的别名按家族键关联，扫描入库与读取来源时都算 */
@@ -213,38 +198,35 @@ class QqSourceStatsTest {
         listOf("png", "gif", "JPEG", "txt").forEach { insert("$raw.$it", "chatraw", 1_000) }
         val baseline = sources.readBaseline()
         db.addOrigins(qqOrigin("origin", md5))
-        sources.linkAfter(baseline)
-        assertEquals(1, links("$raw.png"))
-        assertEquals(1, links("$raw.gif"))
-        assertEquals(1, links("$raw.JPEG"))
-        assertEquals(0, links("$raw.txt"))
+        QqSourceStatsBuilder(db).update(baseline)
+        assertEquals(1, contexts("$raw.png"))
+        assertEquals(1, contexts("$raw.gif"))
+        assertEquals(1, contexts("$raw.JPEG"))
+        assertEquals(0, contexts("$raw.txt"))
 
         // 扫描新入库的别名：来源触发器插入时按家族键关联
         insert("$raw.webp", "chatraw", 1_000)
-        assertEquals(1, links("$raw.webp"))
+        assertEquals(1, contexts("$raw.webp"))
     }
 
     private suspend fun insert(path: String, type: String, size: Long): Long = db.imageDao().insert(imageRow(path, type, size))
 
-    private fun links(path: String): Int = db.int("SELECT COUNT(*) FROM image_qq_origins l JOIN images i ON i.id = l.image_id WHERE i.path = ?", path)
+    private fun contexts(path: String): Int = db.int("SELECT COUNT(*) FROM qq_image_contexts x JOIN images i ON i.id = x.image_id WHERE i.path = ?", path)
 
-    private fun links(id: Long): Int = db.int("SELECT COUNT(*) FROM image_qq_origins WHERE image_id = $id")
+    private fun contexts(id: Long): Int = db.int("SELECT COUNT(*) FROM qq_image_contexts WHERE image_id = $id")
 
     private fun assertFacet(id: Long, images: Long, imageBytes: Long, thumbs: Long, thumbBytes: Long) =
         assertEquals(listOf(images, imageBytes, thumbs, thumbBytes), row("SELECT image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets WHERE id = $id", 4))
 
     private fun cache(): List<Long> = row("SELECT image_count, image_bytes, thumb_count, thumb_bytes, dirty FROM qq_source_cache WHERE id = 1", 5)
 
-    /** 分类、群名片、投影与汇总，按键排列 */
+    /** 分类、投影与汇总 */
     private fun snapshot(): List<List<String>> = listOf(
-        "SELECT kind, `key`, name, search_text, account_key, chat_type, latest_time, image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets",
-        """SELECT c.`key`, s.`key`, m.card, m.latest_time FROM qq_source_members m
-            JOIN qq_source_facets c ON c.id = m.conversation_id JOIN qq_source_facets s ON s.id = m.sender_id""",
-        """SELECT x.image_id, c.`key`, s.`key` FROM qq_image_contexts x
-            JOIN qq_source_facets c ON c.id = x.conversation_id JOIN qq_source_facets s ON s.id = x.sender_id""",
+        "SELECT id, image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets",
+        "SELECT image_id, conversation_id, sender_id FROM qq_image_contexts",
         "SELECT image_count, image_bytes, thumb_count, thumb_bytes, dirty FROM qq_source_cache",
     ).map { query ->
-        db.query(query, null).use { c -> buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { c.getString(it) ?: "" }) } }.sorted()
+        db.query(query, null).use { c -> buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { c.getString(it) }) } }.sorted()
     }
 
     private fun row(sql: String, columns: Int): List<Long> = db.query(sql, null).use { c -> c.moveToFirst(); (0 until columns).map { c.getLong(it) } }
@@ -253,19 +235,11 @@ class QqSourceStatsTest {
 
     private fun ids(query: SupportSQLiteQuery): List<Long> = db.query(query).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
 
-    /** 增量维护的统计与整体重算一致 */
-    private fun assertConsistent() {
-        val sql = db.openHelper.writableDatabase
-        fun facets() = db.query("SELECT kind, `key`, image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets ORDER BY kind, `key`", null).use { c ->
-            buildList { while (c.moveToNext()) add("${c.getInt(0)}:${c.getString(1)} " + (2..5).map { c.getLong(it) }) }
-        }
-        fun contexts() = db.query("SELECT image_id, conversation_id, sender_id FROM qq_image_contexts ORDER BY 1, 2, 3", null).use { c ->
-            buildList { while (c.moveToNext()) add((0..2).map { c.getLong(it) }) }
-        }
-        val stored = Triple(facets(), cache(), contexts())
-        // 投影按关联重新投一遍、计数按当前状态重算
-        sql.execSQL(QqSourceStatsSql.CONTEXTS_IN_RANGE, arrayOf<Any>(0, Long.MAX_VALUE))
-        QqSourceStatsSql.recount.forEach(sql::execSQL)
-        assertEquals(Triple(facets(), cache(), contexts()), stored)
+    /** 增量维护的统计与从头重算一致 */
+    private suspend fun assertConsistent() {
+        val stored = snapshot()
+        db.qqSourceDao().markDirty()
+        db.linkSources()
+        assertEquals(snapshot(), stored)
     }
 }

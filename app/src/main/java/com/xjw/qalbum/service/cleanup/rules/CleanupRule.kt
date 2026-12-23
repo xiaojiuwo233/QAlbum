@@ -162,7 +162,7 @@ sealed class CleanupRule(val id: String) {
         override fun where(option: Int, now: Long): SqlPart {
             val cutoff = monthsBefore(now, option.coerceAtLeast(1))
             return SqlPart(
-                """$PICTURE AND EXISTS (SELECT 1 FROM image_qq_origins l WHERE l.image_id = i.id)
+                """$PICTURE AND $LINKED
                     AND NOT ${hasMessage("i", "(o.chat_type <> 2 OR o.message_time >= ?)")}""",
                 // 条件出现几次，参数就重复几次
                 List(MESSAGE_LOOKUPS) { cutoff },
@@ -185,11 +185,10 @@ sealed class CleanupRule(val id: String) {
         )
         override val defaultOption = 0
         override fun where(option: Int, now: Long): SqlPart {
-            val linked = if (option == 1) " AND EXISTS (SELECT 1 FROM image_qq_origins l WHERE l.image_id = i.id)" else ""
+            val linked = if (option == 1) " AND $LINKED" else ""
             return SqlPart(
                 """$PICTURE AND i.first_seen < $COMPLETE_READ$linked
-                    AND NOT EXISTS (SELECT 1 FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
-                        WHERE l.image_id = i.id AND o.seen_at >= $COMPLETE_READ)""",
+                    AND NOT ${hasMessage("i", "o.seen_at >= $COMPLETE_READ", each = true)}""",
             )
         }
     }
@@ -230,12 +229,15 @@ sealed class CleanupRule(val id: String) {
         fun sentPreview(row: String) = """EXISTS (SELECT 1 FROM qq_preview_checks k
             WHERE k.path = $row.path AND k.size = $row.size AND k.raw_path IS NOT NULL)"""
 
+        /** 在聊天记录里出现过 */
+        private const val LINKED = "EXISTS (SELECT 1 FROM qq_image_contexts c WHERE c.image_id = i.id)"
+
         /** 最近一次完整读取的时间，没有为 0 */
         private const val COMPLETE_READ = "(SELECT complete_read_at FROM qq_source_cache WHERE id = 1)"
 
         /**
-         * [row] 在聊天记录里有满足 [condition] 的消息。条件作用在别名为 o 的 qq_origins 上，只能用家族索引里的几列。
-         * 默认先把满足条件的家族取成集合，适合查全部图片；[each] 时逐张查，适合只剩少数图片的规则。
+         * [row] 在聊天记录里有满足 [condition] 的消息。条件作用在别名为 o 的 qq_origins 上。
+         * 默认先把满足条件的家族取成集合，适合查全部图片，只能用家族索引里的列；[each] 时逐张查，适合只剩少数图片的规则。
          * 两处 IS NOT NULL 不能省：集合里有 NULL 时取反会漏掉不属于任何家族的图
          */
         private fun hasMessage(row: String, condition: String, each: Boolean = false): String {

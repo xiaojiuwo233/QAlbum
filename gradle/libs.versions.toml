@@ -27,8 +27,8 @@ material = "1.14.0"
 # Room
 room = "2.8.5"
 
-# 读取 QQ 数据库
-sqlcipher = "4.22.0"
+# 读取 QQ 数据库。SQLCipher 4.14 起换成没有硬件加速的加密库，解密慢 7 倍，不要升级
+sqlcipher = "4.13.0"
 protobuf = "4.37.1"
 
 # Coil

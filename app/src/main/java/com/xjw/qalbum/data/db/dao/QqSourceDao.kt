@@ -1,5 +1,6 @@
 package com.xjw.qalbum.data.db.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -15,6 +16,8 @@ import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.db.entity.QqPreviewCheckEntity
 import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
+import com.xjw.qalbum.data.db.entity.QqSourceFacetEntity
+import com.xjw.qalbum.data.db.entity.QqSourceMemberEntity
 import com.xjw.qalbum.data.paging.gridQuery
 import com.xjw.qalbum.domain.model.SourceSort
 import kotlinx.coroutines.flow.Flow
@@ -63,17 +66,16 @@ data class QqSourceSummary(
 )
 
 data class QqFacetKindCount(val kind: Int, val chatType: Int, val count: Int)
-data class QqSeenSummary(val total: Int, val stale: Int)
-
-/** 补关联时每段的消息数 */
-private const val LINK_ROWS = 50_000L
 
 /** 读取前各表的最大行号，之后写入的行都比它大 */
-data class QqReadBaseline(val origins: Long, val families: Long, val paths: Long, val links: Long) {
+data class QqReadBaseline(val origins: Long, val families: Long, val paths: Long) {
     companion object {
-        val START = QqReadBaseline(0, 0, 0, 0)
+        val START = QqReadBaseline(0, 0, 0)
     }
 }
+
+/** 消息的标识与编号 */
+data class QqOriginId(@ColumnInfo(name = "message_key") val messageKey: Long, val id: Long)
 data class QqPreviewFamilyMove(val id: Long, val fromGroup: Long?, val toGroup: Long)
 
 /** 待核对的预览，配上同一时刻自己发出的原图（见 QqSentPreviewLinker） */
@@ -89,11 +91,11 @@ data class QqPreviewCandidate(
     val rawHeight: Int,
     val rawTime: Long,
 )
-/** 同一张图（[originId]）涉及的一个家族（[family]）或一条路径（[path]），两者有且只有一个 */
-data class QqPictureEdge(val originId: String, val family: Long?, val path: String?)
+/** 同一张图（[pictureId]）涉及的一个家族（[family]）或一条路径（[path]），两者有且只有一个 */
+data class QqPictureEdge(val pictureId: Long, val family: Long?, val path: String?)
 /** 家族出现过的会话与发送人组合中最小和最大的一个 */
-data class QqFamilyContextRange(val family: Long, val low: String, val high: String)
-data class QqPathContextRange(val path: String, val low: String, val high: String)
+data class QqFamilyContextRange(val family: Long, val low: Long, val high: Long)
+data class QqPathContextRange(val path: String, val low: Long, val high: Long)
 data class QqOriginDetails(
     val conversationName: String, val senderName: String, val memberName: String,
     val chatType: Int, val messageTime: Long, val messageCount: Int, val accountName: String,
@@ -117,8 +119,11 @@ private const val TOUCHED_ORIGINS = """SELECT o.id FROM qq_origins o WHERE o.fam
     UNION SELECT origin_id FROM qq_origin_families WHERE family IN (:families)
     UNION SELECT origin_id FROM qq_origin_paths WHERE path IN (:paths)"""
 
-/** 同一张图的标识：消息里的 MD5，无效时各算各的 */
-private const val PICTURE_OF_ORIGIN = "CASE WHEN length(o.md5) = 32 THEN lower(o.md5) ELSE o.id END"
+/** 同一张图的标识：家族键，没有时各算各的 */
+private const val PICTURE_OF_ORIGIN = "COALESCE(o.family, -o.id)"
+
+/** 会话与发送人的组合 */
+private const val PAIR = "((o.conversation_id << 32) + o.sender_id)"
 
 private const val FACET_COLUMNS = """f.id AS id, f.`key` AS `key`, f.name AS name, '' AS alias,
     f.image_count AS count, f.image_bytes AS bytes, f.thumb_count AS thumbCount, f.thumb_bytes AS thumbBytes,
@@ -136,7 +141,7 @@ private const val CONTEXT_SUMS = """
 interface QqSourceDao {
     /** 删除规划：与这些家族、路径同属一张图的全部家族与路径；只涉及所查家族本身的不返回 */
     @Query("""WITH touched(origin_id) AS ($TOUCHED_ORIGINS)
-        SELECT DISTINCT $PICTURE_OF_ORIGIN AS originId, o.family AS family, NULL AS path
+        SELECT DISTINCT $PICTURE_OF_ORIGIN AS pictureId, o.family AS family, NULL AS path
         FROM touched t CROSS JOIN qq_origins o ON o.id = t.origin_id WHERE o.family IS NOT NULL
         UNION SELECT DISTINCT $PICTURE_OF_ORIGIN, f.family, NULL
         FROM touched t CROSS JOIN qq_origin_families f ON f.origin_id = t.origin_id CROSS JOIN qq_origins o ON o.id = t.origin_id
@@ -146,51 +151,37 @@ interface QqSourceDao {
 
     /** 每个家族出现过的会话与发送人组合中最小和最大的一个，两者不同即为共用 */
     @Query("""SELECT family, MIN(pair) AS low, MAX(pair) AS high FROM (
-            SELECT family, conversation_key || char(31) || sender_key AS pair FROM qq_origins WHERE family IN (:families)
-            UNION ALL SELECT f.family, o.conversation_key || char(31) || o.sender_key FROM qq_origin_families f
-                CROSS JOIN qq_origins o ON o.id = f.origin_id WHERE f.family IN (:families))
+            SELECT o.family AS family, $PAIR AS pair FROM qq_origins o WHERE o.family IN (:families)
+            UNION ALL SELECT f.family, $PAIR FROM qq_origin_families f CROSS JOIN qq_origins o ON o.id = f.origin_id WHERE f.family IN (:families))
         GROUP BY family""")
     suspend fun familyContextRange(families: List<Long>): List<QqFamilyContextRange>
 
     /** 同上，按消息另记的路径 */
-    @Query("""SELECT p.path AS path, MIN(o.conversation_key || char(31) || o.sender_key) AS low,
-            MAX(o.conversation_key || char(31) || o.sender_key) AS high
+    @Query("""SELECT p.path AS path, MIN($PAIR) AS low, MAX($PAIR) AS high
         FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id WHERE p.path IN (:paths) GROUP BY p.path""")
     suspend fun pathContextRange(paths: List<String>): List<QqPathContextRange>
 
-    /** [families] 中也出现在范围之外的；[groupKey]、[senderKey] 为 null 时不限 */
+    /** [families] 中也出现在范围之外的；[conversationId]、[senderId] 为 null 时不限 */
     @Query("""SELECT DISTINCT family FROM (
-            SELECT family, conversation_key, sender_key FROM qq_origins WHERE family IN (:families)
-            UNION ALL SELECT f.family, o.conversation_key, o.sender_key FROM qq_origin_families f
+            SELECT family, conversation_id, sender_id FROM qq_origins WHERE family IN (:families)
+            UNION ALL SELECT f.family, o.conversation_id, o.sender_id FROM qq_origin_families f
                 CROSS JOIN qq_origins o ON o.id = f.origin_id WHERE f.family IN (:families))
-        WHERE (:groupKey IS NOT NULL AND conversation_key <> :groupKey) OR (:senderKey IS NOT NULL AND sender_key <> :senderKey)""")
-    suspend fun familiesOutsideScope(families: List<Long>, groupKey: String?, senderKey: String?): List<Long>
+        WHERE (:conversationId IS NOT NULL AND conversation_id <> :conversationId) OR (:senderId IS NOT NULL AND sender_id <> :senderId)""")
+    suspend fun familiesOutsideScope(families: List<Long>, conversationId: Long?, senderId: Long?): List<Long>
 
     /** 同上，按消息另记的路径 */
     @Query("""SELECT DISTINCT p.path FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id WHERE p.path IN (:paths)
-          AND ((:groupKey IS NOT NULL AND o.conversation_key <> :groupKey) OR (:senderKey IS NOT NULL AND o.sender_key <> :senderKey))""")
-    suspend fun pathsOutsideScope(paths: List<String>, groupKey: String?, senderKey: String?): List<String>
+          AND ((:conversationId IS NOT NULL AND o.conversation_id <> :conversationId) OR (:senderId IS NOT NULL AND o.sender_id <> :senderId))""")
+    suspend fun pathsOutsideScope(paths: List<String>, conversationId: Long?, senderId: Long?): List<String>
 
     /** [ids] 中出现在不止一个会话与发送人组合里的 */
-    @Query("""SELECT l.image_id FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
-        WHERE l.image_id IN (:ids)
-        GROUP BY l.image_id HAVING COUNT(DISTINCT o.conversation_key || char(31) || o.sender_key) > 1""")
+    @Query("SELECT image_id FROM qq_image_contexts WHERE image_id IN (:ids) GROUP BY image_id HAVING COUNT(*) > 1")
     suspend fun idsInSeveralContexts(ids: List<Long>): List<Long>
 
-    /** [ids] 中也出现在范围之外的；[groupKey]、[senderKey] 为 null 时不限 */
-    @Query("""SELECT DISTINCT l.image_id FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
-        WHERE l.image_id IN (:ids)
-          AND ((:groupKey IS NOT NULL AND o.conversation_key <> :groupKey) OR (:senderKey IS NOT NULL AND o.sender_key <> :senderKey))""")
-    suspend fun idsOutsideScope(ids: List<Long>, groupKey: String?, senderKey: String?): List<Long>
-
-    /** 同 [idsInSeveralContexts]，改查去重后的投影，热门表情快得多；投影与关联一致时才能用 */
-    @Query("SELECT image_id FROM qq_image_contexts WHERE image_id IN (:ids) GROUP BY image_id HAVING COUNT(*) > 1")
-    suspend fun idsInSeveralProjectedContexts(ids: List<Long>): List<Long>
-
-    /** 同 [idsOutsideScope]，改查去重后的投影 */
+    /** [ids] 中也出现在范围之外的；[conversationId]、[senderId] 为 null 时不限 */
     @Query("""SELECT DISTINCT image_id FROM qq_image_contexts WHERE image_id IN (:ids)
           AND ((:conversationId IS NOT NULL AND conversation_id <> :conversationId) OR (:senderId IS NOT NULL AND sender_id <> :senderId))""")
-    suspend fun idsOutsideProjectedScope(ids: List<Long>, conversationId: Long?, senderId: Long?): List<Long>
+    suspend fun idsOutsideScope(ids: List<Long>, conversationId: Long?, senderId: Long?): List<Long>
 
     // ---- 统计缓存（见 QqSourceStatsSql） ----
 
@@ -203,20 +194,17 @@ interface QqSourceDao {
     @Query("SELECT COALESCE((SELECT dirty FROM qq_source_cache WHERE id = 1), 1)")
     suspend fun cacheDirty(): Boolean
 
-    /** 只用来撤销同一事务里刚标的脏 */
-    @Query("UPDATE qq_source_cache SET dirty = 0 WHERE id = 1")
-    suspend fun markClean()
-
     @Query("""SELECT image_count AS imageCount, image_bytes AS imageBytes, thumb_count AS thumbCount,
         thumb_bytes AS thumbBytes, dirty FROM qq_source_cache WHERE id = 1""")
     fun observeSummary(): Flow<QqSourceSummary?>
 
-    /** 分类列表，没有图的不列出。[chatType] 小于 0 时不限；[order]：0 占用空间、1 数量、2 最近、3 名称 */
+    /** 分类列表，没有图的不列出，发送人也按群名片搜索。[chatType] 小于 0 时不限；[order]：0 占用空间、1 数量、2 最近、3 名称 */
     @Query("""SELECT $FACET_COLUMNS
         FROM qq_source_facets f LEFT JOIN qq_source_accounts a ON a.account_key = f.account_key
         WHERE f.kind = :kind AND (:chatType < 0 OR f.chat_type = :chatType OR (:chatType = 2 AND f.chat_type = 3))
           AND f.image_count + f.thumb_count > 0
-          AND instr(lower(f.search_text), lower(:search)) > 0
+          AND (:search = '' OR instr(lower(f.name), lower(:search)) > 0
+              OR f.id IN (SELECT sender_id FROM qq_source_members WHERE instr(lower(card), lower(:search)) > 0))
         ORDER BY CASE WHEN f.chat_type = 3 THEN 0 ELSE 1 END,
             CASE WHEN :order = 3 THEN f.name END ASC,
             CASE :order WHEN 0 THEN f.image_bytes + f.thumb_bytes WHEN 1 THEN f.image_count + f.thumb_count ELSE f.latest_time END DESC,
@@ -273,9 +261,6 @@ interface QqSourceDao {
     // ---- 范围内的图片（SQL 见 QqScopeSql） ----
 
     @RawQuery
-    suspend fun queryIds(query: SupportSQLiteQuery): List<Long>
-
-    @RawQuery
     suspend fun queryCounts(query: SupportSQLiteQuery): QqSourceCounts
 
     @RawQuery
@@ -284,21 +269,36 @@ interface QqSourceDao {
     @RawQuery
     suspend fun queryArchiveCounts(query: SupportSQLiteQuery): QqArchiveCounts
 
-    @Query("SELECT MAX(id) FROM images")
-    suspend fun maxImageId(): Long?
+    @Query("SELECT COALESCE(MAX(id), 0) FROM images")
+    suspend fun maxImageId(): Long
 
     // ---- 导入 ----
 
     @Upsert
     suspend fun putAccount(account: QqSourceAccountEntity)
 
-    /** 来源引用账号，所以先建上；名称读完再写 */
+    /** 读取位置引用账号，所以先建上；名称读完再写 */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addAccount(account: QqSourceAccountEntity)
 
-    /** 返回每条的行号，已有的为 -1 */
+    @Insert
+    suspend fun addFacet(facet: QqSourceFacetEntity): Long
+
+    @Query("SELECT * FROM qq_source_facets WHERE kind = :kind AND `key` = :key")
+    suspend fun facet(kind: Int, key: String): QqSourceFacetEntity?
+
+    @Query("UPDATE qq_source_facets SET name = :name, latest_time = :latest WHERE id = :id")
+    suspend fun updateFacet(id: Long, name: String, latest: Long)
+
+    @Query("SELECT * FROM qq_source_members WHERE conversation_id = :conversationId")
+    suspend fun members(conversationId: Long): List<QqSourceMemberEntity>
+
+    @Upsert
+    suspend fun putMembers(members: List<QqSourceMemberEntity>)
+
+    /** 不返回编号：Room 为此每行要多查两次 */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertOrigins(origins: List<QqOriginEntity>): List<Long>
+    suspend fun insertOrigins(origins: List<QqOriginEntity>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPaths(paths: List<QqOriginPathEntity>)
@@ -306,14 +306,17 @@ interface QqSourceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertFamilies(families: List<QqOriginFamilyEntity>)
 
+    @Query("SELECT message_key, id FROM qq_origins WHERE message_key IN (:keys)")
+    suspend fun originIds(keys: List<Long>): List<QqOriginId>
+
     /** 更新读取时间，返回其中以前读过的条数。只改这一列：图片类型在索引里，一起写会把整个索引重写一遍 */
-    @Query("UPDATE qq_origins SET seen_at = :seenAt WHERE id IN (:ids)")
-    suspend fun markSeen(ids: List<String>, seenAt: Long): Int
+    @Query("UPDATE qq_origins SET seen_at = :seenAt WHERE message_key IN (:keys)")
+    suspend fun markSeen(keys: List<Long>, seenAt: Long): Int
 
     /** 补上与这次读到的不一样的图片属性 */
     @Query("""UPDATE qq_origins SET pic_type = :picType, pic_sub_type = :picSubType, sent_original = :original
-        WHERE id IN (:ids) AND (pic_type <> :picType OR pic_sub_type <> :picSubType OR sent_original <> :original)""")
-    suspend fun updatePictureInfo(ids: List<String>, picType: Int, picSubType: Int, original: Boolean)
+        WHERE message_key IN (:keys) AND (pic_type <> :picType OR pic_sub_type <> :picSubType OR sent_original <> :original)""")
+    suspend fun updatePictureInfo(keys: List<Long>, picType: Int, picSubType: Int, original: Boolean)
 
     /** [accounts] 各消息表中最早的一次完整读取时间，没有时为 null */
     @Query("SELECT MIN(full_read_at) FROM qq_read_marks WHERE account_key IN (:accounts)")
@@ -326,81 +329,28 @@ interface QqSourceDao {
     @Query("SELECT COALESCE((SELECT complete_read_at FROM qq_source_cache WHERE id = 1), 0)")
     fun observeCompleteReadAt(): Flow<Long>
 
-    /** 来源总数，以及这次没再见到的条数 */
-    @Query("SELECT COUNT(*) AS total, COALESCE(SUM(seen_at < :readStart), 0) AS stale FROM qq_origins")
-    suspend fun seenSummary(readStart: Long): QqSeenSummary
-
-    /** 只写名称变了的行，返回改了几行 */
-    @Query("""UPDATE qq_origins SET conversation_name = :name
-        WHERE account_key = :accountKey AND conversation_key = :key AND :name <> '' AND conversation_name <> :name""")
-    suspend fun updateConversationName(accountKey: String, key: String, name: String): Int
-
-    @Query("""UPDATE qq_origins SET sender_name = :name
-        WHERE account_key = :accountKey AND sender_key = :key AND :name <> '' AND sender_name <> :name""")
-    suspend fun updateSenderName(accountKey: String, key: String, name: String): Int
-
-    @Query("""SELECT COALESCE((SELECT MAX(rowid) FROM qq_origins), 0) AS origins,
+    @Query("""SELECT COALESCE((SELECT MAX(id) FROM qq_origins), 0) AS origins,
         COALESCE((SELECT MAX(rowid) FROM qq_origin_families), 0) AS families,
-        COALESCE((SELECT MAX(rowid) FROM qq_origin_paths), 0) AS paths,
-        COALESCE((SELECT MAX(rowid) FROM image_qq_origins), 0) AS links""")
+        COALESCE((SELECT MAX(rowid) FROM qq_origin_paths), 0) AS paths""")
     suspend fun readBaseline(): QqReadBaseline
-
-    /** 按家族键关联行号在 (afterRowid, upToRowid] 的消息与已入库的图片；按图片排好再写，顺着索引快近一倍 */
-    @Query("""INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id)
-        SELECT i.id, o.id FROM qq_origins o CROSS JOIN images i ON i.variant_group = o.family
-        WHERE o.rowid > :afterRowid AND o.rowid <= :upToRowid AND o.family IS NOT NULL AND i.status NOT IN ('deleted', 'quarantined')
-        ORDER BY i.id""")
-    suspend fun linkOrigins(afterRowid: Long, upToRowid: Long)
-
-    /** 同上，消息里其他 MD5 的家族 */
-    @Query("""INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id)
-        SELECT i.id, f.origin_id FROM qq_origin_families f CROSS JOIN images i ON i.variant_group = f.family
-        WHERE f.rowid > :afterRowid AND f.rowid <= :upToRowid AND i.status NOT IN ('deleted', 'quarantined')""")
-    suspend fun linkFamilies(afterRowid: Long, upToRowid: Long)
-
-    /** 同上，消息另记的路径 */
-    @Query("""INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id)
-        SELECT i.id, p.origin_id FROM qq_origin_paths p CROSS JOIN images i ON i.path = p.path
-        WHERE p.rowid > :afterRowid AND p.rowid <= :upToRowid AND i.status NOT IN ('deleted', 'quarantined')""")
-    suspend fun linkPaths(afterRowid: Long, upToRowid: Long)
-
-    /** 关联 [baseline] 之后新增的消息。分段提交，中途退出时下次从同一位置再来，已有的跳过 */
-    suspend fun linkAfter(baseline: QqReadBaseline, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
-        val last = readBaseline()
-        val total = (last.origins - baseline.origins) + (last.families - baseline.families) + (last.paths - baseline.paths)
-        var done = 0L
-        suspend fun ranges(after: Long, upToLast: Long, link: suspend (Long, Long) -> Unit) {
-            var from = after
-            while (from < upToLast) {
-                val upTo = minOf(from + LINK_ROWS, upToLast)
-                link(from, upTo)
-                done += upTo - from
-                from = upTo
-                onProgress(done, total)
-            }
-        }
-        ranges(baseline.origins, last.origins, ::linkOrigins)
-        ranges(baseline.families, last.families, ::linkFamilies)
-        ranges(baseline.paths, last.paths, ::linkPaths)
-    }
 
     /**
      * 待核对的预览：还没关联任何消息的 chatimg，修改时间比 [senders] 自己发的原图早 [after] 毫秒到晚 [before] 毫秒。
      * 从自己发的消息查起，数量少；反过来查，一张热门表情就要翻几千条消息
      */
     @Query("""WITH sent(family) AS (
-            SELECT o.family FROM qq_origins o INDEXED BY index_qq_origins_sender_key WHERE o.sender_key IN (:senders)
-            UNION SELECT f.family FROM qq_origins o INDEXED BY index_qq_origins_sender_key
-                CROSS JOIN qq_origin_families f ON f.origin_id = o.id WHERE o.sender_key IN (:senders))
+            SELECT o.family FROM qq_origins o INDEXED BY index_qq_origins_sender_id WHERE o.sender_id IN (:senders)
+            UNION SELECT f.family FROM qq_origins o INDEXED BY index_qq_origins_sender_id
+                CROSS JOIN qq_origin_families f ON f.origin_id = o.id WHERE o.sender_id IN (:senders))
         SELECT c.id AS previewId, c.path AS previewPath, c.size AS previewSize, c.width AS previewWidth,
         c.height AS previewHeight, c.mtime AS previewTime, r.path AS rawPath, r.width AS rawWidth, r.height AS rawHeight, r.mtime AS rawTime
         FROM sent CROSS JOIN images r ON r.variant_group = sent.family
         CROSS JOIN images c INDEXED BY index_images_stats
             ON c.status IN ('active', 'archived') AND c.source_type = 'chatimg' AND c.mtime BETWEEN r.mtime - :after AND r.mtime + :before
         WHERE r.source_type = 'chatraw' AND r.status IN ('active', 'archived')
-          AND NOT EXISTS (SELECT 1 FROM image_qq_origins l WHERE l.image_id = c.id)
+          AND NOT EXISTS (SELECT 1 FROM qq_image_contexts x WHERE x.image_id = c.id)
           AND NOT EXISTS (SELECT 1 FROM qq_preview_checks k WHERE k.path = c.path AND k.size = c.size)""")
-    suspend fun sentPreviewCandidates(senders: List<String>, before: Long, after: Long): List<QqPreviewCandidate>
+    suspend fun sentPreviewCandidates(senders: List<Long>, before: Long, after: Long): List<QqPreviewCandidate>
 
     @Upsert
     suspend fun putPreviewChecks(checks: List<QqPreviewCheckEntity>)
@@ -415,13 +365,19 @@ interface QqSourceDao {
     @Query("SELECT * FROM qq_source_accounts ORDER BY display_name, account_key")
     fun observeAccounts(): Flow<List<QqSourceAccountEntity>>
 
-    @Query("""SELECT MAX(o.conversation_name) AS conversationName, MAX(o.sender_name) AS senderName,
-        MAX(o.member_name) AS memberName, o.chat_type AS chatType,
-        MAX(o.message_time) AS messageTime, COUNT(*) AS messageCount, MAX(a.display_name) AS accountName,
+    /** 一张图的全部消息，按会话与发送人归并 */
+    @Query("""SELECT c.name AS conversationName, s.name AS senderName, COALESCE(m.card, '') AS memberName, o.chat_type AS chatType,
+        MAX(o.message_time) AS messageTime, COUNT(*) AS messageCount, COALESCE(a.display_name, '') AS accountName,
         MAX(o.sent_original) AS sentOriginal
-        FROM image_qq_origins link JOIN qq_origins o ON o.id = link.origin_id
-        JOIN qq_source_accounts a ON a.account_key = o.account_key WHERE link.image_id = :imageId
-        GROUP BY o.conversation_key, o.sender_key ORDER BY messageTime DESC""")
+        FROM (SELECT f.id AS id FROM images i CROSS JOIN qq_origins f ON f.family = i.variant_group WHERE i.id = :imageId
+            UNION SELECT f.origin_id FROM images i CROSS JOIN qq_origin_families f ON f.family = i.variant_group WHERE i.id = :imageId
+            UNION SELECT p.origin_id FROM images i CROSS JOIN qq_origin_paths p ON p.path = i.path WHERE i.id = :imageId) l
+        CROSS JOIN qq_origins o ON o.id = l.id
+        CROSS JOIN qq_source_facets c ON c.id = o.conversation_id
+        CROSS JOIN qq_source_facets s ON s.id = o.sender_id
+        LEFT JOIN qq_source_members m ON m.conversation_id = o.conversation_id AND m.sender_id = o.sender_id
+        LEFT JOIN qq_source_accounts a ON a.account_key = s.account_key
+        GROUP BY o.conversation_id, o.sender_id ORDER BY messageTime DESC""")
     fun observeImageOrigins(imageId: Long): Flow<List<QqOriginDetails>>
 
     // ---- 读取位置（增量读取） ----
@@ -562,32 +518,19 @@ object QqScopeSql {
         return query(sql, sharedArgs + whereArgs)
     }
 
-    /** 按范围归档的图片 id，按 id 分页 */
-    fun archiveIds(ids: QqScopeIds, afterId: Long, limit: Int): SupportSQLiteQuery {
+    /** 按范围归档的图片 */
+    fun archiveIds(ids: QqScopeIds): SupportSQLiteQuery {
         val (scopeSql, args) = scope(ids)
-        return query(
-            """SELECT i.id FROM images i WHERE i.status IN ('active', 'thumbnail_trash', 'missing') AND +i.is_protected = 0
-                AND $scopeSql AND i.id > ? ORDER BY i.id LIMIT ?""",
-            args + listOf(afterId, limit),
-        )
+        return query("SELECT i.id FROM images i WHERE i.status IN ('active', 'thumbnail_trash', 'missing') AND +i.is_protected = 0 AND $scopeSql ORDER BY i.id", args)
     }
 
-    /** 可清理的图片 id，按 id 分页 */
-    fun removableIds(
-        ids: QqScopeIds,
-        set: Set<QqContent>,
-        includeShared: Boolean,
-        afterId: Long,
-        maxId: Long,
-        limit: Int,
-        before: Long? = null,
-    ): SupportSQLiteQuery {
+    /** 可清理的图片 */
+    fun removableIds(ids: QqScopeIds, set: Set<QqContent>, includeShared: Boolean, before: Long? = null): SupportSQLiteQuery {
         val (w, whereArgs) = olderThan(where(ids, set), before)
         val (sharedSql, sharedArgs) = shared(ids)
-        val sharedFilter = if (includeShared) "" else " AND NOT $sharedSql"
         return query(
-            "SELECT i.id FROM images i WHERE $w AND NOT $PROTECTED$sharedFilter AND i.id > ? AND i.id <= ? ORDER BY i.id LIMIT ?",
-            whereArgs + (if (includeShared) emptyList() else sharedArgs) + listOf(afterId, maxId, limit),
+            "SELECT i.id FROM images i WHERE $w AND NOT $PROTECTED${if (includeShared) "" else " AND NOT $sharedSql"} ORDER BY i.id",
+            if (includeShared) whereArgs else whereArgs + sharedArgs,
         )
     }
 }

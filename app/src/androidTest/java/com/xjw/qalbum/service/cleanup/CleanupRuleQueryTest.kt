@@ -1,14 +1,10 @@
 package com.xjw.qalbum.service.cleanup
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.xjw.qalbum.ACCOUNT
 import com.xjw.qalbum.CHATPIC
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.dao.RuleStats
-import com.xjw.qalbum.data.db.entity.QqOriginEntity
-import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
-import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.paging.gridIndex
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.dayGroup
@@ -17,10 +13,11 @@ import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
+import com.xjw.qalbum.linkSources
 import com.xjw.qalbum.md5
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSentPreviewLinker
-import com.xjw.qalbum.reconcileLinks
+import com.xjw.qalbum.qqOrigin
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.service.cleanup.rules.RuleSql
@@ -124,7 +121,7 @@ class CleanupRuleQueryTest {
         insert(family()[0], "chatimg", "active", 300_000, width = 800, height = 600)
         // 不属于任何家族的小图，消息里也有没记家族的
         val loose = insert("$CHATPIC/temp/x.png", "temp", "active", 50_000, width = 240, height = 240)
-        db.qqSourceDao().reconcileLinks()
+        db.linkSources()
 
         assertEquals(setOf(still, gif, gifMessage, stickerMessage, loose), ids(CleanupRule.Stickers, 0))
         assertEquals(setOf(gif, gifMessage), ids(CleanupRule.Stickers, 1))
@@ -177,7 +174,7 @@ class CleanupRuleQueryTest {
         family()[0].let { path -> insert(path, "chatimg", "active", 200_000); origin(listOf(path), 3, 200) }
         insert(family()[0], "chatimg", "active", 200_000)
         family()[0].let { path -> insert(path, "chatimg", "active", 200_000, archived = true); origin(listOf(path), 2, 200) }
-        db.qqSourceDao().reconcileLinks()
+        db.linkSources()
 
         assertEquals(setOf(oldGroup), ids(CleanupRule.GroupOld, 3))
         assertEquals(emptySet<Long>(), ids(CleanupRule.GroupOld, 6))
@@ -196,7 +193,7 @@ class CleanupRuleQueryTest {
         // 读取之后才扫描到的、已归档的：不算
         insert(family()[0], "chatimg", "active", 100_000, age = 1)
         family()[0].let { path -> insert(path, "chatimg", "active", 100_000, age = 30, archived = true); origin(listOf(path), 2, 60, seenAt = 0) }
-        db.qqSourceDao().reconcileLinks()
+        db.linkSources()
 
         // 还没完整读取过：什么都不算
         assertEquals(emptySet<Long>(), ids(CleanupRule.DeletedChats, 0))
@@ -241,7 +238,7 @@ class CleanupRuleQueryTest {
         insert(img2, "chatimg", "active", 200_000, age = 100)
         val photo = insert(raw2, "chatraw", "active", 2 * mb, age = 100)
         origin(listOf(img2, raw2), 2, 100, picType = 1000)
-        db.qqSourceDao().reconcileLinks()
+        db.linkSources()
 
         val stickers = ids(CleanupRule.Stickers)
         assertTrue(gif in stickers)
@@ -259,15 +256,8 @@ class CleanupRuleQueryTest {
         }
         // 一条 100 天前的消息：[md5] 是主 MD5，[other] 是另记的 MD5，[path] 是另记的路径
         suspend fun message(md5: String?, chatType: Int, picType: Int, other: String? = null, path: String? = null) {
-            val id = "message-${++origins}"
-            db.addOrigins(
-                QqOriginEntity(
-                    id, ACCOUNT, "conversation-$chatType", "", chatType, "sender", "", "", now - 100 * day, md5 ?: "none", now,
-                    picType, 0, family = md5?.let(QqCachePaths::md5Family),
-                ),
-            )
-            other?.let { db.qqSourceDao().insertFamilies(listOf(QqOriginFamilyEntity(QqCachePaths.md5Family(it)!!, id))) }
-            path?.let { db.qqSourceDao().insertPaths(listOf(QqOriginPathEntity(it, id))) }
+            db.addOrigins(qqOrigin("message-${++origins}", md5, "conversation-$chatType", time = now - 100 * day, chatType = chatType,
+                others = listOfNotNull(other), paths = listOfNotNull(path), picType = picType, picSubType = 0, seenAt = now))
         }
         val elsewhere = md5(900)
         val (md5A, _, byFamily) = photo()
@@ -278,7 +268,7 @@ class CleanupRuleQueryTest {
         message(null, chatType = 2, picType = 2000, path = rawC)
         val (md5D, _, plain) = photo()
         message(md5D, chatType = 2, picType = 1000)
-        db.qqSourceDao().reconcileLinks()
+        db.linkSources()
 
         // 三种方式关联的 GIF 消息都算动图
         assertEquals(setOf(byFamily, byOtherMd5, byPath), ids(CleanupRule.Stickers, 1))
@@ -291,17 +281,14 @@ class CleanupRuleQueryTest {
         message(md5A, chatType = 1, picType = 1000)
         message(elsewhere, chatType = 1, picType = 1000, other = md5B)
         message(null, chatType = 1, picType = 1000, path = rawC)
-        db.qqSourceDao().reconcileLinks()
+        db.linkSources()
         assertEquals(setOf(plain), ids(CleanupRule.GroupOld, 3))
     }
 
     /** 一条按路径关联的来源，[daysAgo] 天前发的，[seenAt] 是最近一次读到的时间 */
-    private suspend fun origin(paths: List<String>, chatType: Int, daysAgo: Int, seenAt: Long = now, picType: Int = 0, picSubType: Int = -1): String {
-        val id = "origin-${++origins}"
-        db.addOrigins(QqOriginEntity(id, ACCOUNT, "conversation-$chatType", "", chatType, "sender", "", "", now - daysAgo * day, md5(origins), seenAt, picType, picSubType))
-        db.qqSourceDao().insertPaths(paths.map { QqOriginPathEntity(it, id) })
-        return id
-    }
+    private suspend fun origin(paths: List<String>, chatType: Int, daysAgo: Int, seenAt: Long = now, picType: Int = 0, picSubType: Int = -1) =
+        db.addOrigins(qqOrigin("origin-${++origins}", null, "conversation-$chatType", time = now - daysAgo * day, chatType = chatType,
+            paths = paths, picType = picType, picSubType = picSubType, seenAt = seenAt))
 
     private suspend fun ids(rule: CleanupRule, option: Int = rule.defaultOption): Set<Long> =
         db.cleanupRuleDao().ids(RuleSql.ids(rule.where(option, now))).toSet()

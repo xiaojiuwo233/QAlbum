@@ -6,6 +6,7 @@ import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.TestSettings
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.appContext
+import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.exec
@@ -17,11 +18,9 @@ import com.xjw.qalbum.fileops.InProcessFileOps
 import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
+import com.xjw.qalbum.linkSources
 import com.xjw.qalbum.md5
-import com.xjw.qalbum.qq.QqSourceScope
-import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
-import com.xjw.qalbum.reconcileLinks
 import com.xjw.qalbum.solidJpeg
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,8 +56,7 @@ class PictureBatchDeleteTest {
         val family = families.single()
         val sources = db.qqSourceDao()
         db.addOrigins(qqOrigin("origin", md5(1), senderName = "Alice"))
-        sources.reconcileLinks()
-        QqSourceStatsBuilder(db).rebuild {}
+        db.linkSources()
         // 还没入库的 .jpg 别名也能找到
         val jpg = File(family.raw.path + ".jpg")
         family.raw.copyTo(jpg)
@@ -156,7 +154,7 @@ class PictureBatchDeleteTest {
         val (families, ids) = seed(3)
         // 第一张在两个会话里出现过，第二张已归档，第三张没有来源
         db.addOrigins(qqOrigin("a1", md5(1), "group", "alice"), qqOrigin("a2", md5(1), "other", "bob"))
-        db.qqSourceDao().reconcileLinks()
+        db.linkSources()
         db.imageDao().archive(listOf(ids[1]), hidden = false)
         val own = families[0].raw.length()
         // 高清缩略图还没入库，不算
@@ -171,35 +169,18 @@ class PictureBatchDeleteTest {
     }
 
     @Test
-    fun deleteFactsCountSharedPicturesFromTheProjectionOnceItIsCurrent() = runBlocking {
+    fun deleteFactsCountPicturesSharedWithOtherChats() = runBlocking {
         val (_, ids) = seed(3)
-        val shared = ids.first()
         // 第一张在两个会话里出现过，第二张只在一个会话里（两条消息），第三张没有来源
         db.addOrigins(
             qqOrigin("a1", md5(1), "group", "alice"), qqOrigin("a2", md5(1), "other", "bob"),
             qqOrigin("b1", md5(2), "group", "alice"), qqOrigin("b2", md5(2), "group", "alice"),
         )
-        db.qqSourceDao().reconcileLinks()
-        val settings = testSettings.repository
-        val manager = manager(settings)
-        suspend fun sharedCounts() = listOf(null, QqSourceScope(groupKey = "group"), QqSourceScope(groupKey = "group", senderKey = "alice"))
-            .map { scope -> manager.deleteFacts(ids, scope).shared }
-
-        // 统计还没整理（标着脏）：逐条消息核对
-        assertEquals(listOf(1, 1, 1), sharedCounts())
-        // 整理之后按投影算，结果相同
-        QqSourceStatsBuilder(db).rebuild {}
-        assertEquals(listOf(1, 1, 1), sharedCounts())
-
-        // 抽掉投影里的一行，用来判断查的是哪一边
-        db.exec("DELETE FROM qq_image_contexts WHERE image_id = $shared AND conversation_id = (SELECT id FROM qq_source_facets WHERE kind = 0 AND `key` = 'other')")
-        assertEquals(listOf(0, 0, 0), sharedCounts())
-        // 读取进行到一半或等待重建时，逐条核对消息
-        settings.setQqReadBaseline("0:0:0:0")
-        assertEquals(listOf(1, 1, 1), sharedCounts())
-        settings.setQqReadBaseline(null)
-        db.qqSourceDao().markDirty()
-        assertEquals(listOf(1, 1, 1), sharedCounts())
+        db.linkSources()
+        val sources = db.qqSourceDao()
+        val group = QqScopeIds(conversationId = sources.facetId(0, "group"))
+        val manager = manager(testSettings.repository)
+        for (scope in listOf(null, group, group.copy(senderId = sources.facetId(1, "alice")))) assertEquals(1, manager.deleteFacts(ids, scope).shared)
     }
 
     @Test

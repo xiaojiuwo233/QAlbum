@@ -11,105 +11,61 @@ data class QqSourceAccountEntity(
     @PrimaryKey @ColumnInfo(name = "account_key") val accountKey: String,
     @ColumnInfo(name = "display_name") val displayName: String,
     @ColumnInfo(name = "imported_at") val importedAt: Long,
-    /** 不再使用，保留列以免迁移 */
-    @ColumnInfo(name = "picture_count") val pictureCount: Int = 0,
 )
 
+/** 消息里的一张图。会话与发送人是 [QqSourceFacetEntity] 的编号，名称只存在那里 */
 @Entity(
     tableName = "qq_origins",
-    foreignKeys = [ForeignKey(
-        entity = QqSourceAccountEntity::class,
-        parentColumns = ["account_key"], childColumns = ["account_key"],
-        onDelete = ForeignKey.CASCADE,
-    )],
     indices = [
-        Index("conversation_key"), Index("sender_key"),
-        // 清理规则只读这个索引，不必逐条读出热门表情的几千条消息
-        Index(value = ["family", "pic_type", "pic_sub_type", "chat_type", "message_time"]),
+        Index("message_key", unique = true),
+        Index("sender_id"),
+        // 按图片找消息与清理规则都只读这个索引，不必逐条读出热门表情的几千条消息
+        Index(value = ["family", "pic_type", "pic_sub_type", "chat_type", "message_time", "conversation_id", "sender_id"]),
     ],
 )
 data class QqOriginEntity(
-    @PrimaryKey val id: String,
-    @ColumnInfo(name = "account_key") val accountKey: String,
-    @ColumnInfo(name = "conversation_key") val conversationKey: String,
-    @ColumnInfo(name = "conversation_name") val conversationName: String,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** 由账号、消息与图片算出（见 messageKey），重复读取时据此认出同一条 */
+    @ColumnInfo(name = "message_key") val messageKey: Long,
+    @ColumnInfo(name = "conversation_id") val conversationId: Long,
+    @ColumnInfo(name = "sender_id") val senderId: Long,
     @ColumnInfo(name = "chat_type") val chatType: Int,
-    @ColumnInfo(name = "sender_key") val senderKey: String,
-    @ColumnInfo(name = "sender_name") val senderName: String,
-    @ColumnInfo(name = "member_name") val memberName: String,
     @ColumnInfo(name = "message_time") val messageTime: Long,
-    val md5: String,
     /** 最近一次读到这条消息的时间；早于最近一次完整读取说明消息已删除 */
-    @ColumnInfo(name = "seen_at", defaultValue = "0") val seenAt: Long = 0,
+    @ColumnInfo(name = "seen_at") val seenAt: Long = 0,
     /** 消息里的图片类型：1000 JPG、1001 PNG、2000 GIF 等，0 为没有 */
-    @ColumnInfo(name = "pic_type", defaultValue = "0") val picType: Int = 0,
+    @ColumnInfo(name = "pic_type") val picType: Int = 0,
     /** 图片子类型：0 普通图片，1–5、7–15 为表情，-1 为没有 */
-    @ColumnInfo(name = "pic_sub_type", defaultValue = "-1") val picSubType: Int = -1,
+    @ColumnInfo(name = "pic_sub_type") val picSubType: Int = -1,
     /** 以「原图」发送 */
-    @ColumnInfo(name = "sent_original", defaultValue = "0") val sentOriginal: Boolean = false,
-    /** 这张图的家族键（见 QqCachePaths.md5Family），与 images.variant_group 相同，据此关联图片 */
-    @ColumnInfo(name = "family") val family: Long? = null,
+    @ColumnInfo(name = "sent_original") val sentOriginal: Boolean = false,
+    /** 这张图的家族键（见 QqCachePaths.md5Family），与 images.variant_group 相同，据此找到图片 */
+    val family: Long?,
 )
 
 /** 一条消息的图片有多个 MD5 时，第一个之外的家族键 */
-@Entity(
-    tableName = "qq_origin_families",
-    primaryKeys = ["family", "origin_id"],
-    foreignKeys = [ForeignKey(
-        entity = QqOriginEntity::class,
-        parentColumns = ["id"], childColumns = ["origin_id"], onDelete = ForeignKey.CASCADE,
-    )],
-    indices = [Index("origin_id")],
-)
+@Entity(tableName = "qq_origin_families", primaryKeys = ["family", "origin_id"], indices = [Index("origin_id")])
 data class QqOriginFamilyEntity(
     val family: Long,
-    @ColumnInfo(name = "origin_id") val originId: String,
+    @ColumnInfo(name = "origin_id") val originId: Long,
 )
 
 /** 消息里记的、推不出家族键的本地路径 */
-@Entity(
-    tableName = "qq_origin_paths",
-    primaryKeys = ["path", "origin_id"],
-    foreignKeys = [ForeignKey(
-        entity = QqOriginEntity::class,
-        parentColumns = ["id"], childColumns = ["origin_id"], onDelete = ForeignKey.CASCADE,
-    )],
-    indices = [Index("origin_id")],
-)
+@Entity(tableName = "qq_origin_paths", primaryKeys = ["path", "origin_id"], indices = [Index("origin_id")])
 data class QqOriginPathEntity(
     val path: String,
-    @ColumnInfo(name = "origin_id") val originId: String,
+    @ColumnInfo(name = "origin_id") val originId: Long,
 )
 
-@Entity(
-    tableName = "image_qq_origins",
-    primaryKeys = ["image_id", "origin_id"],
-    foreignKeys = [
-        ForeignKey(entity = ImageEntity::class, parentColumns = ["id"], childColumns = ["image_id"], onDelete = ForeignKey.CASCADE),
-        ForeignKey(entity = QqOriginEntity::class, parentColumns = ["id"], childColumns = ["origin_id"], onDelete = ForeignKey.CASCADE),
-    ],
-)
-data class ImageQqOriginEntity(
-    @ColumnInfo(name = "image_id") val imageId: Long,
-    @ColumnInfo(name = "origin_id") val originId: String,
-)
-
-/** 来源分类：会话（[chatType]）或发送人。没标脏时，图片数与占用由触发器增量维护 */
-@Entity(
-    tableName = "qq_source_facets",
-    foreignKeys = [ForeignKey(
-        entity = QqSourceAccountEntity::class,
-        parentColumns = ["account_key"], childColumns = ["account_key"], onDelete = ForeignKey.CASCADE,
-    )],
-    indices = [Index(value = ["kind", "key"], unique = true), Index("account_key")],
-)
-data class QqSourceFacetCacheEntity(
+/** 聊天来源里的会话（[chatType]）或发送人，消息按编号引用。没标脏时，图片数与占用由触发器增量维护 */
+@Entity(tableName = "qq_source_facets", indices = [Index(value = ["kind", "key"], unique = true)])
+data class QqSourceFacetEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     // 0 会话，1 发送人
     val kind: Int,
+    /** 由账号与 QQ 里的标识算出，清除索引后重新读取也不变 */
     val key: String,
     val name: String,
-    @ColumnInfo(name = "search_text") val searchText: String,
     @ColumnInfo(name = "account_key") val accountKey: String,
     // 1 私聊，2 群聊，3 转发的聊天记录；发送人为 0
     @ColumnInfo(name = "chat_type") val chatType: Int = 0,
@@ -121,7 +77,7 @@ data class QqSourceFacetCacheEntity(
     @ColumnInfo(name = "latest_time") val latestTime: Long = 0,
 )
 
-/** 图片与会话、发送人的去重关联，浏览、筛选与统计都查它；同一张图的上千条消息在每个组合里只留一行 */
+/** 图片出现过的会话与发送人，浏览、筛选与统计都查它；同一张图的上千条消息在每个组合里只留一行 */
 @Entity(
     tableName = "qq_image_contexts",
     primaryKeys = ["image_id", "conversation_id", "sender_id"],
@@ -145,7 +101,7 @@ data class QqSourceMemberEntity(
     @ColumnInfo(name = "latest_time") val latestTime: Long,
 )
 
-/** 全部已关联图片的汇总。[dirty] 为真时停止增量维护，等待重建；[completeReadAt] 是最近一次完整读取的时间，0 为没有过 */
+/** 全部已关联图片的汇总。[dirty] 为真时停止增量维护，等待重算；[completeReadAt] 是最近一次完整读取的时间，0 为没有过 */
 @Entity(tableName = "qq_source_cache")
 data class QqSourceCacheEntity(
     @PrimaryKey val id: Int = 1,

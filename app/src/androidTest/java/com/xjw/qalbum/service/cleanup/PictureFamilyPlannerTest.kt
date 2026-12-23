@@ -4,14 +4,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.appContext
-import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
-import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
+import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.md5
 import com.xjw.qalbum.qq.QqCachePaths
-import com.xjw.qalbum.qq.QqSourceScope
 import com.xjw.qalbum.qqOrigin
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -55,12 +53,10 @@ class PictureFamilyPlannerTest {
     }
 
     private suspend fun origin(md5: String, conversation: String, sender: String, vararg more: String) {
-        val id = "origin-${++origins}"
-        db.addOrigins(qqOrigin(id, md5, conversation, sender))
-        db.qqSourceDao().insertFamilies(more.map { QqOriginFamilyEntity(QqCachePaths.md5Family(it)!!, id) })
+        db.addOrigins(qqOrigin("origin-${++origins}", md5, conversation, sender, others = more.toList()))
     }
 
-    private suspend fun plan(ids: List<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), scope: QqSourceScope? = null): List<PictureFileGroup> {
+    private suspend fun plan(ids: List<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), scope: QqScopeIds? = null): List<PictureFileGroup> {
         val groups = ArrayList<PictureFileGroup>()
         PictureFamilyPlanner(db, root.path).batches(ids, options, bound, scope) { groups += it }
         return groups
@@ -98,9 +94,7 @@ class PictureFamilyPlannerTest {
         // 这张图的消息里只有一条另记了路径，其余的只引用图片本身
         origin(md5(10), "group", "alice")
         origin(md5(10), "group", "bob")
-        val id = "origin-${++origins}"
-        db.addOrigins(qqOrigin(id, md5(10), "group", "carol"))
-        db.qqSourceDao().insertPaths(listOf(QqOriginPathEntity(odd.path, id)))
+        db.addOrigins(qqOrigin("origin-${++origins}", md5(10), "group", "carol", paths = listOf(odd.path)))
         // 不相干的图
         file(paths(md5(11))[0])
         origin(md5(11), "group", "alice")
@@ -145,9 +139,11 @@ class PictureFamilyPlannerTest {
         assertEquals(mapOf(shared to PictureFileGroup.Block.SHARED, own to null, linked to PictureFileGroup.Block.SHARED), blocks)
         assertEquals(setOf(null), plan(listOf(shared, own, linked), PictureDeleteOptions(includeShared = true)).map { it.blocked }.toSet())
         // 限定来源：范围之外也有才算共用
-        val inGroup = plan(listOf(shared, own), scope = QqSourceScope(groupKey = "group")).associate { it.selectedIds.single() to it.blocked }
+        val sources = db.qqSourceDao()
+        val group = QqScopeIds(conversationId = sources.facetId(0, "group"))
+        val inGroup = plan(listOf(shared, own), scope = group).associate { it.selectedIds.single() to it.blocked }
         assertEquals(mapOf(shared to PictureFileGroup.Block.SHARED, own to null), inGroup)
-        val bySender = plan(listOf(own), scope = QqSourceScope(groupKey = "group", senderKey = "alice")).single()
+        val bySender = plan(listOf(own), scope = group.copy(senderId = sources.facetId(1, "alice"))).single()
         assertNull(bySender.blocked)
     }
 }

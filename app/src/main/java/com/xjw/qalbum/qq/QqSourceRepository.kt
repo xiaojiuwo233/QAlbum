@@ -7,8 +7,6 @@ import android.database.sqlite.SQLiteException
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.analytics.chatIndexCleared
 import com.xjw.qalbum.analytics.chatRead
-import com.xjw.qalbum.analytics.deleted
-import com.xjw.qalbum.analytics.elapsedMs
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.StatsCache
 import com.xjw.qalbum.data.db.StatsCache.Companion.holding
@@ -17,6 +15,7 @@ import com.xjw.qalbum.data.db.dao.QqReadBaseline
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
+import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.fileops.FileOpsClient
 import com.xjw.qalbum.log.AppLog
@@ -39,7 +38,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-data class QqSourceScope(val groupKey: String? = null, val senderKey: String? = null)
 data class QqSourceProgress(val label: String, val done: Long = 0, val total: Long = 0, val cancellable: Boolean = true)
 
 class QqSourceRepository(
@@ -72,7 +70,7 @@ class QqSourceRepository(
     private val stats = QqSourceStatsBuilder(db)
     @Volatile private var statsFailed = false
 
-    /** 统计标脏后在后台重建，有其他来源任务时不执行 */
+    /** 统计标脏后在后台重算，有其他来源任务时不执行 */
     fun startFacetCache() {
         if (statsJob?.isActive == true) return
         statsJob = appScope.launch(Dispatchers.IO) {
@@ -83,19 +81,15 @@ class QqSourceRepository(
     }
 
     private suspend fun rebuildStats() {
+        // 一个账号都没读完，或清除到一半的，等下次读取
+        if (dao.markedAccounts() == 0) return
         val label = "整理来源统计"
         if (!_progress.compareAndSet(null, QqSourceProgress(label, cancellable = false))) return
         val started = System.currentTimeMillis()
         try {
             mirrored(label, cancellable = false) {
-                // 上次读取中途退出时，先补完关联，再清掉读取位置，否则下次会把全部来源当成新增
-                savedBaseline()?.let { interrupted ->
-                    dao.linkAfter(interrupted)
-                    settings.setQqReadBaseline(null)
-                }
-                stats.rebuild { fraction ->
-                    _progress.value = QqSourceProgress(label, ((fraction ?: 0f) * 1000).toLong(), if (fraction == null) 0 else 1000, false)
-                }
+                stats.update(savedBaseline() ?: QqReadBaseline.START) { _progress.value = QqSourceProgress(label, (it * 1000).toLong(), 1000, false) }
+                settings.setQqReadBaseline(null)
             }
             Timber.i("QQ source stats rebuilt in %d ms", System.currentTimeMillis() - started)
             // 把自动归档名单里的新图归档
@@ -179,10 +173,8 @@ class QqSourceRepository(
             var fullPass = true
             var copyMs = 0L
             var importMs = 0L
-            var linksMs = 0L
-            var previewsMs = 0L
             var statsMs = 0L
-            val renamed = mutableSetOf<Pair<Int, String>>()
+            var previewsMs = 0L
             // 统计用
             var accountCount = 0
             var outcome = "failed"
@@ -234,7 +226,6 @@ class QqSourceRepository(
                                 _progress.value = QqSourceProgress("读取账号 ${index + 1}/${accounts.size} 的聊天记录 · 已检查 $done 条", done.toLong(), total.toLong())
                             }
                             importMs += System.currentTimeMillis() - importStarted
-                            renamed += result.renamed
                             // 从头读的表记下这次的时间，只读新消息的沿用上次的
                             dao.putReadMarks(result.marks.map { (table, rowid) ->
                                 QqReadMarkEntity(account.key, table, rowid,
@@ -259,13 +250,15 @@ class QqSourceRepository(
                     }
                 }
                 if (successful > 0) {
-                    // 关联新读到的消息与已入库的图片
-                    stage = "links"
-                    val linksStarted = System.currentTimeMillis()
-                    _progress.value = QqSourceProgress("关联图片来源")
-                    dao.linkAfter(baseline) { done, total -> _progress.value = QqSourceProgress("关联图片来源", done, total) }
+                    // 给已入库的图片补上新读到的会话与发送人
+                    stage = "source_stats"
+                    val statsStarted = System.currentTimeMillis()
+                    val statsLabel = "整理来源统计"
+                    _progress.value = QqSourceProgress(statsLabel)
+                    stats.update(baseline) { _progress.value = QqSourceProgress(statsLabel, (it * 1000).toLong(), 1000) }
+                    settings.setQqReadBaseline(null)
                     val previewsStarted = System.currentTimeMillis()
-                    linksMs = previewsStarted - linksStarted
+                    statsMs = previewsStarted - statsStarted
                     // 自己发的图留下的预览按 MD5 关联不上，另外处理
                     stage = "sent_previews"
                     val label = "关联发送图片的预览"
@@ -274,21 +267,14 @@ class QqSourceRepository(
                     QqSentPreviewLinker(db) { path ->
                         ops.callWithTimeout(onAbandoned = { it?.close() }) { it.openRead(path) }
                             ?.let(ParcelFileDescriptor::AutoCloseInputStream)
-                    }.link(accounts.map { opaqueKey(it.key, "sender", it.uid) }) { done, total ->
+                    }.link(accounts.mapNotNull { dao.facetId(1, opaqueKey(it.key, "sender", it.uid)) }) { done, total ->
                         _progress.value = QqSourceProgress(label, done.toLong(), total.toLong())
                     }
-                    // 把新增的计入统计，标脏的等整体重建
-                    stage = "source_stats"
-                    val statsStarted = System.currentTimeMillis()
-                    previewsMs = statsStarted - previewsStarted
-                    _progress.value = QqSourceProgress("更新来源统计")
-                    val incremental = stats.applyNew(baseline, renamed)
-                    statsMs = System.currentTimeMillis() - statsStarted
-                    settings.setQqReadBaseline(null)
+                    previewsMs = System.currentTimeMillis() - previewsStarted
                     // 补齐归档，再处理自动归档名单
                     runCatching {
                         archive.sync()
-                        if (incremental) archive.applyAutoArchive()
+                        archive.applyAutoArchive()
                     }.onFailure { Timber.w(it, "Auto archive failed") }
                 }
                 // 解析不了的消息与坏行每次都一样，不算没读完
@@ -304,12 +290,10 @@ class QqSourceRepository(
                     dao.setCompleteReadAt(dao.oldestFullRead(accounts.map { it.key }) ?: readStart)
                     if (fullPass) settings.setQqParseVersion(QqPictureCodec.PARSE_VERSION)
                 }
-                // 只在完整读取后有意义，要扫一遍全部来源
-                val seen = if (complete && fullPass) dao.seenSummary(readStart) else null
-                Timber.i("QQ source sweep: origins=%s unseen=%s complete=%s fullPass=%s skipped=%d unreadable=%d incompleteTables=%d",
-                    seen?.total ?: "-", seen?.stale ?: "-", complete, fullPass, skipped, unreadable, incompleteTables)
-                Timber.i("QQ source read: accounts=%d/%d pictures=%d copy=%dms import=%dms links=%dms previews=%dms stats=%dms total=%dms",
-                    successful, accounts.size, pictures, copyMs, importMs, linksMs, previewsMs, statsMs, System.currentTimeMillis() - readStart)
+                Timber.i("QQ source read: accounts=%d/%d complete=%s fullPass=%s pictures=%d skipped=%d unreadable=%d incompleteTables=%d",
+                    successful, accounts.size, complete, fullPass, pictures, skipped, unreadable, incompleteTables)
+                Timber.i("QQ source read: copy=%dms import=%dms stats=%dms previews=%dms total=%dms",
+                    copyMs, importMs, statsMs, previewsMs, System.currentTimeMillis() - readStart)
                 val summary = if (successful == 0) failures.joinToString("；").ifBlank { "没有可读取的图片来源" } else
                     (if (fullPass) "已读取" else "已读取新消息：") + "$successful 个账号、$pictures 条图片来源" +
                         (if (failed > 0) "；$failed 个账号读取失败" else "") +
@@ -336,7 +320,7 @@ class QqSourceRepository(
                 _progress.value = null
                 analytics?.chatRead(
                     automatic, if (fullPass) "full" else "incremental", outcome, System.currentTimeMillis() - readStart,
-                    copyMs, importMs, linksMs + previewsMs + statsMs, accountCount, failed, pictures, failedStage, failure,
+                    copyMs, importMs, statsMs + previewsMs, accountCount, failed, pictures, failedStage, failure,
                     forceStopQq,
                 )
             }
@@ -345,16 +329,16 @@ class QqSourceRepository(
         return started
     }
 
-    /** 上次读取没完成时沿用那次的位置，一并补上 */
-    private suspend fun readBaseline(): QqReadBaseline =
-        savedBaseline() ?: dao.readBaseline().also { settings.setQqReadBaseline(it.text()) }
+    /** 统计从哪里补起：上次读取没完成时沿用那次的位置，还没算好时从头 */
+    private suspend fun readBaseline(): QqReadBaseline = savedBaseline()
+        ?: (if (dao.cacheDirty()) QqReadBaseline.START else dao.readBaseline()).also { settings.setQqReadBaseline(it.text()) }
 
-    private fun QqReadBaseline.text() = "$origins:$families:$paths:$links"
+    private fun QqReadBaseline.text() = "$origins:$families:$paths"
 
     /** 没完成的那次读取开始时的位置 */
     private suspend fun savedBaseline(): QqReadBaseline? =
-        settings.qqReadBaseline.first()?.split(':')?.mapNotNull(String::toLongOrNull)?.takeIf { it.size == 4 }
-            ?.let { (origins, families, paths, links) -> QqReadBaseline(origins, families, paths, links) }
+        settings.qqReadBaseline.first()?.split(':')?.mapNotNull(String::toLongOrNull)?.takeIf { it.size >= 3 }
+            ?.let { (origins, families, paths) -> QqReadBaseline(origins, families, paths) }
 
     /** 手动读取且没有强制停止过时才询问 */
     private fun offersForceStop(automatic: Boolean, forceStopped: Boolean) = !automatic && !forceStopped
@@ -403,68 +387,27 @@ class QqSourceRepository(
      * [linkedVersions] 连同其他版本，[before] 只清理早于它的
      */
     fun trash(
-        scope: QqSourceScope,
+        scope: QqScopeIds,
         includeShared: Boolean,
         linkedVersions: Boolean = true,
         contents: Set<QqContent> = setOf(QqContent.IMAGES),
         before: Long? = null,
     ) {
-        if (scope.groupKey == null && scope.senderKey == null || contents.isEmpty()) return
-        if (!_progress.compareAndSet(null, QqSourceProgress("准备移入回收站", cancellable = false))) return
+        if (scope.conversationId == null && scope.senderId == null || contents.isEmpty()) return
+        val label = "移入回收站"
+        if (!_progress.compareAndSet(null, QqSourceProgress(label, cancellable = false))) return
         job = appScope.launch(Dispatchers.IO) { mirrored("按来源移入回收站", cancellable = false) {
-            var moved = 0
-            var total = 0
-            var skipped = 0
-            var partial = 0
-            var bytes = 0L
-            var outcome = "ok"
-            val started = System.nanoTime()
             try {
-                quarantine.fileAccessError()?.let { reason ->
-                    _message.value = reason
-                    return@mirrored
-                }
-                val ids = scopeIds(scope) ?: run {
-                    _message.value = "来源统计正在整理，请稍后再试"
-                    return@mirrored
-                }
-                val counts = dao.queryCounts(QqScopeSql.counts(ids, contents, includeShared, before))
-                val maxId = dao.maxImageId() ?: 0L
-                var afterId = 0L
-                var processed = 0L
-                _progress.value = QqSourceProgress("移入回收站", 0, counts.removable.toLong(), false)
-                total = counts.removable
-                while (true) {
-                    val batch = dao.queryIds(QqScopeSql.removableIds(ids, contents, includeShared, afterId, maxId, 200, before))
-                    if (batch.isEmpty()) break
-                    val result = quarantine.quarantinePictures(batch, PictureDeleteOptions(linkedVersions, includeShared), "按 QQ 图片来源清理", scope)
-                    moved += result.selectedProcessed
-                    skipped += result.skipped
-                    partial += result.partial
-                    bytes += result.bytes
-                    processed += batch.size
-                    _progress.value = QqSourceProgress("移入回收站", processed, counts.removable.toLong(), false)
-                    afterId = batch.last()
-                }
-                _message.value = "已移入回收站 $moved 张" + if (moved < counts.removable) "；部分图片因共用、归档或文件变化未移动" else ""
-            } catch (e: CancellationException) {
-                outcome = "cancelled"
-                throw e
-            } catch (_: Exception) {
-                outcome = "failed"
-                _message.value = "已移入回收站 $moved 张，操作未全部完成"
+                _message.value = quarantine.fileAccessError() ?: quarantine.quarantinePictures(
+                    db.ids(QqScopeSql.removableIds(scope, contents, includeShared, before)),
+                    PictureDeleteOptions(linkedVersions, includeShared), "按 QQ 图片来源清理", scope,
+                    onProgress = { done, total -> _progress.value = QqSourceProgress(label, done.toLong(), total.toLong(), false) },
+                    from = "chat_scope",
+                ).message()
             } finally {
                 _progress.value = null
-                if (total > 0) analytics?.deleted("chat_scope", false, total, moved, skipped, partial, bytes, elapsedMs(started), result = outcome)
             }
         } }
-    }
-
-    /** 来源键对应的分类 id，还没整理出来时为 null */
-    suspend fun scopeIds(scope: QqSourceScope): QqScopeIds? {
-        val conversation = scope.groupKey?.let { dao.facetId(0, it) ?: return null }
-        val sender = scope.senderKey?.let { dao.facetId(1, it) ?: return null }
-        return QqScopeIds(conversation, sender)
     }
 
     /** 清除来源索引，可以停止，再清除一次接着删 */

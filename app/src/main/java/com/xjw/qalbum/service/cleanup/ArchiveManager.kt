@@ -7,10 +7,9 @@ import com.xjw.qalbum.data.db.ArchiveSql
 import com.xjw.qalbum.data.db.dao.QqArchiveCounts
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
-import com.xjw.qalbum.data.paging.gridIndex
+import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.SourceSort
-import com.xjw.qalbum.domain.model.TimelineSection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -46,7 +45,7 @@ class ArchiveManager(
 
     /** 归档页看图左右滑动的顺序 */
     suspend fun orderedIds(sort: SourceSort): List<Long> =
-        db.gridIndex(ArchiveSql.index(pageStatuses.first(), sort)) { 0L to TimelineSection.Size(0, Long.MAX_VALUE) }.ids.asList()
+        db.ids(ArchiveSql.index(pageStatuses.first(), sort))
 
     /** 归档这些图，返回张数。[from] 是入口，供统计用，自动归档不传 */
     suspend fun archive(ids: Collection<Long>, from: String? = null): Int = withContext(Dispatchers.IO) {
@@ -77,26 +76,19 @@ class ArchiveManager(
     /** 归档一个来源范围里的全部图片与缩略图，共用的也归档。分块提交，返回张数 */
     suspend fun archiveScope(scope: QqScopeIds, onProgress: ((done: Int, total: Int) -> Unit)? = null): Int =
         withContext(Dispatchers.IO) {
-            // 总数只用来显示进度，不显示时不必统计
-            val total = if (onProgress == null) 0 else scopeCounts(scope).run { images + thumbs }
             val hidden = !settings.archiveVisible.first()
-            val sources = db.qqSourceDao()
+            val ids = db.ids(QqScopeSql.archiveIds(scope))
             var done = 0
-            var afterId = 0L
-            onProgress?.invoke(0, total)
-            while (true) {
-                val page = sources.queryIds(QqScopeSql.archiveIds(scope, afterId, SCOPE_PAGE))
-                if (page.isEmpty()) break
+            for (page in ids.chunked(SCOPE_PAGE)) {
                 images.archive(page, hidden)
                 done += page.size
-                afterId = page.last()
-                onProgress?.invoke(done.coerceAtMost(total), total)
+                onProgress?.invoke(done, ids.size)
             }
             if (done > 0) analytics?.archived("chat_scope", add = true, count = done)
             done
         }
 
-    /** 把自动归档名单里各范围还没归档的图片归档，返回张数。读取来源与扫描结束后执行，分类还没建好的下次再补 */
+    /** 把自动归档名单里各范围还没归档的图片归档，返回张数。读取来源与扫描结束后执行 */
     suspend fun applyAutoArchive(): Int = withContext(Dispatchers.IO) {
         val sources = db.qqSourceDao()
         var total = 0

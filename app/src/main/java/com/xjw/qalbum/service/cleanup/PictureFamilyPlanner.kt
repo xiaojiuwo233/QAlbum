@@ -2,10 +2,10 @@ package com.xjw.qalbum.service.cleanup
 
 import android.os.SystemClock
 import com.xjw.qalbum.data.db.AppDatabase
+import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.qq.QqCachePaths
-import com.xjw.qalbum.qq.QqSourceScope
 import com.xjw.qalbum.qq.opaqueKey
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -20,7 +20,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
     private val base = root.trimEnd('/') + "/"
 
     suspend fun batches(
-        ids: Collection<Long>, options: PictureDeleteOptions, bound: BoundFileOps, scope: QqSourceScope? = null,
+        ids: Collection<Long>, options: PictureDeleteOptions, bound: BoundFileOps, scope: QqScopeIds? = null,
         consume: suspend (List<PictureFileGroup>) -> Unit,
     ) {
         val seen = HashSet<String>()
@@ -188,7 +188,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
         private suspend fun linkSources(fresh: List<Long>, paths: List<String>) {
             if (fresh.isEmpty() && paths.isEmpty()) return
             val sources = db.qqSourceDao()
-            val byOrigin = HashMap<String, MutableList<String>>()
+            val byPicture = HashMap<Long, MutableList<String>>()
             suspend fun query(families: List<Long>, files: List<String>) {
                 for (edge in sources.pictureEdges(families, files)) {
                     val path = edge.path
@@ -199,12 +199,12 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                         if (path !in seedPaths && cacheType(path) == null) continue
                         (QqCachePaths.familyKey(path)?.let(::familyNode) ?: "p$path").also { attach(path, it) }
                     }
-                    byOrigin.getOrPut(edge.originId) { ArrayList() } += node
+                    byPicture.getOrPut(edge.pictureId) { ArrayList() } += node
                 }
             }
             for (page in fresh.chunked(SQL_CHUNK)) query(page, emptyList())
             for (page in paths.chunked(PATH_CHUNK)) query(emptyList(), page)
-            for (nodes in byOrigin.values) nodes.drop(1).forEach { union(nodes.first(), it) }
+            for (nodes in byPicture.values) nodes.drop(1).forEach { union(nodes.first(), it) }
         }
 
         /** 补齐不是列目录找到的文件的磁盘状态与库里的行 */
@@ -231,7 +231,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
         }
 
         suspend fun groups(
-            selected: Set<Long>, seen: MutableSet<String>, visible: Set<String>, options: PictureDeleteOptions, scope: QqSourceScope?,
+            selected: Set<Long>, seen: MutableSet<String>, visible: Set<String>, options: PictureDeleteOptions, scope: QqScopeIds?,
         ): List<PictureFileGroup> {
             val components = owner.keys.groupBy { find(owner.getValue(it)) }.values
                 .filter { paths -> paths.any { rows[it]?.id in selected } }
@@ -270,7 +270,7 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
         }
 
         /** 「共用」的组，返回各组的第一个路径。不限来源时指出现在不止一个会话与发送人组合里，限定来源时指也出现在范围之外 */
-        private suspend fun shared(components: Collection<List<String>>, scope: QqSourceScope?): Set<String> {
+        private suspend fun shared(components: Collection<List<String>>, scope: QqScopeIds?): Set<String> {
             val sources = db.qqSourceDao()
             // 组里的家族，加上每个文件记的与文件名推出的家族
             val byRoot = families.groupBy { find("f$it") }
@@ -289,8 +289,8 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                     if (ranges.any { it.first != it.second } || ranges.map { it.first }.distinct().size > 1) result += paths.first()
                 }
             } else {
-                val families = allFamilies.chunked(SQL_CHUNK).flatMapTo(HashSet()) { sources.familiesOutsideScope(it, scope.groupKey, scope.senderKey) }
-                val outside = allPaths.chunked(PATH_CHUNK).flatMapTo(HashSet()) { sources.pathsOutsideScope(it, scope.groupKey, scope.senderKey) }
+                val families = allFamilies.chunked(SQL_CHUNK).flatMapTo(HashSet()) { sources.familiesOutsideScope(it, scope.conversationId, scope.senderId) }
+                val outside = allPaths.chunked(PATH_CHUNK).flatMapTo(HashSet()) { sources.pathsOutsideScope(it, scope.conversationId, scope.senderId) }
                 for (paths in components) {
                     if (familiesOf.getValue(paths).any { it in families } || paths.any { it in outside }) result += paths.first()
                 }

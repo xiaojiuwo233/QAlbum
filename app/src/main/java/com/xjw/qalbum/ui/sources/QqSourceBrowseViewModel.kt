@@ -19,7 +19,6 @@ import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.qq.QqSourceRepository
-import com.xjw.qalbum.qq.QqSourceScope
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.ExternalViewTarget
 import com.xjw.qalbum.service.cleanup.ImageFileManager
@@ -61,7 +60,6 @@ import com.xjw.qalbum.data.paging.calmDuringBulkWrites
  * 统计与执行用同一个截止时间
  */
 data class QqTrashConfirmation(
-    val scope: QqSourceScope,
     val ids: QqScopeIds,
     val counts: QqSourceCounts?,
     val includeShared: Boolean = false,
@@ -147,14 +145,14 @@ class QqSourceBrowseViewModel(
         }
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** 删除时判断是否共用的范围 */
-    val scope: StateFlow<QqSourceScope> = filter.map { selected ->
+    /** 自动归档名单里的会话与发送人，空表示不限 */
+    private val archiveKeys: StateFlow<Pair<String, String>> = filter.map { selected ->
         when (target.kind) {
-            SourceKind.CONVERSATION -> QqSourceScope(groupKey = target.key, senderKey = selected?.key)
-            SourceKind.SENDER -> QqSourceScope(senderKey = target.key, groupKey = selected?.key)
-            SourceKind.ALL -> QqSourceScope()
+            SourceKind.CONVERSATION -> target.key to selected?.key.orEmpty()
+            SourceKind.SENDER -> selected?.key.orEmpty() to target.key
+            SourceKind.ALL -> "" to ""
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, QqSourceScope())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, "" to "")
 
     /** 全部筛选项的统计 */
     private val options: StateFlow<List<QqSourceFacet>?> = baseId.flatMapLatest { id ->
@@ -272,7 +270,7 @@ class QqSourceBrowseViewModel(
         if (ids.isEmpty() || demo.blocks()) return
         appScope.launch {
             val result = withDeleteProgress("正在移入回收站…") { progress ->
-                quarantine.quarantinePictures(ids, options, "按 QQ 来源手动删除", scope.value, onProgress = progress, from = "chat")
+                quarantine.quarantinePictures(ids, options, "按 QQ 来源手动删除", scopeIds.value, onProgress = progress, from = "chat")
             }
             if (notify) _message.value = result.message()
             withContext(Dispatchers.Main) { onDone(result.selectedProcessed) }
@@ -283,7 +281,7 @@ class QqSourceBrowseViewModel(
         if (ids.isEmpty() || demo.blocks()) return
         appScope.launch {
             val result = withDeleteProgress("正在永久删除…") { progress ->
-                quarantine.deletePicturesPermanently(ids, options, scope.value, onProgress = progress, from = "chat")
+                quarantine.deletePicturesPermanently(ids, options, scopeIds.value, onProgress = progress, from = "chat")
             }
             if (notify) _message.value = result.message(permanent = true)
             withContext(Dispatchers.Main) { onDone(result.selectedProcessed) }
@@ -343,7 +341,7 @@ class QqSourceBrowseViewModel(
     fun requestScopeTrash() {
         if (!canTrashScope || repository.progress.value != null) return
         val ids = scopeIds.value ?: return
-        confirmation.value = QqTrashConfirmation(scope.value, ids, counts = null)
+        confirmation.value = QqTrashConfirmation(ids, counts = null)
         refreshCounts()
     }
 
@@ -381,7 +379,7 @@ class QqSourceBrowseViewModel(
         val request = confirmation.value ?: return
         if (request.counts == null || demo.blocks()) return
         confirmation.value = null
-        repository.trash(request.scope, request.includeShared, request.linkedVersions, request.contents, request.before)
+        repository.trash(request.ids, request.includeShared, request.linkedVersions, request.contents, request.before)
     }
 
     fun acknowledgeRepositoryMessage() = repository.acknowledgeMessage()
@@ -391,8 +389,8 @@ class QqSourceBrowseViewModel(
     val archiveRequest = MutableStateFlow<QqArchiveRequest?>(null)
 
     /** 当前范围是否在自动归档名单里 */
-    val autoArchived: StateFlow<Boolean> = combine(dao.observeAutoArchive(), scope) { entries, current ->
-        entries.any { it.conversationKey == current.groupKey.orEmpty() && it.senderKey == current.senderKey.orEmpty() }
+    val autoArchived: StateFlow<Boolean> = combine(dao.observeAutoArchive(), archiveKeys) { entries, keys ->
+        entries.any { it.conversationKey to it.senderKey == keys }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val archiveVisible: StateFlow<Boolean> = settings.archiveVisible
@@ -418,9 +416,9 @@ class QqSourceBrowseViewModel(
 
     /** 移出名单，已归档的不变 */
     fun stopAutoArchive() {
-        val current = scope.value
+        val (conversation, sender) = archiveKeys.value
         appScope.launch {
-            dao.removeAutoArchive(current.groupKey.orEmpty(), current.senderKey.orEmpty())
+            dao.removeAutoArchive(conversation, sender)
             _message.value = "已停止自动归档，已归档的图片不变"
         }
     }
@@ -430,11 +428,9 @@ class QqSourceBrowseViewModel(
         val request = archiveRequest.value ?: return
         if (request.counts == null || demo.blocks()) return
         archiveRequest.value = null
-        val current = scope.value
+        val (conversation, sender) = archiveKeys.value
         appScope.launch {
-            if (request.auto) {
-                dao.addAutoArchive(QqAutoArchiveEntity(current.groupKey.orEmpty(), current.senderKey.orEmpty(), label, System.currentTimeMillis()))
-            }
+            if (request.auto) dao.addAutoArchive(QqAutoArchiveEntity(conversation, sender, label, System.currentTimeMillis()))
             val done = withDeleteProgress("正在归档…") { progress -> archive.archiveScope(request.ids, progress) }
             _message.value = when {
                 done == 0 && request.auto -> "之后的新图片将自动归档"

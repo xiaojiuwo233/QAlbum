@@ -138,7 +138,7 @@ class StatsCache(db: AppDatabase, private val scope: CoroutineScope) {
         suspend fun <T> StatsCache?.holding(block: suspend () -> T): T = if (this == null) block() else hold(block)
 
         /** 统计依赖的表 */
-        val TABLES = arrayOf("images", "image_qq_origins", "qq_origins", "qq_source_cache", "qq_preview_checks")
+        val TABLES = arrayOf("images", "qq_image_contexts", "qq_origins", "qq_source_cache", "qq_preview_checks")
 
         private const val QUIET_MS = 800L
     }

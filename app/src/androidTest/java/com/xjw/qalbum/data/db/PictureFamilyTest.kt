@@ -15,12 +15,12 @@ import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.gridIds
 import com.xjw.qalbum.imageRow
+import com.xjw.qalbum.linkSources
 import com.xjw.qalbum.longs
 import com.xjw.qalbum.md5
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
-import com.xjw.qalbum.reconcileLinks
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -151,7 +151,7 @@ class PictureFamilyTest {
         val jpgId = insert("$raw.jpg", "chatraw", 3_000)
         assertRow(jpgId, hidden = 0, count = 4, bytes = 5_320)
         assertEquals(1, db.imageDao().countActiveTimeline(stacked = true))
-        QqSourceStatsBuilder(db).rebuild {}
+        db.linkSources()
         val sources = db.qqSourceDao()
         val group = sources.facetId(0, "group")!!
         val sender = sources.facetId(1, "sender")!!
@@ -167,7 +167,7 @@ class PictureFamilyTest {
     @Test
     fun newJpegIsLinkedAndCountedIncrementally() = runBlocking {
         val raw = seedSources()[1]
-        QqSourceStatsBuilder(db).rebuild {}
+        db.linkSources()
         val sources = db.qqSourceDao()
         // 别名与同名缓存同一家族：入库时按家族键关联、计入统计
         val jpgId = insert("$raw.jpg", "chatraw", 1_000)
@@ -178,9 +178,7 @@ class PictureFamilyTest {
         assertFalse(summary.dirty)
         assertEquals(1, summary.imageCount)
         assertEquals(1_000L, summary.imageBytes)
-        sources.reconcileLinks()
-        assertEquals(summary, sources.observeSummary().first())
-        QqSourceStatsBuilder(db).rebuild {}
+        db.linkSources()
         assertEquals(summary, sources.observeSummary().first())
     }
 

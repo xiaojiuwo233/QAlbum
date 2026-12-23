@@ -6,6 +6,8 @@ import com.xjw.qalbum.data.db.entity.QqOriginEntity
 import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
 import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
+import com.xjw.qalbum.data.db.entity.QqSourceFacetEntity
+import com.xjw.qalbum.data.db.entity.QqSourceMemberEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.buffer
@@ -14,17 +16,13 @@ import kotlinx.coroutines.flow.flowOn
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import timber.log.Timber
 
-/**
- * 一个账号的读取结果。[marks] 是读完整的消息表与读到的最大行号，没读完整的下次从头读；[renamed] 是改了名的会话（0）
- * 与发送人（1）
- */
+/** 一个账号的读取结果。[marks] 是读完整的消息表与读到的最大行号，没读完整的下次从头读 */
 internal data class QqImportResult(
     val pictures: Int,
     val skipped: Int,
     val unreadable: Int,
     val incompleteTables: Int,
     val marks: Map<String, Long> = emptyMap(),
-    val renamed: Set<Pair<Int, String>> = emptySet(),
 )
 internal data class QqPerson(val uid: String, val nickname: String, val remark: String, val card: String = "") {
     val displayName: String get() = when {
@@ -34,8 +32,23 @@ internal data class QqPerson(val uid: String, val nickname: String, val remark: 
     }
 }
 
-/** 一条消息里的一张图：第一个 MD5 的家族记在 [origin] 上，[families] 是其余 MD5 的，[paths] 是推不出家族键的路径 */
-private class PictureSource(val origin: QqOriginEntity, val families: List<Long>, val paths: List<String>)
+/** 读到的会话或发送人。[saved] 是它在库里的一行，第一次写入来源时才有；[name]、[latest] 读的过程中一直更新 */
+private class Facet(val kind: Int, val key: String, val chatType: Int) {
+    var saved: QqSourceFacetEntity? = null
+    val id: Long get() = saved!!.id
+    @Volatile var name = ""
+    var latest = 0L
+    /** 会话里各发送人最近的群名片 */
+    val members = HashMap<Facet, Member>()
+}
+
+private class Member(var card: String, var latest: Long)
+
+/** 一条消息里的一张图：第一个 MD5 的家族记在来源上，[families] 是其余 MD5 的，[paths] 是推不出家族键的路径 */
+private class PictureSource(
+    val key: Long, val conversation: Facet, val sender: Facet, val time: Long, val picture: QqPictureElement,
+    val family: Long?, val families: List<Long>, val paths: List<String>,
+)
 
 internal class QqSourceImporter(private val db: AppDatabase) {
     /**
@@ -70,8 +83,8 @@ internal class QqSourceImporter(private val db: AppDatabase) {
         var incompleteTables = 0
         val marks = mutableMapOf<String, Long>()
         val displayName = names.person(account.uid, "").displayName.ifBlank { "QQ 账号 $accountNumber" }
-        dao.addAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis(), 0))
-        val sources = QqSources(account, names, chatpicRoot, readStart)
+        dao.addAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis()))
+        val sources = QqSources(account, names, chatpicRoot)
         val records = flow {
             for ((table, chatType) in tables) {
                 val started = System.currentTimeMillis()
@@ -102,43 +115,62 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                 }
             }
             emit(batch)
-        }.buffer(Channel.RENDEZVOUS).flowOn(Dispatchers.IO).collect { write(it, readStart, reparse) }
+        }.buffer(Channel.RENDEZVOUS).flowOn(Dispatchers.IO).collect { write(it, account.key, readStart, reparse) }
 
-        // 更新名称时保留旧消息的来源
-        val renamed = mutableSetOf<Pair<Int, String>>()
-        keepingClean {
-            sources.conversationNames.forEach { (key, name) -> if (dao.updateConversationName(account.key, key, name) > 0) renamed += 0 to key }
-            sources.senderNames.forEach { (key, name) -> if (dao.updateSenderName(account.key, key, name) > 0) renamed += 1 to key }
+        db.withTransaction {
+            sources.facets.forEach { saveNames(it) }
             dao.putAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis()))
         }
         onProgress(processed, 0)
-        QqImportResult(sources.pictures, skipped + sources.skipped, unreadable, incompleteTables, marks, renamed)
+        QqImportResult(sources.pictures, skipped + sources.skipped, unreadable, incompleteTables, marks)
     }
 
-    private suspend fun write(batch: List<PictureSource>, readStart: Long, reparse: Boolean) = db.withTransaction {
+    private suspend fun write(batch: List<PictureSource>, accountKey: String, readStart: Long, reparse: Boolean) = db.withTransaction {
         val dao = db.qqSourceDao()
+        batch.forEach { source ->
+            for (facet in arrayOf(source.conversation, source.sender)) if (facet.saved == null) facet.saved = dao.facet(facet.kind, facet.key)
+                ?: QqSourceFacetEntity(kind = facet.kind, key = facet.key, name = facet.name, accountKey = accountKey, chatType = facet.chatType)
+                    .let { it.copy(id = dao.addFacet(it)) }
+        }
         batch.chunked(SQL_CHUNK).forEach { chunk ->
+            // 另记了家族或路径的，以前读过的不再登记
+            val extra = chunk.filter { it.families.isNotEmpty() || it.paths.isNotEmpty() }
+            val registered = if (reparse || extra.isEmpty()) emptySet() else dao.originIds(extra.map { it.key }).mapTo(HashSet()) { it.messageKey }
             // 整段都读过就不用再插入
-            val known = dao.markSeen(chunk.map { it.origin.id }, readStart)
-            val rowids = if (known == chunk.size) emptyList() else dao.insertOrigins(chunk.map { it.origin })
-            val register = if (reparse) chunk else chunk.filterIndexed { index, _ -> rowids.getOrElse(index) { -1 } != -1L }
-            val families = register.flatMap { source -> source.families.map { QqOriginFamilyEntity(it, source.origin.id) } }
-            val paths = register.flatMap { source -> source.paths.map { QqOriginPathEntity(it, source.origin.id) } }
-            if (families.isNotEmpty()) dao.insertFamilies(families)
-            if (paths.isNotEmpty()) dao.insertPaths(paths)
+            if (dao.markSeen(chunk.map { it.key }, readStart) < chunk.size) dao.insertOrigins(chunk.map { it.entity(readStart) })
+            val register = extra.filter { it.key !in registered }
+            if (register.isNotEmpty()) {
+                val idOf = dao.originIds(register.map { it.key }).associate { it.messageKey to it.id }
+                dao.insertFamilies(register.flatMap { source -> source.families.map { QqOriginFamilyEntity(it, idOf.getValue(source.key)) } })
+                dao.insertPaths(register.flatMap { source -> source.paths.map { QqOriginPathEntity(it, idOf.getValue(source.key)) } })
+            }
             // 按属性分组，只写有变化的
-            if (reparse) chunk.map { it.origin }.groupBy { Triple(it.picType, it.picSubType, it.sentOriginal) }.forEach { (info, group) ->
-                dao.updatePictureInfo(group.map { it.id }, info.first, info.second, info.third)
+            if (reparse) chunk.groupBy { it.picture.run { Triple(picType, picSubType, original) } }.forEach { (info, group) ->
+                dao.updatePictureInfo(group.map { it.key }, info.first, info.second, info.third)
             }
         }
     }
 
-    /** 在事务里执行 [block]。改名会让触发器把统计标脏，原本不脏的撤掉，名称由之后的增量更新重算 */
-    private suspend fun <T> keepingClean(block: suspend () -> T): T = db.withTransaction {
+    /** 名称、最近时间与群名片，只写有变化的 */
+    private suspend fun saveNames(facet: Facet) {
+        val saved = facet.saved ?: return
         val dao = db.qqSourceDao()
-        val clean = !dao.cacheDirty()
-        block().also { if (clean) dao.markClean() }
+        val updated = saved.copy(name = facet.name.ifEmpty { saved.name }, latestTime = maxOf(saved.latestTime, facet.latest))
+        if (updated != saved) dao.updateFacet(updated.id, updated.name, updated.latestTime)
+        if (facet.members.isEmpty()) return
+        val known = dao.members(facet.id).associateBy { it.senderId }
+        dao.putMembers(facet.members.mapNotNull { (sender, member) ->
+            val old = known[sender.id]
+            // 群名片取最近一条消息里的
+            val card = if (member.card.isEmpty() || old != null && old.card.isNotEmpty() && old.latestTime > member.latest) old?.card.orEmpty() else member.card
+            QqSourceMemberEntity(facet.id, sender.id, card, maxOf(member.latest, old?.latestTime ?: 0)).takeIf { it != old }
+        })
     }
+
+    private fun PictureSource.entity(readStart: Long) = QqOriginEntity(
+        messageKey = key, conversationId = conversation.id, senderId = sender.id, chatType = conversation.chatType, messageTime = time,
+        seenAt = readStart, picType = picture.picType, picSubType = picture.picSubType, sentOriginal = picture.original, family = family,
+    )
 
     private companion object {
         /** 索引是随机写入，批太小会反复重写同一页，2,000 条一批要慢两倍 */
@@ -152,16 +184,17 @@ internal class QqSourceImporter(private val db: AppDatabase) {
     }
 }
 
-/** 由消息记录算出图片来源。发送人与会话的键只算一次 */
-private class QqSources(private val account: QqAccount, private val names: QqNames, private val chatpicRoot: String, private val readStart: Long) {
-    val conversationNames = mutableMapOf<String, String>()
-    val senderNames = mutableMapOf<String, String>()
+/** 由消息记录算出图片来源。每个发送人与会话只算一次键 */
+private class QqSources(private val account: QqAccount, private val names: QqNames, private val chatpicRoot: String) {
     var pictures = 0
         private set
     var skipped = 0
         private set
-    private val senderKeys = HashMap<String, String>()
-    private val conversationKeys = HashMap<Pair<Int, String>, String>()
+    private val senders = HashMap<String, Facet>()
+    private val conversations = HashMap<Pair<Int, String>, Facet>()
+    private val forwarded = Facet(0, QqForwardSource.KEY, QqForwardSource.CHAT_TYPE).apply { name = QqForwardSource.NAME }
+
+    val facets: List<Facet> get() = conversations.values + senders.values + forwarded
 
     /** 把 [record] 里的图片来源加到 [out] */
     fun of(table: String, chatType: Int, record: QqMessageRecord, out: MutableList<PictureSource>) {
@@ -179,34 +212,38 @@ private class QqSources(private val account: QqAccount, private val names: QqNam
             skipped++
             return
         }
-        val senderKey = senderKeys.getOrPut(canonicalSender) { opaqueKey(account.key, "sender", canonicalSender) }
+        val sender = senders.getOrPut(canonicalSender) { Facet(1, opaqueKey(account.key, "sender", canonicalSender), 0) }
         val conversationId = if (chatType == 2) peerUin else names.person(peerUid, peerUin).uid.ifBlank { peerUid.ifBlank { "uin:$peerUin" } }
-        val conversationKey = conversationKeys.getOrPut(chatType to conversationId) {
-            opaqueKey(account.key, "conversation", chatType.toString(), conversationId)
+        val conversation = conversations.getOrPut(chatType to conversationId) {
+            Facet(0, opaqueKey(account.key, "conversation", chatType.toString(), conversationId), chatType)
         }
         val conversationName = if (chatType == 2) names.group(peerUin) else names.person(peerUid, peerUin).displayName
         val historicalCard = cleanHistoricalName(values[7], senderUin)
         val historicalNickname = cleanHistoricalName(values[8], senderUin)
         val memberName = historicalCard.ifBlank { member.card }
         val senderName = profile.displayName.ifBlank { historicalNickname.ifBlank { member.nickname.ifBlank { memberName } } }
-        if (senderName.isNotBlank()) senderNames[senderKey] = senderName
-        if (record.pictures.isNotEmpty() && conversationName.isNotBlank()) conversationNames[conversationKey] = conversationName
+        if (senderName.isNotBlank()) sender.name = senderName
+        if (conversationName.isNotBlank()) conversation.name = conversationName
 
-        fun add(id: String, picture: QqPictureElement, key: String, name: String, type: Int, card: String) {
+        fun add(key: Long, picture: QqPictureElement, to: Facet, card: String) {
             val families = QqCachePaths.families(picture)
-            val origin = QqOriginEntity(id, account.key, key, name, type, senderKey, senderName, card, record.sentAt * 1000L,
-                picture.md5s.first(), readStart, picture.picType, picture.picSubType, picture.original, families.firstOrNull())
-            out += PictureSource(origin, families.drop(1), QqCachePaths.extraPaths(chatpicRoot, picture, families))
+            val time = record.sentAt * 1000L
+            out += PictureSource(key, to, sender, time, picture, families.firstOrNull(), families.drop(1),
+                QqCachePaths.extraPaths(chatpicRoot, picture, families))
             pictures++
+            to.latest = maxOf(to.latest, time)
+            sender.latest = maxOf(sender.latest, time)
+            val member = to.members.getOrPut(sender) { Member("", 0) }
+            if (card.isNotEmpty() && time >= member.latest || member.card.isEmpty()) member.card = card
+            member.latest = maxOf(member.latest, time)
         }
         record.pictures.forEachIndexed { index, picture ->
-            add(opaqueKey(account.key, table, msgId, picture.elementId.ifBlank { index.toString() }, picture.md5s.joinToString(",")),
-                picture, conversationKey, conversationName, chatType, memberName)
+            add(messageKey(account.key, table, msgId, picture.elementId.ifBlank { index.toString() }, picture.md5s.joinToString(",")),
+                picture, conversation, memberName)
         }
         // 合并转发统一归为一个会话，各层图片都算作转发者发送的
-        record.forwardedPictures.forEach { forwarded ->
-            add(opaqueKey(account.key, table, msgId, "forwarded", forwarded.identity, forwarded.picture.md5s.joinToString(",")),
-                forwarded.picture, QqForwardSource.KEY, QqForwardSource.NAME, QqForwardSource.CHAT_TYPE, "")
+        record.forwardedPictures.forEach { item ->
+            add(messageKey(account.key, table, msgId, "forwarded", item.identity, item.picture.md5s.joinToString(",")), item.picture, forwarded, "")
         }
     }
 }
