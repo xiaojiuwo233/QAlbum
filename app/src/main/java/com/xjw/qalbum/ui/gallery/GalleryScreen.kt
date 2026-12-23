@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,6 +96,7 @@ import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -136,6 +138,12 @@ fun GalleryScreen(
     val selectionMode = selectedIds.isNotEmpty()
     val clearSelection = { selectedIds = emptySet() }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    // 用滚动条或换排序回到顶部时没有嵌套滚动，收起的顶栏要另外放下来，否则上面空着一块
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.canScrollBackward }.collectLatest { scrolled ->
+            if (!scrolled) animate(scrollBehavior.state.heightOffset, 0f) { value, _ -> scrollBehavior.state.heightOffset = value }
+        }
+    }
     // 网格从屏幕顶端排起，顶栏变化时不移动，拖动连选的位置才对得上
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TopAppBarDefaults.TopAppBarExpandedHeight
 

@@ -93,8 +93,10 @@ import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
 import com.xjw.qalbum.ui.cleanup.shareChooser
 import com.xjw.qalbum.ui.common.SelectedIdsSaver
+import com.xjw.qalbum.ui.common.amountText
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
+import com.xjw.qalbum.ui.components.AmountLine
 import com.xjw.qalbum.ui.components.BackButton
 import com.xjw.qalbum.ui.components.DeleteImagesDialog
 import com.xjw.qalbum.ui.components.EmptyState
@@ -118,6 +120,7 @@ import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.WavyProgress
+import com.xjw.qalbum.ui.components.rememberEmpty
 import com.xjw.qalbum.ui.gallery.archivedText
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -134,6 +137,7 @@ fun QqSourceBrowseScreen(
 ) {
     val context = LocalContext.current
     val items = viewModel.photos.collectAsLazyPagingItems()
+    val empty by items.rememberEmpty()
     val lookup by viewModel.lookup.collectAsState()
     val base by viewModel.baseFacet.collectAsState()
     val content by viewModel.content.collectAsState()
@@ -343,7 +347,7 @@ fun QqSourceBrowseScreen(
                                     )
                                 }
                             }
-                            if (items.itemCount == 0 && items.loadState.refresh is LoadState.NotLoading) {
+                            if (empty) {
                                 item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                                     Box(Modifier.fillMaxWidth().height(360.dp)) {
                                         EmptyState(
@@ -826,7 +830,7 @@ private fun ScopeTrashDialog(
                 if (counts == null) {
                     WavyProgress(fraction = null)
                 } else {
-                    InfoLine("可清理 ${formatCountExact(counts.removable)} 张 · ${formatBytes(counts.removableBytes)}", MaterialTheme.colorScheme.primary)
+                    AmountLine(amountText(counts.removable, counts.removableBytes))
                     if (counts.shared > 0) {
                         InfoLine(
                             "${formatCountExact(counts.shared)} 张与其他聊天共用" +

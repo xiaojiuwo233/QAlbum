@@ -43,13 +43,14 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.paging.ItemSnapshotList
 import androidx.paging.LoadState
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -94,6 +96,7 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.ui.anim.sharedImage
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.groupTitle
 import com.xjw.qalbum.ui.detail.OpeningImage
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 import com.xjw.qalbum.ui.imageloading.TileImageKeys
@@ -160,8 +163,6 @@ fun PhotoGrid(
     // 分组标题对应的图片，选择时按需查询并缓存
     val sectionMembers = remember { mutableStateMapOf<String, Set<Long>>() }
     LaunchedEffect(selectionMode) { if (!selectionMode) sectionMembers.clear() }
-    // 快速翻动时先不加载图片
-    var scrubbing by remember { mutableStateOf(false) }
 
     fun sectionKey(header: GalleryTimelineItem.Header) = "${header.group}|${header.label}"
 
@@ -193,16 +194,6 @@ fun PhotoGrid(
         return pagingIndexOf(info.index, info.key as Long)
     }
 
-    /** 分页项之前其他项的个数 */
-    fun leadingCount(): Int {
-        gridState.layoutInfo.visibleItemsInfo.forEach { info ->
-            val id = info.key as? Long ?: return@forEach
-            pagingIndexOf(info.index, id)?.let { return info.index - it }
-        }
-        val append = if (items.loadState.append is LoadState.Loading) 1 else 0
-        return (gridState.layoutInfo.totalItemsCount - items.itemCount - append).coerceAtLeast(0)
-    }
-
     /** 两个位置之间已加载的图片，超出范围的不算 */
     fun idsBetween(from: Int, to: Int): Set<Long> {
         val ids = HashSet<Long>()
@@ -212,18 +203,24 @@ fun PhotoGrid(
         return ids
     }
 
-    Box(modifier.fillMaxSize()) {
+    val gridPadding = PaddingValues(
+        start = contentPadding.calculateStartPadding(layoutDirection) + GRID_SPACING,
+        end = contentPadding.calculateEndPadding(layoutDirection) + GRID_SPACING,
+        top = contentPadding.calculateTopPadding() + GRID_SPACING,
+        bottom = contentPadding.calculateBottomPadding() + 16.dp,
+    )
+    val scroller = rememberFastScrollState(gridState, directory, columns, gridPadding)
+    // 与已加载的内容对得上的目录。只按它排布，加载新的一页后就不必重算前面几十万项占了几行
+    val currentDirectory by rememberUpdatedState(directory)
+    val fittingDirectory by remember(items) { derivedStateOf { currentDirectory?.takeIf { it.fits(items.itemSnapshotList) } } }
+
+    Box(modifier.fillMaxSize().then(if (fastScroll) Modifier.fastScroll(scroller) else Modifier)) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(
-                start = contentPadding.calculateStartPadding(layoutDirection) + 2.dp,
-                end = contentPadding.calculateEndPadding(layoutDirection) + 2.dp,
-                top = contentPadding.calculateTopPadding() + 2.dp,
-                bottom = contentPadding.calculateBottomPadding() + 16.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = gridPadding,
+            verticalArrangement = Arrangement.spacedBy(GRID_SPACING),
+            horizontalArrangement = Arrangement.spacedBy(GRID_SPACING),
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { containerBounds = it.boundsInRoot() }
@@ -284,7 +281,7 @@ fun PhotoGrid(
                                 }
                                 true
                             }
-                            if (notLongPress != null) return@awaitEachGesture
+                            if (notLongPress != null || scroller.dragging) return@awaitEachGesture
                             val startIndex = photoIndexAt(down.position) ?: return@awaitEachGesture
                             val startId = (items.peekOrNull(startIndex) as? GalleryTimelineItem.Photo)?.image?.id ?: return@awaitEachGesture
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -338,28 +335,29 @@ fun PhotoGrid(
         ) {
             leadingContent?.invoke(this)
 
-            // 只读一次快照：跳到很远的位置时要逐项算前面有几行，每项都读 Compose 状态太慢
-            val loaded = items.itemSnapshotList
+            // 没有对得上的目录时，按已加载的内容排
+            val plan = fittingDirectory
+            val loaded = if (plan == null) items.itemSnapshotList else null
+            fun isHeader(index: Int): Boolean = plan?.isHeader(index) ?: (loaded?.get(index) is GalleryTimelineItem.Header)
             items(
-                count = loaded.size,
+                count = plan?.size ?: items.itemCount,
                 key = { index ->
-                    when (val item = loaded[index]) {
+                    when (val item = items.peekOrNull(index)) {
                         is GalleryTimelineItem.Header -> "group-${item.group}"
                         is GalleryTimelineItem.Photo -> item.image.id
                         null -> "loading-$index"
                     }
                 },
-                span = { index ->
-                    if (loaded[index] is GalleryTimelineItem.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
-                },
-                contentType = { index ->
-                    when (loaded[index]) {
-                        is GalleryTimelineItem.Header -> "header"
-                        else -> "photo"
-                    }
-                },
+                span = { index -> if (isHeader(index)) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
+                contentType = { index -> if (isHeader(index)) "header" else if (items.peekOrNull(index) == null) "loading" else "photo" },
             ) { index ->
-                when (val item = if (index < items.itemCount) items[index] else null) {
+                val item = when {
+                    // 翻得太快时不必加载这一页
+                    scroller.skimming -> items.peekOrNull(index)
+                    index < items.itemCount -> items[index]
+                    else -> null
+                }
+                when (item) {
                     is GalleryTimelineItem.Header -> {
                         val selectable = sectionIds != null
                         val key = sectionKey(item)
@@ -380,13 +378,16 @@ fun PhotoGrid(
                         val id = image.id
                         DisposableEffect(id) { onDispose { photoBounds.remove(id) } }
                         val selected = id in selectedIds
+                        // 翻得太快时先不加载图片，已经显示的留着
+                        val showImage = remember(id) { mutableStateOf(false) }
+                        if (!scroller.skimming) showImage.value = true
                         PhotoTile(
                             image = image,
                             model = tileModel(item),
                             selected = selected,
                             selectionMode = selectionMode,
                             badges = badges,
-                            showImage = !scrubbing,
+                            showImage = showImage.value,
                             overlay = tileOverlay?.let { content -> { content(item) } },
                             modifier = Modifier
                                 // 新格子直接出现：占位的格子换成图片时，从透明淡入会闪一下底色
@@ -408,43 +409,31 @@ fun PhotoGrid(
                             animatedScope = animatedScope,
                         )
                     }
-                    null -> Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    )
-                }
-            }
-
-            if (items.loadState.append is LoadState.Loading) {
-                item(span = { GridItemSpan(maxLineSpan) }, contentType = "append") {
-                    Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                        LoadingIndicator(modifier = Modifier.size(40.dp))
+                    null -> {
+                        val group = plan?.headerAt(index)
+                        if (group != null) {
+                            PhotoSectionHeader(groupTitle(group.label, group.count))
+                        } else {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (fastScroll) {
-            FastScrollbar(
-                gridState = gridState,
-                directory = directory,
-                contentPadding = PaddingValues(
-                    top = contentPadding.calculateTopPadding() + 8.dp,
-                    bottom = contentPadding.calculateBottomPadding() + 8.dp,
-                ),
-                headerIndex = { group ->
-                    // 前后的占位项可能有几十万，只找已加载的
-                    val snapshot = items.itemSnapshotList
-                    val index = snapshot.items.indexOfFirst { (it as? GalleryTimelineItem.Header)?.group == group }
-                    if (index < 0) null else snapshot.placeholdersBefore + index + leadingCount()
-                },
-                onScrubbingChange = { scrubbing = it },
-            )
-        }
+        if (fastScroll) FastScrollbar(scroller)
     }
 }
+
+/** 加载完了，一项也没有。网格的内容里直接读数量的话，每加载一页都要整个重排 */
+@Composable
+fun LazyPagingItems<*>.rememberEmpty(): State<Boolean> =
+    remember(this) { derivedStateOf { itemCount == 0 && loadState.refresh is LoadState.NotLoading } }
 
 /** 换了排序或筛选（[key]）后回到顶部，旋转屏幕与返回不算 */
 @Composable
@@ -480,8 +469,8 @@ fun PhotoSectionHeader(
                         .semantics { if (selectionMode) this.selected = checked }
                 },
             )
-            .padding(start = 14.dp, top = 12.dp, end = 10.dp, bottom = 4.dp)
-            .heightIn(min = 36.dp),
+            .heightIn(min = SECTION_HEADER_HEIGHT)
+            .padding(start = 14.dp, top = 12.dp, end = 10.dp, bottom = 4.dp),
     ) {
         Text(
             text = label,
@@ -649,8 +638,18 @@ private fun TileIconBadge(icon: ImageVector, modifier: Modifier = Modifier) {
     )
 }
 
+/** 图片之间与网格边缘的间隔 */
+internal val GRID_SPACING = 2.dp
+
+/** 分组标题的高度，字体放得很大时会更高 */
+internal val SECTION_HEADER_HEIGHT = 52.dp
+
 /** 分页项之前其他项的上限 */
 private const val MAX_LEADING_ITEMS = 8
+
+/** 已加载的每一项是标题还是图片，都与目录一致。刷新时目录先到，处理到一半的图片也可能已经不在，这时对不上 */
+private fun ScrollDirectory.fits(loaded: ItemSnapshotList<GalleryTimelineItem>): Boolean =
+    size == loaded.size && loaded.items.indices.all { (loaded.items[it] is GalleryTimelineItem.Header) == isHeader(loaded.placeholdersBefore + it) }
 
 /** 超出范围时当作占位。删掉一批图后，网格可能仍按旧的数量询问，直接 peek 会越界崩溃 */
 private fun <T : Any> LazyPagingItems<T>.peekOrNull(index: Int): T? = if (index in 0 until itemCount) peek(index) else null

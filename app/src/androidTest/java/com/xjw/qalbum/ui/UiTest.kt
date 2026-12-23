@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -48,6 +50,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.paging.PagingData
@@ -64,6 +67,7 @@ import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
 import com.xjw.qalbum.ui.components.PhotoGrid
+import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.components.SegmentedGroup
 import com.xjw.qalbum.ui.components.ZoomableImage
 import com.xjw.qalbum.ui.detail.FollowIds
@@ -77,7 +81,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 界面行为：看图手势、换窗口时停在当前图、网格删图后不越界、捏合改列数、转场与入场动画、进度对话框 */
+/** 界面行为：看图手势、换窗口时停在当前图、网格删图后不越界、捏合改列数、快速滚动条、转场与入场动画、进度对话框 */
 @RunWith(AndroidJUnit4::class)
 class UiTest {
     @get:Rule val rule = createComposeRule()
@@ -238,6 +242,130 @@ class UiTest {
         rule.runOnIdle { assertEquals(3, columns.value) }
         grid.performTouchInput { pinch(centerLeft, center - Offset(60f, 0f), centerRight, center + Offset(60f, 0f)) }
         rule.runOnIdle { assertEquals(4, columns.value) }
+    }
+
+    // ---- 快速滚动条 ----
+
+    private val selected = mutableStateOf(emptySet<Long>())
+    private val opened = mutableListOf<Long>()
+    private lateinit var grid: LazyGridState
+    private val directory = mutableStateOf(oneDay(4_000))
+    private fun oneDay(count: Int) = ScrollDirectory(listOf(ScrollDirectory.Entry(count, "今天", null)))
+
+    /** 同一天的 4000 张图，上面有一块 160dp 高的内容；滚动一小段让把手出现 */
+    private fun showOneDay() {
+        val data = MutableStateFlow(PagingData.from(listOf(GalleryTimelineItem.Header(1, "今天")) + (0L until 4_000L).map(::photo)))
+        rule.setContent {
+            QAlbumTheme {
+                grid = rememberLazyGridState()
+                PhotoGrid(
+                    data.collectAsLazyPagingItems(), columns = 4, selectedIds = selected.value, onOpen = { opened += it.image.id },
+                    onSelectedIdsChange = { selected.value = it }, gridState = grid, directory = directory.value, fastScroll = true, modifier = Modifier.testTag("grid"),
+                    leadingContent = { item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.height(160.dp)) } },
+                )
+            }
+        }
+        touch { swipe(center, center - Offset(0f, 300f), 400) }
+        rule.mainClock.advanceTimeBy(500)
+    }
+
+    private fun touch(block: TouchInjectionScope.() -> Unit) {
+        rule.onNodeWithTag("grid").performTouchInput(block)
+        rule.waitForIdle()
+    }
+
+    /** 按在把手中间，过 [holdMs] 毫秒 */
+    private fun pressThumb(holdMs: Long) {
+        val thumb = rule.onNodeWithContentDescription("快速滚动").getUnclippedBoundsInRoot()
+        touch { down(Offset(width - 15.dp.toPx(), ((thumb.top + thumb.bottom) / 2).toPx())) }
+        rule.mainClock.advanceTimeBy(holdMs)
+    }
+
+    private fun position() = grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
+
+    @Test
+    fun draggingTheThumbMovesEvenlyInsideOneBigDay() {
+        showOneDay()
+        pressThumb(100)
+        val rows = (1..4).map {
+            touch { moveBy(Offset(0f, 60.dp.toPx()), 100) }
+            grid.firstVisibleItemIndex / 4
+        }
+        // 每次移动同样的距离，滚过的行数也相同
+        val steps = rows.zipWithNext { from, to -> to - from }
+        assertTrue("$rows", steps.all { it > 50 } && steps.max() - steps.min() <= 1)
+        // 松手后停在原处，拖回顶部时露出最上面的内容
+        val before = position()
+        touch { up() }
+        assertEquals(before, position())
+        pressThumb(100)
+        touch { moveBy(Offset(0f, -2_000.dp.toPx()), 100) }
+        assertEquals(0 to 0, position())
+        touch { up() }
+    }
+
+    @Test
+    fun swipesAndTapsOnTheThumbAreNotDrags() {
+        showOneDay()
+        // 一落下就划开的是在滑动网格，跟着手指只滚过一两行
+        assertEquals(0, grid.firstVisibleItemIndex)
+        pressThumb(0)
+        touch { repeat(5) { moveBy(Offset(0f, -40.dp.toPx()), 8) } }
+        assertTrue("${position()}", grid.firstVisibleItemIndex in 1..12)
+        touch { cancel() }
+        // 点按与长按都不会碰到把手下面的图片
+        pressThumb(40)
+        touch { up() }
+        pressThumb(1_000)
+        touch { up() }
+        assertEquals(emptyList<Long>(), opened)
+        assertEquals(emptySet<Long>(), selected.value)
+    }
+
+    @Test
+    fun movingTheFingerAwayFromTheThumbSlowsItDown() {
+        showOneDay()
+        pressThumb(100)
+        touch { moveBy(Offset(0f, 60.dp.toPx()), 100) }
+        val start = grid.firstVisibleItemIndex
+        touch { moveBy(Offset(0f, 60.dp.toPx()), 100) }
+        val full = grid.firstVisibleItemIndex - start
+        // 横着移开时位置不变，之后同样的移动只走一小段
+        val away = position()
+        touch { repeat(10) { moveBy(Offset(-24.dp.toPx(), 2.dp.toPx()), 16) } }
+        assertEquals(away, position())
+        rule.onNodeWithText("今天 · 慢速").assertIsDisplayed()
+        touch { moveBy(Offset(0f, 60.dp.toPx()), 100) }
+        val slow = grid.firstVisibleItemIndex - away.first
+        assertTrue("$full $slow", slow in 1..full / 10)
+        touch { up() }
+    }
+
+    /** 刷新时目录先到：图片还是旧的，目录已经多了几百张 */
+    @Test
+    fun aRefreshDuringTheDragDoesNotBreakIt() {
+        showOneDay()
+        pressThumb(100)
+        touch { moveBy(Offset(0f, 60.dp.toPx()), 100) }
+        directory.value = oneDay(4_500)
+        rule.waitForIdle()
+        touch { moveBy(Offset(0f, -100.dp.toPx()), 100) }
+        assertEquals(0 to 0, position())
+        touch { moveBy(Offset(0f, 2_000.dp.toPx()), 100) }
+        assertFalse(grid.canScrollForward)
+        touch { up() }
+    }
+
+    @Test
+    fun aRestingFingerDoesNotDriftOnRelease() {
+        showOneDay()
+        pressThumb(100)
+        touch { moveBy(Offset(0f, 100.dp.toPx()), 100) }
+        val rested = position()
+        touch { moveBy(Offset(0f, 1f), 400) }
+        touch { moveBy(Offset(0f, 1f), 10) }
+        touch { up() }
+        assertEquals(rested, position())
     }
 
     private fun photo(id: Long) = GalleryTimelineItem.Photo(imageRow("$CHATPIC/chatimg/${id % 1000}/Cache_$id", "chatimg").copy(id = id))

@@ -140,6 +140,10 @@ class RulePreviewViewModel(
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 
+    /** 所选图片的大小，口径与页面顶部的统计相同；全选时直接用统计的结果 */
+    suspend fun bytesOf(ids: Collection<Long>): Long = stats.value?.takeIf { it.count == ids.size }?.bytes
+        ?: ids.chunked(SQL_CHUNK).sumOf { dao.stats(RuleSql.stats(SqlPart("i.id IN (${it.joinToString(",")})"), rule.scope)).bytes }
+
     internal fun preview(photo: Photo): PreviewSnapshot? = grid.preview(photo)
 
     /** 整张图的规则连同其他版本，其余只处理选中的文件；演示模式下返回 false */
@@ -191,5 +195,9 @@ class RulePreviewViewModel(
             _message.value = if (ok) "已保存到相册" else "保存失败"
             if (ok && alsoTrash) trash(listOf(id), onTrashed)
         }
+    }
+
+    private companion object {
+        const val SQL_CHUNK = 500
     }
 }

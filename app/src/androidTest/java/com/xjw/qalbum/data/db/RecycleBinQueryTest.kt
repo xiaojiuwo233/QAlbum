@@ -2,6 +2,7 @@ package com.xjw.qalbum.data.db
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
+import com.xjw.qalbum.data.db.dao.CleanupDao
 import com.xjw.qalbum.data.db.dao.TrashUnit
 import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
@@ -51,6 +52,8 @@ class RecycleBinQueryTest {
         assertEquals("旧图片", oldUnit.reason)
         assertEquals(listOf(old.rep, single.rep, thumb.rep), units(SourceSort.SIZE_DESC).map { it.image.id })
         assertEquals(listOf(thumb.rep, single.rep, old.rep), units(SourceSort.SIZE_ASC).map { it.image.id })
+        // 选中代表图，大小按整组合计
+        assertEquals(CleanupDao.QuarantineStatsRow(2, 2_250_000L), db.cleanupDao().total(RecycleBinSql.trashTotal(listOf(old.rep, thumb.rep))))
 
         // 按原因筛选；原因统计按组
         assertEquals(listOf(old.rep), units(SourceSort.DATE_DESC, listOf("旧图片")).map { it.image.id })
@@ -96,6 +99,7 @@ class RecycleBinQueryTest {
         assertEquals(listOf(large, small), db.ids(RecycleBinSql.backupIndex(SourceSort.SIZE_DESC)))
         val units = db.cleanupDao().backupUnits(RecycleBinSql.backupUnits(listOf(large, small)))
         assertEquals(mapOf(small to 1_000_000L, large to 5_000_000L), units.associate { it.image.id to it.originalSize })
+        assertEquals(CleanupDao.QuarantineStatsRow(1, 5_000_000L), db.cleanupDao().total(RecycleBinSql.backupTotal(listOf(large))))
     }
 
     // ---- 数据 ----

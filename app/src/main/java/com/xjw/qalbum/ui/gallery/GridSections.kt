@@ -22,29 +22,28 @@ internal object ImageSizeBuckets : SizeBucketing {
 /** [key] 同 date_bucket */
 private fun dateOf(key: Long): LocalDate = LocalDate.ofYearDay((key / 1000).toInt(), (key % 1000).toInt())
 
-internal fun dayLabel(key: Long): String {
-    val day = dateOf(key)
-    val today = LocalDate.now()
-    return when (day) {
-        today -> "今天"
-        today.minusDays(1) -> "昨天"
-        else -> dateLabel(day)
-    }
+internal fun dayLabel(key: Long): String = dayLabel(dateOf(key), LocalDate.now())
+
+private fun dayLabel(day: LocalDate, today: LocalDate): String = when (day) {
+    today -> "今天"
+    today.minusDays(1) -> "昨天"
+    else -> "${day.year}年${day.monthValue}月${day.dayOfMonth}日"
 }
 
-private fun dateLabel(day: LocalDate) = "${day.year}年${day.monthValue}月${day.dayOfMonth}日"
+internal fun groupTitle(label: String, count: Int): String = "$label（$count）"
 
-// 快速滚动条的目录，[counts] 为分组键与张数，按显示顺序
+// 网格的目录，[counts] 为分组键与张数，按显示顺序
 
 /** 日期目录。刻度跨年时为年份，只有一年时为月份 */
 internal fun dateDirectory(counts: Map<Long, Int>): ScrollDirectory {
     val severalYears = counts.keys.distinctBy { it / 1000 }.size > 1
+    val today = LocalDate.now()
     var previousMark: String? = null
     return ScrollDirectory(
         counts.map { (key, count) ->
             val day = dateOf(key)
             val mark = if (severalYears) "${day.year}" else "${day.monthValue}月"
-            ScrollDirectory.Entry(count, dateLabel(day), mark.takeIf { it != previousMark }, group = key).also { previousMark = mark }
+            ScrollDirectory.Entry(count, dayLabel(day, today), mark.takeIf { it != previousMark }).also { previousMark = mark }
         },
     )
 }
@@ -59,7 +58,7 @@ internal fun sizeDirectory(counts: Map<Long, Int>, buckets: SizeBucketing = Imag
                 !belowMegabyte -> "1 MB 以下".also { belowMegabyte = true }
                 else -> null
             }
-            ScrollDirectory.Entry(count, buckets.labelOf(bucket), mark, group = bucket)
+            ScrollDirectory.Entry(count, buckets.labelOf(bucket), mark)
         },
     )
 }

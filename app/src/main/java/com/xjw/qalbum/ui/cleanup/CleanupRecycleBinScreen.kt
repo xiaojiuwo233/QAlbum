@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,13 +60,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.xjw.qalbum.data.db.dao.CleanupDao
 import com.xjw.qalbum.data.db.dao.TrashUnit
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.ui.common.SelectedIdsSaver
+import com.xjw.qalbum.ui.common.amountText
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
@@ -85,6 +86,7 @@ import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
+import com.xjw.qalbum.ui.components.rememberEmpty
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -103,6 +105,7 @@ fun CleanupRecycleBinScreen(
     viewModel: RecycleBinViewModel = koinViewModel(),
 ) {
     val items = viewModel.photos.collectAsLazyPagingItems()
+    val empty by items.rememberEmpty()
     val content by viewModel.content.collectAsState()
     val reason by viewModel.reason.collectAsState()
     val reasons by viewModel.reasons.collectAsState()
@@ -215,7 +218,7 @@ fun CleanupRecycleBinScreen(
                             )
                         }
                     }
-                    if (items.itemCount == 0 && items.loadState.refresh is LoadState.NotLoading) {
+                    if (empty) {
                         item(key = "empty-$content", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                             Box(Modifier.fillMaxWidth().height(360.dp)) {
                                 EmptyState(
@@ -260,7 +263,8 @@ fun CleanupRecycleBinScreen(
         when (kind) {
             BinConfirm.PURGE -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteForever,
-                title = "永久删除 ${formatCountExact(ids.size)} 张？",
+                title = if (ids.size == 1) "永久删除这张图片？" else "永久删除所选图片？",
+                amount = selectedAmount(ids, viewModel),
                 text = "删除后无法恢复。",
                 confirmLabel = "永久删除",
                 destructive = true,
@@ -273,7 +277,8 @@ fun CleanupRecycleBinScreen(
             BinConfirm.PURGE_ALL -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteSweep,
                 title = "清空回收站？",
-                text = "将永久删除 ${formatCountExact(deletedStats.count)} 张图片，共 ${formatBytes(deletedStats.bytes)}，无法恢复。",
+                amount = amountText(deletedStats.count, deletedStats.bytes),
+                text = "删除后无法恢复。",
                 confirmLabel = "清空",
                 destructive = true,
                 onDismiss = dismiss,
@@ -285,7 +290,8 @@ fun CleanupRecycleBinScreen(
             )
             BinConfirm.DELETE_ORIGINALS -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteForever,
-                title = "删除 ${formatCountExact(ids.size)} 张原图？",
+                title = if (ids.size == 1) "删除这张原图？" else "删除所选原图？",
+                amount = selectedAmount(ids, viewModel),
                 text = "仅删除原图备份，删除后无法还原原图。",
                 confirmLabel = "删除原图",
                 destructive = true,
@@ -323,7 +329,8 @@ fun CleanupRecycleBinScreen(
             BinConfirm.DELETE_ALL_ORIGINALS -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteSweep,
                 title = "删除全部原图？",
-                text = "将删除 ${formatCountExact(originalStats.count)} 张原图备份，共 ${formatBytes(originalStats.bytes)}，删除后无法还原原图。",
+                amount = amountText(originalStats.count, originalStats.bytes),
+                text = "仅删除原图备份，删除后无法还原原图。",
                 confirmLabel = "全部删除",
                 destructive = true,
                 onDismiss = dismiss,
@@ -401,6 +408,7 @@ fun CleanupRecycleBinScreen(
                     ConfirmDialog(
                         icon = Icons.Outlined.DeleteForever,
                         title = if (originals) "删除这张原图？" else "永久删除这张图片？",
+                        amount = formatBytes(if (originals) target.size else target.variantBytes),
                         text = if (originals) "仅删除原图备份，删除后无法还原原图。" else "删除后无法恢复。",
                         confirmLabel = if (originals) "删除原图" else "永久删除",
                         destructive = true,
@@ -415,6 +423,13 @@ fun CleanupRecycleBinScreen(
             },
         )
     }
+}
+
+/** 所选图片的数量与大小 */
+@Composable
+private fun selectedAmount(ids: Set<Long>, viewModel: RecycleBinViewModel): String {
+    val bytes by produceState<Long?>(null, ids) { value = viewModel.bytesOf(ids) }
+    return amountText(ids.size, bytes, single = ids.size == 1)
 }
 
 @Composable

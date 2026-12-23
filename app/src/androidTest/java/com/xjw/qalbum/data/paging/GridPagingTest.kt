@@ -59,19 +59,25 @@ class GridPagingTest {
         assertEquals(9_999, index.counts.getValue(0L))
         assertEquals(index.ids.takeLast(9_999), index.idsIn(0L))
         assertEquals(emptyList<Long>(), index.idsIn(-1L))
-        assertEquals(listOf(101L, 0L, 0L), listOf(90_000, 90_001, 99_999).map(index::groupAt))
+        // 每组前面有一个标题，标题对应这组的第一张
+        assertEquals(100_000 + index.counts.size, index.size)
+        val header = index.size - 10_000
+        assertEquals(listOf(null, 0L, null), listOf(header - 1, header, header + 1).map(index::headerAt))
+        assertEquals(listOf(90_000, 90_001, 90_001).map(index.ids::get), listOf(header - 1, header, header + 1).map(index::idAt))
+        assertEquals(index.ids.last(), index.idAt(index.size - 1))
     }
 
     @Test
     fun pagesFollowTheIndexFromAnyPosition() = runBlocking {
         val ids = insert(10)
-        val newest = ids.reversed()
+        // 开头是标题，用这组的第一张代表
+        val newest = ids.reversed().let { it.take(1) + it }
         val source = source()
         val first = source.load(LoadParams.Refresh(null, 4, true)) as LoadResult.Page
         assertEquals(newest.take(4), first.data)
-        assertEquals(listOf(null, 4, 0, 6), listOf(first.prevKey, first.nextKey, first.itemsBefore, first.itemsAfter))
+        assertEquals(listOf(null, 4, 0, 7), listOf(first.prevKey, first.nextKey, first.itemsBefore, first.itemsAfter))
         val last = source.load(LoadParams.Append(8, 3, true)) as LoadResult.Page
-        assertEquals(newest.takeLast(2), last.data)
+        assertEquals(newest.takeLast(3), last.data)
         assertEquals(listOf(8, null, 0), listOf(last.prevKey, last.nextKey, last.itemsAfter))
         assertEquals(newest.subList(1, 4), (source.load(LoadParams.Prepend(4, 3, true)) as LoadResult.Page).data)
         assertEquals(newest.take(2), (source.load(LoadParams.Prepend(2, 3, true)) as LoadResult.Page).data)
@@ -95,7 +101,7 @@ class GridPagingTest {
         assertEquals(1, queries.get())
 
         db.imageDao().insert(imageRow(familyPaths(md5(9_999))[0], "chatimg"))
-        grid.settle { size > 3_000 }
+        grid.settle { size > 3_001 }
         assertEquals(2, queries.get())
         grid.close()
     }
@@ -213,7 +219,7 @@ class GridPagingTest {
             queries.incrementAndGet()
             db.gridIndex(gridQuery("images i", emptyList(), SourceSort.DATE_DESC, id = "i.id", time = "i.mtime", bytes = "i.size"), ::sizeGroup)
         },
-        page = { index, positions -> positions.map { index.ids[it] } },
+        page = { index, positions -> positions.map(index::idAt) },
     )
 
     private fun sizeGroup(value: Long) = sizeBucketId(value).let { it to sizeBucketSection(it) }

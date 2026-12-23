@@ -140,6 +140,8 @@ class ImageDetailViewModelTest {
             CleanupRule.OldPictures.id, db, koin.get(), koin.get(), koin.get(), archive, koin.get(), settings, testSettings.scope, koin.get(), demo,
         )
         fun ids(changes: Map<Long, GalleryTimelineItem.Photo?>) = changes.mapValues { it.value?.image?.id }
+        // 确认框里的大小按全部版本合计
+        assertEquals(2_000L, rule.bytesOf(listOf(first.raw, second.raw)))
         // 归档连同其他版本，都不再列出
         archive.archive(listOf(first.raw), from = "test")
         assertEquals(mapOf(first.raw to null, first.img to null), ids(rule.changes(listOf(first.raw))))

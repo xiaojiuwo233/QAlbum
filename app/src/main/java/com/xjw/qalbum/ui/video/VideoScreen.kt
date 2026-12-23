@@ -54,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.xjw.qalbum.data.db.entity.VideoEntity
 import com.xjw.qalbum.data.preferences.SettingsRepository
@@ -74,6 +73,7 @@ import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
 import com.xjw.qalbum.ui.components.WavyProgress
+import com.xjw.qalbum.ui.components.rememberEmpty
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -86,6 +86,7 @@ fun VideoScreen(
     viewModel: VideoViewModel = koinViewModel(),
 ) {
     val items = viewModel.videos.collectAsLazyPagingItems()
+    val empty by items.rememberEmpty()
     val sort by viewModel.sort.collectAsState()
     val filter by viewModel.filter.collectAsState()
     val sources by viewModel.sources.collectAsState()
@@ -198,7 +199,7 @@ fun VideoScreen(
                             }
                         }
                     }
-                    if (items.itemCount == 0 && items.loadState.refresh is LoadState.NotLoading && !scanning && sources != null) {
+                    if (empty && !scanning && sources != null) {
                         item(key = "empty", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                             Box(Modifier.fillMaxWidth().height(400.dp)) {
                                 if (noAccess) {

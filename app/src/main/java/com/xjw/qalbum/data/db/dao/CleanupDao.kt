@@ -79,6 +79,9 @@ interface CleanupDao {
     @RawQuery
     suspend fun backupUnits(query: SupportSQLiteQuery): List<BackupUnit>
 
+    @RawQuery
+    suspend fun total(query: SupportSQLiteQuery): QuarantineStatsRow
+
     /** 回收站里的删除原因与各自的张数 */
     @Query("SELECT reason, COUNT(DISTINCT group_id) AS count FROM quarantine WHERE state = 'ready' GROUP BY reason")
     fun observeTrashReasons(): Flow<List<TrashReasonRow>>

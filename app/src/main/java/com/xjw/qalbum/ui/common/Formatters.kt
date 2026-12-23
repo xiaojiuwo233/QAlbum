@@ -33,6 +33,10 @@ fun formatCount(n: Int): String =
 /** 带千分位，如 12,345 */
 fun formatCountExact(n: Int): String = String.format(Locale.ROOT, "%,d", n)
 
+/** 确认框里的数量，如「共 1,234 张，56.7 MB」；[single] 为只选了一张，只写大小。[bytes] 还没算出来时为 null */
+fun amountText(count: Int, bytes: Long?, single: Boolean = false): String =
+    listOfNotNull(if (single) null else "共 ${formatCountExact(count)} 张", bytes?.let(::formatBytes)).joinToString("，")
+
 /** 兼容秒与毫秒 */
 fun normalizeEpochMillis(time: Long): Long = if (time in 1 until 1_000_000_000_000L) time * 1000 else time
 

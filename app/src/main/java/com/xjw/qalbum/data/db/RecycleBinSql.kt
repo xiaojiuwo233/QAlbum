@@ -39,6 +39,13 @@ object RecycleBinSql {
         listOf(groupId),
     )
 
+    /** [imageIds] 所在各组的数量与合计大小；`+state` 让它按组查找 */
+    fun trashTotal(imageIds: List<Long>): SupportSQLiteQuery = query(
+        """SELECT COUNT(DISTINCT group_id) AS count, COALESCE(SUM(size), 0) AS bytes FROM quarantine WHERE +state = 'ready' AND group_id IN
+            (SELECT group_id FROM quarantine WHERE image_id IN (${imageIds.joinToString(",")}))""",
+        emptyList(),
+    )
+
     // ---- 压缩前的原图 ----
 
     fun backupIndex(sort: SourceSort): SupportSQLiteQuery = gridQuery(
@@ -51,6 +58,12 @@ object RecycleBinSql {
             "b.original_size AS b_size, b.original_width AS b_width, b.original_height AS b_height " +
             "FROM original_backups b JOIN images i ON i.id = b.image_id " +
             "WHERE b.image_id IN (${imageIds.joinToString(",")}) AND b.backup_path IS NOT NULL",
+        emptyList(),
+    )
+
+    fun backupTotal(imageIds: List<Long>): SupportSQLiteQuery = query(
+        "SELECT COUNT(*) AS count, COALESCE(SUM(original_size), 0) AS bytes FROM original_backups " +
+            "WHERE +state = 'ready' AND backup_path IS NOT NULL AND image_id IN (${imageIds.joinToString(",")})",
         emptyList(),
     )
 }

@@ -412,7 +412,13 @@ fun rememberFullSheetState(): SheetState = rememberBottomSheetState(
     enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
 )
 
-/** 确认对话框，危险操作的确认按钮用错误色 */
+/** 确认框里要处理的数量，还没算出来时先占住一行 */
+@Composable
+fun AmountLine(amount: String) {
+    Text(amount.ifEmpty { " " }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+}
+
+/** 确认对话框，危险操作的确认按钮用错误色。[amount] 是要处理的数量，突出显示在说明上方 */
 @Composable
 fun ConfirmDialog(
     title: String,
@@ -423,12 +429,18 @@ fun ConfirmDialog(
     icon: ImageVector? = null,
     destructive: Boolean = false,
     dismissLabel: String = "取消",
+    amount: String? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = icon?.let { { Icon(it, contentDescription = null) } },
         title = { Text(title) },
-        text = { Text(text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                amount?.let { AmountLine(it) }
+                Text(text)
+            }
+        },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(confirmLabel, color = if (destructive) MaterialTheme.colorScheme.error else Color.Unspecified)

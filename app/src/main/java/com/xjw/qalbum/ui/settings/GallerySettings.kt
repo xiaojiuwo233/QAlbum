@@ -68,7 +68,7 @@ fun GallerySettingsScreen(
                     position = position,
                     icon = Icons.Outlined.UnfoldMore,
                     title = "快速滚动条",
-                    subtitle = "滚动时显示，拖动可快速定位",
+                    subtitle = "拖动可快速定位，向左移开可放慢",
                     checked = fastScroll,
                     onCheckedChange = viewModel::setFastScrollEnabled,
                 )

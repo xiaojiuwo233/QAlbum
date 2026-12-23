@@ -164,6 +164,14 @@ class RecycleBinViewModel(
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 
+    /** 所选图片的合计大小，全选时直接用统计的结果 */
+    suspend fun bytesOf(imageIds: Collection<Long>): Long {
+        val originals = _content.value == BinContent.ORIGINALS
+        val all = (if (originals) originalStats else deletedStats).value
+        if (imageIds.size == all.count) return all.bytes
+        return imageIds.chunked(SQL_CHUNK).sumOf { dao.total(if (originals) RecycleBinSql.backupTotal(it) else RecycleBinSql.trashTotal(it)).bytes }
+    }
+
     internal fun preview(photo: GalleryTimelineItem.Photo): PreviewSnapshot? = grid.preview(photo)
 
     /** 回收站里的图显示移入时生成的缩略图；原图备份显示压缩后的图片，它已不在原位置时才读备份 */

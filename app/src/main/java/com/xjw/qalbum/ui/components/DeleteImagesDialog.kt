@@ -32,7 +32,7 @@ import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.service.cleanup.PictureDeleteFacts
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.QuarantineManager
-import com.xjw.qalbum.ui.common.formatBytes
+import com.xjw.qalbum.ui.common.amountText
 import org.koin.compose.koinInject
 
 /**
@@ -64,14 +64,12 @@ fun DeleteImagesDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-        title = { Text(if (count == 1) "删除这张$noun？" else "删除 $count 张$noun？") },
+        title = { Text(if (count == 1) "删除这张$noun？" else "删除所选$noun？") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AmountLine(amountText(current?.removable(options) ?: count, current?.bytes(options), single = count == 1))
                 Text(
-                    buildString {
-                        if (current != null) append(formatBytes(current.bytes(options))).append(" · ")
-                        append(if (includeArchived) "可从回收站恢复，恢复后仍为归档" else "可从回收站恢复")
-                    },
+                    if (includeArchived) "可从回收站恢复，恢复后仍为归档" else "可从回收站恢复",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

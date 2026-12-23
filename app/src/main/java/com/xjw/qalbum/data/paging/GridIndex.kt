@@ -14,7 +14,10 @@ import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** 网格的有序清单：按显示顺序排好的 id 与各分组的张数。每次刷新只查一遍，翻页、分组标题、快速滚动与全选都从这里取 */
+/**
+ * 网格的有序清单：按显示顺序排好的 id 与各分组的张数。每次刷新只查一遍，翻页、分组标题、快速滚动与全选都从这里取。
+ * 网格里每组图片前面有一个标题，标题也占一个位置
+ */
 class GridIndex(
     val ids: LongArray,
     /** 分组键与张数，按显示顺序 */
@@ -22,11 +25,24 @@ class GridIndex(
 ) {
     private val groups = counts.keys.toLongArray()
 
-    /** 各分组的起点，最后多一个总数 */
+    /** 各分组的第一张在 [ids] 里的位置，最后多一个总数 */
     private val starts = counts.values.runningFold(0, Int::plus).toIntArray()
 
-    /** 第 [position] 张所在的分组 */
-    fun groupAt(position: Int): Long = groups[starts.binarySearch(position).let { if (it < 0) -it - 2 else it }]
+    /** 各分组的标题在网格里的位置 */
+    private val headers = IntArray(groups.size) { starts[it] + it }
+
+    /** 网格的项数，包括标题 */
+    val size: Int get() = ids.size + groups.size
+
+    /** 网格第 [position] 项是哪个分组的标题，是图片时为 null */
+    fun headerAt(position: Int): Long? = groups.getOrNull(headers.binarySearch(position))
+
+    /** 网格第 [position] 项的图片，标题对应这组的第一张 */
+    fun idAt(position: Int): Long {
+        val header = headers.binarySearch(position)
+        // 找不到时返回 -(前面的标题数) - 1
+        return ids[if (header >= 0) starts[header] else position + header + 1]
+    }
 
     /** 一个分组的全部 id，在清单里是连着的 */
     fun idsIn(group: Long): List<Long> {
@@ -102,7 +118,7 @@ internal class GridPagingSource<T : Any>(
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, T> {
         val index = loaded ?: index().also { loaded = it }
-        val size = index.ids.size
+        val size = index.size
         val key = params.key ?: 0
         val from: Int
         val until: Int

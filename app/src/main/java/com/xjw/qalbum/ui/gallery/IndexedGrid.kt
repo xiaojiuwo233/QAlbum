@@ -3,7 +3,6 @@ package com.xjw.qalbum.ui.gallery
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
-import androidx.paging.insertSeparators
 import androidx.sqlite.db.SupportSQLiteQuery
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.entity.ImageEntity
@@ -38,8 +37,8 @@ sealed class GalleryTimelineItem {
     /** 分组标题，[group] 是分组键 */
     data class Header(val group: Long, val label: String) : GalleryTimelineItem()
 
-    /** [tag] 由页面附带，网格不读取；[group] 是所在的分组，由 [IndexedGrid] 填上 */
-    data class Photo(val image: ImageEntity, val tag: Any? = null, val group: Long = 0) : GalleryTimelineItem()
+    /** [tag] 由页面附带，网格不读取 */
+    data class Photo(val image: ImageEntity, val tag: Any? = null) : GalleryTimelineItem()
 }
 
 /**
@@ -73,7 +72,7 @@ internal class IndexedGrid(
         shown.value = null
         val listing = Mutex()
         var index: GridIndex? = null
-        var source: GridPagingSource<Photo>? = null
+        var source: GridPagingSource<GalleryTimelineItem>? = null
         launch {
             db.invalidationTracker.createFlow(*tables, emitInitialState = false).conflate().collect {
                 gate.awaitOpen()
@@ -89,7 +88,7 @@ internal class IndexedGrid(
             // 开启占位，快速滚动条可以拖到任意位置；跳得远时直接在目标位置重新加载
             PagingConfig(pageSize = 60, prefetchDistance = 180, initialLoadSize = 180, enablePlaceholders = true, jumpThreshold = 600),
         ) {
-            GridPagingSource(
+            GridPagingSource<GalleryTimelineItem>(
                 index = {
                     listing.withLock {
                         index ?: db.gridIndex(query) { groupOf(it, sort) }.also {
@@ -99,12 +98,17 @@ internal class IndexedGrid(
                     }
                 },
                 page = { index, positions ->
-                    val found = rows(positions.map { index.ids[it] })
-                    // 分组只看清单里的位置：批量操作期间清单不变，内容却可能已经变了
-                    positions.mapNotNull { found[index.ids[it]]?.copy(group = index.groupAt(it)) }
+                    val found = rows(positions.map(index::idAt).distinct())
+                    // 标题只看清单里的位置：批量操作期间清单不变，内容却可能已经变了
+                    positions.mapNotNull { at ->
+                        val photo = found[index.idAt(at)]
+                        val group = index.headerAt(at) ?: return@mapNotNull photo
+                        val title = groupTitle(if (sort.byDate) dayLabel(group) else sizes.labelOf(group), index.counts.getValue(group))
+                        Header(group, title + (if (sort.byDate) photo?.let(note)?.let { "· $it" } else null).orEmpty())
+                    }
                 },
             ).also { source = it }
-        }.flow.collect { send(it.withHeaders(sort, note)) }
+        }.flow.collect { send(it) }
     }
 
     /** 点开 [photo] 时的看图清单，这张刚好已移走时为 null */
@@ -120,15 +124,6 @@ internal class IndexedGrid(
     /** 分组键与范围 */
     private fun groupOf(value: Long, sort: SourceSort): Pair<Long, TimelineSection> =
         if (sort.byDate) dayGroup(value) else sizes.bucketOf(value).let { it to sizes.sectionOf(it) }
-
-    /** 每个分组前插入标题 */
-    private fun PagingData<Photo>.withHeaders(sort: SourceSort, note: (Photo) -> String?): PagingData<GalleryTimelineItem> =
-        insertSeparators { before: Photo?, after: Photo? ->
-            if (after == null || before?.group == after.group) return@insertSeparators null
-            val name = if (sort.byDate) dayLabel(after.group) else sizes.labelOf(after.group)
-            val count = shown.value?.index?.counts?.get(after.group)?.let { "（$it）" }.orEmpty()
-            Header(after.group, name + count + (if (sort.byDate) note(after)?.let { "· $it" } else null).orEmpty())
-        }
 
     private companion object {
         const val SETTLE_MS = 300L

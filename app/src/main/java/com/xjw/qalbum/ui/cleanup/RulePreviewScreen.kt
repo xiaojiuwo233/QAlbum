@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +68,7 @@ import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.cleanup.rules.RuleAction
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.ui.common.SelectedIdsSaver
+import com.xjw.qalbum.ui.common.amountText
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
@@ -86,6 +88,7 @@ import com.xjw.qalbum.ui.components.ShapeIcon
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.TopBarCrossfade
+import com.xjw.qalbum.ui.components.rememberEmpty
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -100,6 +103,7 @@ fun RulePreviewScreen(
 ) {
     val rule = viewModel.rule
     val items = viewModel.photos.collectAsLazyPagingItems()
+    val empty by items.rememberEmpty()
     val option by viewModel.option.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val columns by viewModel.columns.collectAsState()
@@ -205,7 +209,7 @@ fun RulePreviewScreen(
                                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
                             )
                         }
-                        if (items.itemCount == 0 && items.loadState.refresh is LoadState.NotLoading) {
+                        if (empty) {
                             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().height(320.dp)) {
                                     EmptyState(
@@ -242,8 +246,10 @@ fun RulePreviewScreen(
     }
 
     if (confirmTrash && selected.isNotEmpty()) {
+        val bytes by produceState<Long?>(null, selected) { value = viewModel.bytesOf(selected) }
         TrashConfirm(
             count = selected.size,
+            bytes = bytes,
             note = rule.trashNote,
             onDismiss = { confirmTrash = false },
             onConfirm = {
@@ -276,6 +282,7 @@ fun RulePreviewScreen(
                 pendingTrash?.let { target ->
                     TrashConfirm(
                         count = 1,
+                        bytes = if (rule.scope == RuleScope.PICTURE) target.variantBytes else target.size,
                         note = rule.trashNote,
                         onDismiss = { pendingTrash = null },
                         onConfirm = {
@@ -290,10 +297,11 @@ fun RulePreviewScreen(
 }
 
 @Composable
-private fun TrashConfirm(count: Int, note: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun TrashConfirm(count: Int, bytes: Long?, note: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     ConfirmDialog(
         icon = Icons.Outlined.Delete,
-        title = if (count == 1) "移入回收站？" else "移入回收站 ${formatCountExact(count)} 张？",
+        title = "移入回收站？",
+        amount = amountText(count, bytes, single = count == 1),
         text = "${note}到期前可在回收站恢复。",
         confirmLabel = "移入回收站",
         onDismiss = onDismiss,
