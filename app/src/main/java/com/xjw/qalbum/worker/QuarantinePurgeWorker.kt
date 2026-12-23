@@ -13,13 +13,7 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import timber.log.Timber
 
-/**
- * 回收站过期清理 Worker
- *
- * 每日一次（App 启动时 enqueueUniquePeriodicWork）把 expires_at 已到期的回收站记录逐页
- * 真正删除（[QuarantineManager.purgeExpired]），兑现 UI 承诺的「N 天后自动删除」——
- * 否则批量清理产生的数 GB 隔离文件会在专属目录只增不减。到期粒度是天级，无需更密调度。
- */
+/** 每天清理回收站里到期的图片与原图备份 */
 class QuarantinePurgeWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -48,7 +42,6 @@ class QuarantinePurgeWorker(
     companion object {
         const val NAME_UNIQUE = "qalbum_quarantine_purge"
 
-        /** 调度周期（小时）：每日一次 */
         const val INTERVAL_HOURS = 24L
     }
 }

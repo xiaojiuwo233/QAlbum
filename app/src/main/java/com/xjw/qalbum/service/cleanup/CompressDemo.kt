@@ -8,12 +8,12 @@ import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 设置页的压缩质量演示：内置一张照片（金边中央市场，Mx. Granger 摄，CC0，来自 Wikimedia Commons），
- * 按所选质量用与实际压缩相同的编码压一次，显示前后对比与大小。结果按质量缓存。
+ * 设置页的压缩质量演示：内置照片（金边中央市场，Mx. Granger 摄，CC0，来自 Wikimedia Commons）按所选质量压缩一次，
+ * 编码方式与实际压缩相同
  */
 class CompressDemo(private val context: Context) {
 
-    /** [original] / [compressed] 是 JPEG 数据，[width] / [height] 为两者共同的尺寸 */
+    /** [original]、[compressed] 是 JPEG 数据，尺寸相同 */
     class Result(val quality: Int, val original: ByteArray, val compressed: ByteArray, val width: Int, val height: Int)
 
     private val cache = ConcurrentHashMap<Int, Result>()

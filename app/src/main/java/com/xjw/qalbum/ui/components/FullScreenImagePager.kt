@@ -35,17 +35,12 @@ import com.xjw.qalbum.ui.detail.PhotoDetailsSheet
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 
 /**
- * 全屏图片预览：左右滑动切换、双指 / 双击缩放（见 [ZoomableImage]），单击显隐浮层。
- * 竖向手势见 [ViewerState]，与图库看图页一致。
- * 顶部「关闭 + 时间 + 详情 + 保存 + 分享」；底部操作由调用方经 [bottomBar] 提供，
- * 放在胶囊形浮动操作栏里（清理规则页：归档 / 压缩 / 移入回收站；聊天来源：归档 / 压缩 / 删除等）。
+ * 全屏预览，手势与图库的看图页相同（见 [ViewerState]）。
  *
- * 「详情」复用 [PhotoDetailsSheet]，从底部滑入；点详情卡以外任意处关闭。
- * [images] 是预览时的快照（调用方负责取已加载的有限集合；删除后传入新列表即可）。
- * 提供 [variantsOf] 时（合并显示），底部出现版本条，可切换显示同一张图的其他版本；[refreshKey] 变化时重新取版本
- * （例如归档状态变了）。[bottomBar] 拿到的是正在显示的那个版本。
- * [onShare] / [onSave] 为 null 时不显示分享 / 保存；[modelOf] 给出每张图读哪个文件（回收站里的图读回收站的文件），
- * [detailsHeader] 显示在详情卡的文件信息之前。
+ * - [images] 是打开时的快照，删除后传入新列表；
+ * - [variantsOf] 给出同一张图的其他版本，[refreshKey] 变化时重新获取；[bottomBar] 收到的是正在显示的版本；
+ * - [modelOf] 给出每张图读取的文件，[detailsHeader] 显示在详情最前面；
+ * - [onShare]、[onSave] 为 null 时不显示对应按钮。
  */
 @Composable
 internal fun FullScreenImagePager(
@@ -71,7 +66,7 @@ internal fun FullScreenImagePager(
     var showSaveSheet by remember { mutableStateOf(false) }
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val latestOnClose by rememberUpdatedState(onClose)
-    // 合并显示：各页的全部版本，以及每页正在显示的版本（页图片 id → 版本 id）
+    // 各页的全部版本，以及正在显示的版本
     var variantCache by remember { mutableStateOf(mapOf<Long, List<ImageEntity>>()) }
     var shownVersions by remember { mutableStateOf(mapOf<Long, Long>()) }
     fun shownOn(pageImage: ImageEntity): ImageEntity {
@@ -143,7 +138,6 @@ internal fun FullScreenImagePager(
                 }
             }
 
-            // 「查看详情」：复用图库详情卡（文件信息 + QQ 来源），从底部滑入
             if (viewer.detailsVisible) {
                 Box(
                     modifier = Modifier

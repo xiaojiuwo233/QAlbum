@@ -35,19 +35,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 
 /**
- * 全局转场动画 —— Material Motion 模式 + M3 Expressive 手感
- *
- * - 一级 Tab 之间：Fade Through（旧页先淡出，新页延迟淡入 + 轻微放大），切换不带方向感。
- * - 进出二级页：Shared Axis X（横向位移 1/6 屏宽 + 淡入淡出），位移用 [MaterialTheme.motionScheme]
- *   的 spring 规格，带 Expressive 回弹。
- * - 容器变换：[sharedContainer]（边界 morph + 内容各自淡入淡出，用于入口→整页）、
- *   [sharedImage]（同一元素 morph，用于缩略图↔全屏图）。
- *
- * 位移/缩放（spatial）用带回弹的 spring，透明度（effects）用无回弹规格 —— 由调用方从
- * `MaterialTheme.motionScheme` 取好 spec 传入，避免在非 @Composable 的转场 lambda 里读主题。
+ * 页面转场。一级页面之间淡入淡出，进出二级页横向平移，入口展开成整页用 [sharedContainer]，缩略图放大用 [sharedImage]。
+ * 规格由调用方从 `MaterialTheme.motionScheme` 取好传入，转场的 lambda 里不能读主题
  */
 
-// ---- Fade Through（一级 Tab）----
+// ---- 一级页面 ----
 private const val FadeInDuration = 220
 private const val FadeOutDuration = 90
 
@@ -61,15 +53,14 @@ fun fadeThroughEnter(): EnterTransition =
 fun fadeThroughExit(): ExitTransition =
     fadeOut(tween(FadeOutDuration, easing = FastOutLinearInEasing))
 
-// ---- 图片详情：缩放淡入淡出（看图专用，取代横向滑入；下滑退出由页面内 drag-dismiss 处理）----
+// ---- 看图页 ----
 fun imageDetailEnter(fadeSpec: FiniteAnimationSpec<Float>, scaleSpec: FiniteAnimationSpec<Float>): EnterTransition =
     fadeIn(fadeSpec) + scaleIn(initialScale = 0.96f, animationSpec = scaleSpec)
 
 fun imageDetailExit(fadeSpec: FiniteAnimationSpec<Float>, scaleSpec: FiniteAnimationSpec<Float>): ExitTransition =
     fadeOut(fadeSpec) + scaleOut(targetScale = 0.96f, animationSpec = scaleSpec)
 
-// ---- Shared Axis X（进出二级页）----
-// 仅位移屏宽的 1/6，配合 fade —— 符合 Material Shared Axis 规格（位移不喧宾夺主）
+// ---- 二级页：只移动屏宽的 1/6，配合淡入淡出 ----
 private fun axisOffset(fullWidth: Int): Int = fullWidth / 6
 
 fun sharedAxisXEnter(slideSpec: FiniteAnimationSpec<IntOffset>, fadeSpec: FiniteAnimationSpec<Float>): EnterTransition =
@@ -84,12 +75,9 @@ fun sharedAxisXPopEnter(slideSpec: FiniteAnimationSpec<IntOffset>, fadeSpec: Fin
 fun sharedAxisXPopExit(slideSpec: FiniteAnimationSpec<IntOffset>, fadeSpec: FiniteAnimationSpec<Float>): ExitTransition =
     slideOutHorizontally(slideSpec) { axisOffset(it) } + fadeOut(fadeSpec)
 
-// ---- 按压缩放（列表项 / 卡片点击反馈）----
+// ---- 按压反馈 ----
 
-/**
- * 按住时轻微缩小、松开回弹。用 Expressive 的 fast spatial spring，回弹自然。
- * 配合 [androidx.compose.foundation.clickable] 等使用的 [interactionSource]。
- */
+/** 按住时略微缩小，松开回弹；与点击用同一个 [interactionSource] */
 @Composable
 fun Modifier.pressScale(interactionSource: InteractionSource): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
@@ -104,12 +92,9 @@ fun Modifier.pressScale(interactionSource: InteractionSource): Modifier {
     }
 }
 
-// ---- Container Transform 共享元素 ----
+// ---- 共享元素 ----
 
-/**
- * 容器变换：容器边界在两个页面间 morph，内容各自淡入淡出（入口"长大"成整页）。
- * 用于设置入口、搜索/归档入口、清理 SummaryCard → 子页。scope 为空（如 preview）时退化为无动画。
- */
+/** 容器变换：入口展开成整页，两边内容各自淡入淡出。没有 scope 时不做动画 */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedContainer(
@@ -129,10 +114,8 @@ fun Modifier.sharedContainer(
 }
 
 /**
- * 共享元素：同一元素在两个页面间 morph（缩略图 ↔ 全屏图）。
- * scope 为空时退化为无动画。转场中只画目标页那一份（打开时是大图，返回时是格子的小图），
- * 两边的边界都要是图片本身（大图按宽高比放、格子是正方形），内容按 Crop 填满。
- * 边界用不回弹的弹簧：落回格子时不会冲出格子、盖到旁边的图上。
+ * 共享元素：缩略图与大图之间变形。只画目标页那一份，按 Crop 填满；边界用不回弹的弹簧，落回格子时不会盖到旁边的图。
+ * 没有 scope 时不做动画
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -155,11 +138,9 @@ fun Modifier.sharedImage(
 }
 
 /**
- * 看图的共享元素转场期间（[active]），把这一块（顶栏、底栏、看图页的操作栏）画到共享元素上面：
- * 飞回格子的图从栏下面钻过去，不会一路盖在栏上、落定后再跳到栏下面。
- * 画在共享元素层时页面的淡入淡出管不到它，所以给了 [animatedScope] 时自己跟着页面淡入淡出 ——
- * 只在页面转场进行中（看 NavHost 那一层）：预测性返回拖到一半又取消后，页面自己的进出场状态会停在
- * PostExit→Visible 不动（[active] 也会一直为真），之后还跟着它的话，新显示出来的栏一直是透明的。
+ * 转场期间（[active]）把顶栏、底栏画在共享元素上面，飞回的图从栏下面经过。
+ * 共享元素层不受页面淡入淡出影响，所以由 [animatedScope] 控制；只在 NavHost 的转场进行中跟随：
+ * 预测性返回取消后，页面自己的状态会一直停在转场中，跟着它栏会一直透明
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable

@@ -126,18 +126,10 @@ import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 
-/** 看图快照：打开时固定一份已加载列表，删除后从中移除并停在相邻图片 */
+/** 看图快照，删除后从中移除 */
 private data class SourcePreview(val images: List<ImageEntity>, val start: Int)
 
-/**
- * 来源浏览页：
- * - 内容切换：图片 / QQ 缩略图，各自显示数量与占用；
- * - 会话：顶部成员筛选条（群名片 / 昵称、数量、占用空间），可展开全部成员并搜索；
- * - 发送人：按会话筛选；全部来源：不再细分；
- * - 排序：日期 / 大小 × 升序 / 降序，网格带分组标题；
- * - 长按进入多选（可拖动连续勾选），浮动工具栏归档 / 保存 / 删除；右上角菜单可把这里（或当前筛选）的图片整体归档或清理；
- * - 看图页可归档、删除，上滑查看详情。
- */
+/** 来源浏览页：一个会话、一个发送人或全部来源的图片，可以再按成员或会话筛选，并整体归档或清理 */
 @Composable
 fun QqSourceBrowseScreen(
     target: SourceBrowseTarget,
@@ -182,14 +174,14 @@ fun QqSourceBrowseScreen(
     val compressor = koinInject<OriginalCompressor>()
     val selectionMode = selectedIds.isNotEmpty()
     val clearSelection = { selectedIds = emptySet() }
-    // 只删缩略图时默认不连带原图 / 预览图；删图片时默认整组处理
+    // 只删缩略图时默认不连带其他版本
     val deleteDefaults = PictureDeleteOptions(linkedVersions = content != QqContent.THUMBNAILS)
 
     BackHandler(enabled = selectionMode) { clearSelection() }
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
         viewModel.consumeMessage()
-        // 在页面作用域里显示：清空消息会重启本副作用，直接 show 会被立刻取消
+        // 清空消息会重启这个副作用，所以在页面范围里显示
         scope.launch { snackbar.showSnackbar(text) }
     }
     LaunchedEffect(repositoryMessage) {
@@ -197,9 +189,9 @@ fun QqSourceBrowseScreen(
         viewModel.acknowledgeRepositoryMessage()
         scope.launch { snackbar.showSnackbar(text) }
     }
-    // 换内容或筛选后旧的选择不再对应当前网格
+    // 换内容或筛选后清空选择
     LaunchedEffect(content, filter?.id) { clearSelection() }
-    // 看图时压缩了：快照里换成新的大小与压缩状态
+    // 看图时压缩后，更新快照里的大小与压缩状态
     LaunchedEffect(compressor) {
         compressor.changes.collect { ids ->
             val current = preview ?: return@collect
@@ -207,7 +199,7 @@ fun QqSourceBrowseScreen(
             preview = preview?.copy(images = refreshed)
         }
     }
-    // 换筛选 / 内容 / 排序 / 合并方式后回到顶部（网格带占位、知道总数，不回顶会停在新列表的中间）；旋转屏幕不算
+    // 换条件后回到顶部，旋转屏幕不算
     val browseKey = "${filter?.id}/$content/$sort/$stacked"
     var shownKey by rememberSaveable { mutableStateOf(browseKey) }
     LaunchedEffect(browseKey) {
@@ -232,7 +224,7 @@ fun QqSourceBrowseScreen(
 
     val topBarEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val topBarExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    // 顶栏固定：进入多选时高度不变，网格不跳，长按后拖动连选的位置才对得上
+    // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
         topBar = {
             AnimatedContent(
@@ -496,7 +488,7 @@ fun QqSourceBrowseScreen(
 
     preview?.let { current ->
         var confirmDeleteFor by remember { mutableStateOf<ImageEntity?>(null) }
-        // 归档状态变了要重新取版本条（显示的可能是同一张图的其他版本）
+        // 归档状态变化后重新获取版本
         var revision by remember { mutableIntStateOf(0) }
         FullScreenImagePager(
             images = current.images,
@@ -530,7 +522,7 @@ fun QqSourceBrowseScreen(
                                         state.copy(images = state.images.map { if (it.id == image.id) it.copy(isArchived = next) else it })
                                     }
                                 } else {
-                                    // 归档后不在这里显示：像删除那样移出预览
+                                    // 归档后不在这里显示的，从预览移除
                                     Toast.makeText(context, archivedText(1, visible = false), Toast.LENGTH_SHORT).show()
                                     preview = preview?.withoutImage(image)
                                     items.refresh()
@@ -576,10 +568,10 @@ fun QqSourceBrowseScreen(
     deleteProgress?.let { PurgeProgressDialog(it) }
 }
 
-/** 从看图快照移除一张：保持当前位置，即显示下一张（删的是末张则后退一张），删空后关闭 */
+/** 从看图快照移除一张并停在相邻的一张，没有了就关闭 */
 private fun SourcePreview.withoutPage(id: Long): SourcePreview? = removeAt(images.indexOfFirst { it.id == id })
 
-/** 删的可能是这一页显示的其他版本：按图片家族找到它所在的页 */
+/** 删的可能是这一页显示的其他版本，按家族找到所在的页 */
 private fun SourcePreview.withoutImage(image: ImageEntity): SourcePreview? = removeAt(
     images.indexOfFirst { it.id == image.id || (image.variantGroup != null && it.variantGroup == image.variantGroup) },
 )
@@ -591,7 +583,7 @@ private fun SourcePreview.removeAt(index: Int): SourcePreview? {
     return SourcePreview(remaining, index.coerceAtMost(remaining.lastIndex))
 }
 
-/** 图片 / 缩略图切换（连接式按钮组），各自带数量与占用 */
+/** 图片与缩略图切换 */
 @Composable
 private fun ContentToggle(
     facet: QqSourceFacet,
@@ -628,7 +620,7 @@ private fun ContentToggle(
     }
 }
 
-/** 网格顶部的筛选条：「全部」+ 占用最多的若干个，末尾「全部成员」打开完整列表 */
+/** 筛选条：全部、占用最多的几个，以及完整列表 */
 @Composable
 private fun FilterChipsRow(
     noun: String,
@@ -694,7 +686,7 @@ private fun FilterChipsRow(
     }
 }
 
-/** 完整的二级筛选列表：可搜索；每项显示数量与占用空间，并可直接跳到该成员 / 会话的全部图片 */
+/** 完整的筛选列表，可以搜索，也可跳到对应的来源 */
 @Composable
 private fun FilterSheet(
     noun: String,
@@ -785,11 +777,8 @@ private fun FilterSheet(
     }
 }
 
-/**
- * 按范围整体移入回收站的确认：选择清理图片 / 缩略图，是否包含共用图片、是否连带同一张图的其他缓存版本。
- * 数字直接查库得出；逐个文件的核对放到后台执行时，不在弹窗里等待。
- */
-/** 按范围整体归档的确认：共用的图片照样归档，同一张图的其他版本一起；[auto] 以后的新图也自动归档 */
+/** 整体移入回收站的确认，数字直接查库，文件在执行时再核对 */
+/** 整体归档的确认；[auto] 为真时以后的新图也自动归档 */
 @Composable
 private fun ScopeArchiveDialog(
     counts: QqArchiveCounts?,
@@ -932,7 +921,7 @@ private fun ScopeTrashDialog(
     )
 }
 
-/** 按范围清理的时间筛选（按文件时间，与网格的日期分组一致）：几个月前 → 标签 */
+/** 按文件时间筛选：几个月前与显示的文字 */
 private val TRASH_AGE_OPTIONS = listOf(0 to "全部", 1 to "1 个月前", 3 to "3 个月前", 6 to "半年前", 12 to "1 年前")
 
 @Composable

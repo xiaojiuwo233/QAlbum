@@ -8,7 +8,7 @@ import com.xjw.qalbum.imageRow
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 网格格子改读的同一张图的小版本 */
+/** 格子可以改读的更小版本 */
 class SmallerVersionsTest {
     private val paths = familyPaths("0".repeat(32))
     private val img = paths[0]

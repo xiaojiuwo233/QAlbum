@@ -80,10 +80,7 @@ import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
-/**
- * 视频：QQ 聊天里的视频与收到的视频文件。网格同图库（日期 / 大小分组、长按拖动多选、点标题选整组、捏合改列数），
- * 格子上显示时长；点开全屏播放，可保存到相册或删除。删除是永久删除。
- */
+/** 视频页，网格与多选同图库。删除是永久删除 */
 @Composable
 fun VideoScreen(
     contentPadding: PaddingValues,
@@ -115,12 +112,12 @@ fun VideoScreen(
     val selectAll: () -> Unit = { scope.launch { selected = viewModel.allIds() } }
 
     BackHandler(enabled = selecting) { clearSelection() }
-    // 筛选条、扫描进度出现在最上面时：还在顶部附近就滚回顶部（列表默认停在原来的第一项，新加的项会藏在上面）
+    // 顶部多出筛选条或进度时，还在顶部附近就滚回顶部，否则会被藏住
     val showFilters = stats.size > 1
     LaunchedEffect(showFilters, scanning) {
         if (gridState.firstVisibleItemIndex <= 2) gridState.scrollToItem(0)
     }
-    // 换排序或筛选后回到顶部（旋转屏幕不算）
+    // 换排序或筛选后回到顶部，旋转屏幕不算
     val order = "${sort.name}/${filter.name}"
     var shownOrder by rememberSaveable { mutableStateOf(order) }
     LaunchedEffect(order) {
@@ -194,7 +191,7 @@ fun VideoScreen(
                 directory = directory,
                 fastScroll = fastScroll,
                 tileModel = viewModel::tileModel,
-                // 时长放右上角：按大小排时右下角是大小
+                // 右下角按大小排序时显示大小
                 tileOverlay = { photo -> DurationBadge((photo.tag as? VideoEntity)?.durationMs ?: 0, Modifier.align(Alignment.TopEnd)) },
                 contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 96.dp),
                 leadingContent = {
@@ -203,7 +200,6 @@ fun VideoScreen(
                             WavyProgress(fraction = null, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                         }
                     }
-                    // 两种来源都有时才需要筛选
                     if (showFilters) {
                         item(key = "filters", span = { GridItemSpan(maxLineSpan) }, contentType = "filters") {
                             Row(
@@ -290,10 +286,9 @@ fun VideoScreen(
             },
         )
     }
-    // 进度对话框与结果提示由 CleanupScreen 根部统一显示
 }
 
-/** 右上角菜单：要不要包含收到的文件（QQfile_recv 里多是手动下载的群文件），默认不包含 */
+/** 是否包含收到的文件，默认不包含 */
 @Composable
 private fun VideoMenu(includeFiles: Boolean, onIncludeFiles: (Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -319,7 +314,7 @@ private fun VideoMenu(includeFiles: Boolean, onIncludeFiles: (Boolean) -> Unit) 
     }
 }
 
-/** 格子右上角：播放图标 + 时长（还没读出时长时只有图标） */
+/** 播放图标与时长 */
 @Composable
 private fun DurationBadge(durationMs: Long, modifier: Modifier = Modifier) {
     Row(
@@ -338,7 +333,7 @@ private fun DurationBadge(durationMs: Long, modifier: Modifier = Modifier) {
     }
 }
 
-/** 从看视频的快照移除一个并停在下一个（删的是末个则后退），删空后关闭 */
+/** 从快照移除一个并停在相邻的一个，没有了就关闭 */
 private fun Pair<List<VideoEntity>, Int>.without(id: Long): Pair<List<VideoEntity>, Int>? {
     val index = first.indexOfFirst { it.id == id }
     if (index < 0) return this

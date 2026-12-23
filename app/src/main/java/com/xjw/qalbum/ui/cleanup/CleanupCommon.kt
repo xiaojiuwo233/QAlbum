@@ -3,7 +3,7 @@ package com.xjw.qalbum.ui.cleanup
 import android.content.Intent
 import com.xjw.qalbum.service.cleanup.ExternalViewTarget
 
-/** 分享选择器：把缓存好的临时文件（带后缀）以 content Uri 发送给其它 App */
+/** 把临时文件分享给其他应用 */
 internal fun shareChooser(target: ExternalViewTarget): Intent =
     Intent.createChooser(
         Intent(Intent.ACTION_SEND).apply {

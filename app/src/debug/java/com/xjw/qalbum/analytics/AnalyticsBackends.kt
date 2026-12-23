@@ -3,7 +3,7 @@ package com.xjw.qalbum.analytics
 import android.content.Context
 import timber.log.Timber
 
-/** debug：不接 Firebase，要上传的内容只写进日志（logcat 标签 Analytics），方便核对 */
+/** debug 不接 Firebase，只把内容写进日志，方便核对 */
 @Suppress("UNUSED_PARAMETER")
 fun createAnalyticsBackend(context: Context): AnalyticsBackend = LogBackend
 

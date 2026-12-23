@@ -44,18 +44,17 @@ import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
 
-    // 设置仓库通过 Koin 注入，避免 Compose 端重复注入
     private val settings: SettingsRepository by inject()
     private val tasks: BackgroundTasks by inject()
     private val tileSources: ImageTileSources by inject()
     private val imageAccess: FdFastPath by inject()
     private val demo: DemoMode by inject()
 
-    // 结果不用处理：拒绝时任务照常在后台跑，只是看不到进度通知
+    // 拒绝时任务照常执行，只是没有进度通知
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // 沉浸式：让内容延伸到状态栏 / 导航栏后面，由 Compose 自行处理 padding
+        // 内容延伸到状态栏与导航栏后面
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.Transparent.value.toInt(), Color.Transparent.value.toInt()),
             navigationBarStyle = SystemBarStyle.auto(Color.Transparent.value.toInt(), Color.Transparent.value.toInt()),
@@ -63,16 +62,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            // 外观设置读到之前不画（一两帧，显示窗口背景），免得固定深色的用户先闪一下浅色
+            // 读到外观设置后再显示，避免先闪一下浅色
             val theme by settings.themeSettings.collectAsState(initial = null)
             val demoOn by demo.enabled.collectAsState()
             QAlbumTheme(theme ?: return@setContent) {
-                // 看图放大后分块解码（看图页与各处的全屏预览共用）；演示模式
                 CompositionLocalProvider(LocalImageTileSources provides tileSources, LocalDemoMode provides demoOn) {
                     Surface(modifier = Modifier.fillMaxSize()) {
                         AppNavigation()
                     }
-                    // 数据库升级进度；任何页面发起的压缩对比与清理结果提示；有新版本时的弹窗
+                    // 各页面共用的弹窗与对比页
                     DatabaseUpgradeDialog()
                     CompressionHost()
                     UpdateDialogHost()
@@ -89,10 +87,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * 固定深色 / 浅色时告诉系统（会记住）：下次启动的启动屏和窗口背景直接是对的颜色，不会先闪一下。
-     * 清单里声明了 uiMode 配置变化自己处理，切换时页面不重建（转屏也是，正在放的视频、看的大图不会退出）。
-     */
+    /** 把固定的深浅色告诉系统，下次启动的启动屏颜色才正确。清单里已声明自行处理 uiMode，切换时页面不重建 */
     @RequiresApi(Build.VERSION_CODES.S)
     private fun followThemeMode() {
         val uiMode = getSystemService(UiModeManager::class.java) ?: return
@@ -109,7 +104,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Android 13+ 发通知要授权：第一次有后台任务（扫描、读取来源、清理）时问一次，进度显示在通知栏 */
+    /** 第一次有后台任务时请求通知权限（Android 13 起） */
     private fun askNotificationPermissionOnFirstTask() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         lifecycleScope.launch {

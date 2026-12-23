@@ -25,10 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * M3 Expressive 连接式按钮组的单选行：首尾按钮外侧全圆角、相邻处小圆角，
- * 选中项填充，三项以内再加对勾（四项以上放不下对勾和文字；给了 [icon] 时显示各自的图标），按压时形变。[selected] 为 null 表示当前不匹配任何选项（如自定义配置）。
- */
+/** 单选的按钮组。三项以内选中时加对勾，更多时放不下；给了 [icon] 时显示图标。[selected] 为 null 表示没有匹配的选项 */
 @Composable
 fun <T> ConnectedChoiceRow(
     options: List<T>,
@@ -52,7 +49,7 @@ fun <T> ConnectedChoiceRow(
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
-                // 默认未选中底色是 surfaceContainer，放在同色卡片里会「消失」，统一提高一级
+                // 默认底色与卡片相同，提高一级才看得出
                 colors = ToggleButtonDefaults.toggleButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ),
@@ -66,7 +63,7 @@ fun <T> ConnectedChoiceRow(
                     Icon(leading, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                     Spacer(Modifier.width(4.dp))
                 }
-                // 字放不下时（字号调大、选项多）缩小字号，不截掉
+                // 放不下时缩小字号
                 Text(
                     label(option),
                     maxLines = 1,

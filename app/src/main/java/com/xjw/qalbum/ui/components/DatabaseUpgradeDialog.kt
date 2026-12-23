@@ -28,10 +28,7 @@ import com.xjw.qalbum.ui.common.formatCountExact
 import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 
-/**
- * 数据库升级进度：升级期间所有页面都在等数据，这里说明在做什么、做到哪了，不能关闭；
- * 很快就完成的升级不弹窗。失败时显示原因，可以重试。
- */
+/** 数据库升级进度，期间不能关闭；很快完成的不显示。失败时显示原因，可以重试 */
 @Composable
 fun DatabaseUpgradeDialog() {
     val state by DatabaseUpgrade.state.collectAsState()
@@ -85,7 +82,7 @@ fun DatabaseUpgradeDialog() {
             if (current is DatabaseUpgrade.State.Failed) TextButton(onClick = opener::start) { Text("重试") }
         },
         dismissButton = {
-            // 关掉后图库等页面读不到数据，但「设置 → 日志」还能打开导出日志
+            // 关闭后仍可在「设置 → 日志」导出日志
             if (current is DatabaseUpgrade.State.Failed) TextButton(onClick = DatabaseUpgrade::finish) { Text("关闭") }
         },
     )

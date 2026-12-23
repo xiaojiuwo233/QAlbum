@@ -32,7 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 各条清理规则的 SQL 在真实表结构（含家族触发器）上命中哪些行、怎么算大小 */
+/** 各清理规则命中的图片与大小 */
 @RunWith(AndroidJUnit4::class)
 class CleanupRuleQueryTest {
     @get:Rule val database = TestDatabase()
@@ -251,13 +251,13 @@ class CleanupRuleQueryTest {
 
     @Test
     fun chatRulesSeeMessagesLinkedByFamilyByAnotherMd5AndByRecordedPath() = runBlocking {
-        // 看着像照片的图（不动、尺寸大）：只有聊天记录能说明它是动图、是不是只在群里出现过
+        // 看着像普通照片，只有聊天记录能说明是动图或来自群聊
         suspend fun photo(): Triple<String, String, Long> {
             val (img, raw) = family()
             insert(img, "chatimg", "active", 200_000, age = 100)
             return Triple(md5(families), raw, insert(raw, "chatraw", "active", 2 * mb, age = 100))
         }
-        // 一条 100 天前的消息：[md5] 是它的主 MD5（按家族键关联），[other] 是它另记的 MD5，[path] 是它另记的路径
+        // 一条 100 天前的消息：[md5] 是主 MD5，[other] 是另记的 MD5，[path] 是另记的路径
         suspend fun message(md5: String?, chatType: Int, picType: Int, other: String? = null, path: String? = null) {
             val id = "message-${++origins}"
             db.addOrigins(
@@ -280,14 +280,14 @@ class CleanupRuleQueryTest {
         message(md5D, chatType = 2, picType = 1000)
         db.qqSourceDao().reconcileLinks()
 
-        // 三种办法关联上的 GIF 消息都认：算动图，不算表情包，也不进原图瘦身
+        // 三种方式关联的 GIF 消息都算动图
         assertEquals(setOf(byFamily, byOtherMd5, byPath), ids(CleanupRule.Stickers, 1))
         assertEquals(setOf(byFamily, byOtherMd5, byPath), ids(CleanupRule.Stickers, 0))
         assertEquals(emptySet<Long>(), ids(CleanupRule.Stickers, 2))
         assertEquals(setOf(plain), ids(CleanupRule.SlimOriginals, 90))
         // 都只在群里出现过
         assertEquals(setOf(byFamily, byOtherMd5, byPath, plain), ids(CleanupRule.GroupOld, 3))
-        // 各自又在私聊里出现过（也分别按三种办法关联）：不再算群聊旧图
+        // 又在私聊里出现过，不再算群聊旧图
         message(md5A, chatType = 1, picType = 1000)
         message(elsewhere, chatType = 1, picType = 1000, other = md5B)
         message(null, chatType = 1, picType = 1000, path = rawC)
@@ -295,10 +295,7 @@ class CleanupRuleQueryTest {
         assertEquals(setOf(plain), ids(CleanupRule.GroupOld, 3))
     }
 
-    /**
-     * 一条聊天来源（消息），按路径关联到 [paths]（不给家族键，免得与同编号的测试图对上）；
-     * [daysAgo] 天前发的，[seenAt] 为最近一次读取时见到的时间
-     */
+    /** 一条按路径关联的来源，[daysAgo] 天前发的，[seenAt] 是最近一次读到的时间 */
     private suspend fun origin(paths: List<String>, chatType: Int, daysAgo: Int, seenAt: Long = now, picType: Int = 0, picSubType: Int = -1): String {
         val id = "origin-${++origins}"
         db.addOrigins(QqOriginEntity(id, ACCOUNT, "conversation-$chatType", "", chatType, "sender", "", "", now - daysAgo * day, md5(origins), seenAt, picType, picSubType))

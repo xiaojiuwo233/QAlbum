@@ -16,9 +16,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Root 侧只有目录枚举、lstat、O_RDONLY 和共享锁（外加用户确认后强制停止 QQ）；SQLCipher 永远在普通应用进程读取私有副本。
- */
+/** Root 进程访问 QQ 数据库：只列目录、读状态、只读打开与加共享锁，不改动任何内容。解密在应用进程里对私有副本进行 */
 internal object QqReadAccess {
     private val accountPattern = Regex("[0-9a-f]{32}")
     private val uidPattern = Regex("[0-9]+###(u_[A-Za-z0-9_-]{8,64})")
@@ -72,7 +70,7 @@ internal object QqReadAccess {
                 val state = JSONObject().put("size", stat.st_size).put("inode", stat.st_ino)
                     .put("device", stat.st_dev).put("mtime", modified).put("ctime", changed)
                 if (Build.VERSION.SDK_INT < 27) {
-                    // Android 8.0 的 stat 只有秒精度，需要内容摘要防止同秒写入造成混合副本。
+                    // Android 8.0 的修改时间只精确到秒，另用内容摘要判断同一秒内的写入
                     val digest = MessageDigest.getInstance("SHA-256")
                     val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
                     FileInputStream(fd).use { input ->
@@ -91,21 +89,17 @@ internal object QqReadAccess {
         return result.toString()
     }
 
-    // ---- 读取期间暂停 QQ 的 checkpoint（见 WalCheckpointPin） ----
+    // ---- 读取期间暂停 checkpoint（见 WalCheckpointPin） ----
 
     private val pins = ConcurrentHashMap<Int, Pair<String, WalCheckpointPin>>()
     private val nextPin = AtomicInteger(1)
     private val expiry by lazy { Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "qq-pin-expiry").apply { isDaemon = true } } }
 
-    /**
-     * QQ 在运行且 [name] 有 `-shm` 时，对它加共享锁暂停 checkpoint，返回句柄（> 0）；QQ 没在运行、没有 `-shm`
-     * 时返回 [PIN_NOT_NEEDED]；QQ 一直占着锁（正在 checkpoint）返回 [PIN_BUSY]；出错返回 [PIN_FAILED]。
-     * 句柄 10 分钟后自动释放，防止客户端没来得及释放。
-     */
+    /** 对 [name] 加共享锁并返回句柄；QQ 没在运行或没有 `-shm` 时不需要。句柄 10 分钟后自动释放 */
     fun pin(userId: Int, account: String, name: String): Int = try {
         pinChecked(userId, account, name)
     } catch (e: Exception) {
-        // 加不上锁照样能读（客户端按状态核对），只是 QQ 写得勤时容易对不上
+        // 加不上锁也能读，由应用核对副本是否一致
         PIN_FAILED
     }
 
@@ -113,7 +107,7 @@ internal object QqReadAccess {
         require(name in databases)
         val shm = source(userId, account, "$name-shm")
         if (!shm.isFile || !qqRunning()) return PIN_NOT_NEEDED
-        // 同一个文件上次没释放的先放掉（同一进程内 fcntl 锁不能重叠）
+        // 先释放同一文件上次没释放的，同一进程内的 fcntl 锁不能重叠
         pins.entries.filter { it.value.first == shm.path }.forEach { unpin(it.key) }
         val pin = WalCheckpointPin.acquire(shm, PIN_TIMEOUT_MS) ?: return PIN_BUSY
         val handle = nextPin.getAndIncrement()
@@ -126,7 +120,7 @@ internal object QqReadAccess {
         pins.remove(handle)?.second?.close()
     }
 
-    /** 有 QQ 的进程（主进程或 :MSF 等子进程）在运行 */
+    /** QQ 的主进程或子进程在运行 */
     private fun qqRunning(): Boolean = File("/proc").listFiles()?.any { dir ->
         if (!dir.name.all(Char::isDigit)) return@any false
         val name = runCatching { File(dir, "cmdline").readBytes() }.getOrNull()
@@ -134,10 +128,7 @@ internal object QqReadAccess {
         name == QQ_PACKAGE || name.startsWith("$QQ_PACKAGE:")
     } == true
 
-    /**
-     * 强制停止 QQ（用户在来源页确认后：QQ 一直在写数据库，读不到一致的副本）。返回 1 停下了、0 本来就没在运行、
-     * -1 停不下来（命令失败或进程还在）。
-     */
+    /** 强制停止 QQ，返回值见 IFileOps.forceStopQq */
     fun forceStop(userId: Int): Int {
         root(userId)
         if (!qqRunning()) return 0
@@ -145,13 +136,13 @@ internal object QqReadAccess {
             .redirectErrorStream(true)
             .start()
         try {
-            // 正常没有输出（出错也只有一行），不会写满管道
+            // 输出很少，不会写满管道
             if (!process.waitFor(FORCE_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) process.destroy()
         } finally {
             runCatching { process.inputStream.close() }
             runCatching { process.outputStream.close() }
         }
-        // 进程收到 SIGKILL 后很快退出，稍等一下再看
+        // 等进程退出
         repeat(20) {
             if (!qqRunning()) return 1
             Thread.sleep(100)
@@ -159,13 +150,13 @@ internal object QqReadAccess {
         return -1
     }
 
-    /** [pin] 的结果：QQ 没在运行或没有 `-shm`，不需要 */
+    /** 不需要加锁 */
     const val PIN_NOT_NEEDED = 0
 
-    /** [pin] 的结果：QQ 一直占着锁（正在 checkpoint） */
+    /** QQ 一直占着锁 */
     const val PIN_BUSY = -1
 
-    /** [pin] 的结果：出错没加上 */
+    /** 出错没加上 */
     const val PIN_FAILED = -2
 
     private const val QQ_PACKAGE = "com.tencent.mobileqq"
@@ -176,7 +167,7 @@ internal object QqReadAccess {
     fun openRead(userId: Int, account: String, name: String): ParcelFileDescriptor {
         require(!name.endsWith("-shm"))
         val file = source(userId, account, name)
-        // ErrnoException 是受检异常，穿过 binder 会让服务进程崩溃；换成能回传给客户端的异常（如 WAL 刚被删掉）
+        // ErrnoException 不能跨 binder 传递，会让服务进程崩溃，换成能传回去的异常
         val fd = try {
             Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
         } catch (e: ErrnoException) {

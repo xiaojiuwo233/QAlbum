@@ -57,7 +57,7 @@ import com.xjw.qalbum.ui.components.SegmentedListItem
 import com.xjw.qalbum.ui.components.SegmentedSwitchItem
 import com.xjw.qalbum.ui.components.ShapeIcon
 
-/** 关于：版本、项目地址、作者、检查更新、演示模式、统计与崩溃日志开关、用户协议与免责声明、重新看新手引导、开源许可 */
+/** 关于 */
 @Composable
 fun AboutSettingsScreen(
     onBack: () -> Unit,

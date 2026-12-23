@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 增量扫描：目录里的文件与库里的记录比对，分出新增、变化、未变、消失与复活 */
+/** 目录里的文件与库里的行比对 */
 class FileClassifierTest {
 
     private val dir = "/sd/chatpic/chatimg/abc"
@@ -55,8 +55,8 @@ class FileClassifierTest {
     fun `size 或 mtime 变化归为 changed`() {
         val rows = listOf(row("Cache_a", 1), row("Cache_b", 2))
         val fs = listOf(
-            file("Cache_a", size = 999),          // size 变
-            file("Cache_b", mtime = 2_000_000),   // mtime 变
+            file("Cache_a", size = 999),
+            file("Cache_b", mtime = 2_000_000),
         )
         val r = FileClassifier.classify(fs, rows)
         assertEquals(2, r.changedFiles.size)
@@ -70,7 +70,7 @@ class FileClassifierTest {
         assertTrue(r.changedFiles.isEmpty())
         assertTrue(r.reviveIds.isEmpty())
         assertTrue(r.missingIds.isEmpty())
-        assertTrue(r.unchangedPairs.isEmpty()) // 默认不收集
+        assertTrue(r.unchangedPairs.isEmpty())
     }
 
     @Test

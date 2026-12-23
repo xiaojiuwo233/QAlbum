@@ -57,8 +57,8 @@ import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.data.paging.calmDuringBulkWrites
 
 /**
- * 按来源范围整体清理前的确认状态：[counts] 为 null 表示正在统计；[olderThanMonths] 只清理几个月前的（0 不限），
- * [now] 固定为打开弹窗的时刻，统计与执行用同一个截止时间。
+ * 整体清理前的确认：[counts] 为 null 时正在统计，[olderThanMonths] 为 0 时不限；[now] 是打开弹窗的时间，
+ * 统计与执行用同一个截止时间
  */
 data class QqTrashConfirmation(
     val scope: QqSourceScope,
@@ -70,26 +70,20 @@ data class QqTrashConfirmation(
     val olderThanMonths: Int = 0,
     val now: Long = System.currentTimeMillis(),
 ) {
-    /** 文件时间的截止点（null 不限） */
+    /** null 为不限 */
     val before: Long? get() = olderThanMonths.takeIf { it > 0 }?.let { CleanupRule.monthsBefore(now, it) }
 }
 
-/** 分类查找结果：外层 null = 仍在读取；[facet] 为 null = 没有这个分类（或统计尚未整理出来） */
+/** 分类的查找结果，[facet] 为 null 表示没有找到 */
 data class FacetLookup(val facet: QqSourceFacet?)
 
-/** 网格的查询条件：范围、内容、排序、是否合并显示同一张图的多个版本 */
+/** 网格的查询条件 */
 private data class BrowseKey(val ids: QqScopeIds, val content: QqContent, val sort: SourceSort, val stacked: Boolean) {
-    /** 合并只对图片生效（缩略图各自独立） */
+    /** 缩略图不合并 */
     val stackedImages: Boolean get() = stacked && content == QqContent.IMAGES
 }
 
-/**
- * 来源浏览页：某个会话（可再按成员筛选）/ 某个发送人（可再按会话筛选）/ 全部已关联图片。
- *
- * 内容分「图片 / QQ 缩略图」两类；数量与占用直接取增量维护的分类统计，不再逐次聚合。
- * 网格按范围从关联表取图（索引范围 + 主键回表），排序（日期 / 大小 × 升降序）持久化并插入分组标题。
- * 多选与看图页的删除、归档、保存都在这里执行；批量文件操作跑在 App 级作用域，返回上一页不中断。
- */
+/** 来源浏览页。张数与占用直接取统计缓存，操作在应用范围里执行，返回上一页也继续 */
 class QqSourceBrowseViewModel(
     val target: SourceBrowseTarget,
     private val repository: QqSourceRepository,
@@ -106,7 +100,7 @@ class QqSourceBrowseViewModel(
 
     val content = MutableStateFlow(QqContent.IMAGES)
 
-    /** 二级筛选：会话页为成员，发送人页为会话；null = 不筛选 */
+    /** 会话页为成员，发送人页为会话，null 为不筛选 */
     val filter = MutableStateFlow<QqSourceFacet?>(null)
     val filterSearch = MutableStateFlow("")
 
@@ -119,18 +113,16 @@ class QqSourceBrowseViewModel(
     val columns: StateFlow<Int> = settings.galleryColumns
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsRepository.DEFAULT_GALLERY_COLUMNS)
 
-    /** 快速滚动条（开关在设置里） */
     val fastScroll: StateFlow<Boolean> = settings.fastScrollEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    /** 与图库同一设置：同一张图的原图 / 预览图 / 缩略图合成一张显示 */
     val stacked: StateFlow<Boolean> = settings.galleryStackVariants
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val exportSubdirs: StateFlow<List<String>> = settings.exportSubdirs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 当前分类；「全部」用汇总合成一个（演示模式下名称换成虚构的） */
+    /** 「全部」由汇总合成 */
     val lookup: StateFlow<FacetLookup?> = when (target.kind) {
         SourceKind.CONVERSATION -> demo.facet(dao.observeFacet(0, target.key)).calmDuringBulkWrites()
         SourceKind.SENDER -> demo.facet(dao.observeFacet(1, target.key)).calmDuringBulkWrites()
@@ -146,7 +138,7 @@ class QqSourceBrowseViewModel(
 
     private val baseId: Flow<Long?> = lookup.map { it?.facet?.id }.distinctUntilChanged()
 
-    /** 浏览范围（分类 id）；分类还没找到时为 null */
+    /** 还没找到分类时为 null */
     val scopeIds: StateFlow<QqScopeIds?> = combine(baseId, filter) { id, selected ->
         when (target.kind) {
             SourceKind.ALL -> QqScopeIds()
@@ -155,7 +147,7 @@ class QqSourceBrowseViewModel(
         }
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** 删除核查用的来源键（同一张图的其他消息是否在范围外） */
+    /** 删除时判断是否共用的范围 */
     val scope: StateFlow<QqSourceScope> = filter.map { selected ->
         when (target.kind) {
             SourceKind.CONVERSATION -> QqSourceScope(groupKey = target.key, senderKey = selected?.key)
@@ -164,7 +156,7 @@ class QqSourceBrowseViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, QqSourceScope())
 
-    /** 二级筛选候选（成员或会话）的全部统计 */
+    /** 全部筛选项的统计 */
     private val options: StateFlow<List<QqSourceFacet>?> = baseId.flatMapLatest { id ->
         when {
             target.kind == SourceKind.ALL -> flowOf(emptyList())
@@ -174,7 +166,7 @@ class QqSourceBrowseViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 当前内容下的筛选候选：按占用降序，可按名称 / 群名片 / 昵称搜索 */
+    /** 按占用排序，可以搜索 */
     val filterOptions: StateFlow<List<QqSourceFacet>?> = combine(options, content, filterSearch) { list, kind, query ->
         val q = query.trim()
         list?.filter { option ->
@@ -183,11 +175,11 @@ class QqSourceBrowseViewModel(
         }?.sortedByDescending { it.bytesOf(kind) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 不含二级筛选的总量（筛选条「全部」与内容切换上显示） */
+    /** 不含筛选的总量 */
     val baseFacet: StateFlow<QqSourceFacet?> = lookup.map { it?.facet }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** 当前范围（含二级筛选）的分类统计：筛选时取该成员 / 会话的最新聚合，否则为整个分类 */
+    /** 筛选时取对应的一项，否则为整个分类 */
     val currentFacet: StateFlow<QqSourceFacet?> = combine(baseFacet, options, filter) { base, list, selected ->
         if (selected == null) base else list?.firstOrNull { it.id == selected.id } ?: selected
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -197,7 +189,7 @@ class QqSourceBrowseViewModel(
             BrowseKey(ids, kind, order, stack)
         }.distinctUntilChanged()
 
-    /** 删除 / 保存后移入回收站期间关上：网格保持原样，删完统一刷新一次（不逐批重排、不跳位置） */
+    /** 操作期间关闭，结束后统一刷新 */
     private val refreshGate = RefreshGate()
 
     private val grid = IndexedGrid(repository.db, refreshGate)
@@ -208,12 +200,11 @@ class QqSourceBrowseViewModel(
             val query = QqScopeSql.index(key.ids, key.content, key.sort, key.stacked, count)
             val pages = grid.pages(query, key.sort, "images", "qq_image_contexts") { ids -> images.byIds(ids) }
             if (key.sort.byDate) pages.withDateHeaders(grid.counts)
-            // 合并显示时按整组合计分组，与排序一致
+            // 合并显示时按整组合计
             else pages.withSizeHeaders(grid.counts, if (key.stackedImages) StackedSize else FileSize)
         }
         .cachedIn(viewModelScope)
 
-    /** 快速滚动条的目录 */
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -243,16 +234,15 @@ class QqSourceBrowseViewModel(
 
     // ---- 多选与看图页操作 ----
 
-    /** 当前筛选范围、当前内容下的全部图片（全选；合并显示时只取代表图） */
+    /** 合并显示时只取代表图 */
     suspend fun allIds(): Set<Long> = grid.allIds()
 
-    /** 点分组标题全选：当前范围里这一组的全部图片 */
     suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
-    /** 看图快照里刷新一张（压缩后大小与状态变了） */
+    /** 压缩后刷新看图快照里的一张 */
     suspend fun entity(id: Long): ImageEntity? = images.getById(id)
 
-    /** 看图时这张图的全部版本（合并显示、且有两个以上版本时） */
+    /** 不足两个版本时为空 */
     suspend fun versionsOf(image: ImageEntity): List<ImageEntity> {
         val group = image.variantGroup ?: return emptyList()
         if (image.variantCount < 2 || content.value != QqContent.IMAGES || !settings.galleryStackVariants.first()) return emptyList()
@@ -264,7 +254,7 @@ class QqSourceBrowseViewModel(
         viewModelScope.launch { imageFiles.prepareShare(id)?.let(onReady) }
     }
 
-    /** 归档 / 取消归档（连同同一张图的其他版本）；[onDone] 回调归档后它们是否还在这里显示 */
+    /** 归档或取消归档，[onDone] 返回之后是否还在这里显示 */
     fun setArchived(ids: Collection<Long>, archived: Boolean, onDone: (visible: Boolean) -> Unit = {}) {
         if (ids.isEmpty() || demo.blocks()) return
         viewModelScope.launch {
@@ -273,11 +263,11 @@ class QqSourceBrowseViewModel(
         }
     }
 
-    /** 批量删除 / 整体归档的进度（期间网格保持不动，靠它告诉用户还在进行） */
+    /** 批量操作的进度 */
     private val _deleteProgress = MutableStateFlow<PurgeProgress?>(null)
     val deleteProgress: StateFlow<PurgeProgress?> = _deleteProgress.asStateFlow()
 
-    /** [notify] = false 时不发页面消息（看图页自己用 Toast 反馈，避免被预览窗口挡住） */
+    /** [notify] 为假时不提示，看图页自己显示结果 */
     fun moveToTrash(ids: Collection<Long>, notify: Boolean = true, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
         if (ids.isEmpty() || demo.blocks()) return
         appScope.launch {
@@ -300,7 +290,7 @@ class QqSourceBrowseViewModel(
         }
     }
 
-    /** 批量操作：页面上显示进度对话框，同时登记为后台任务（通知栏进度，切到后台不中断） */
+    /** 显示进度并登记为后台任务 */
     private suspend fun <T> withDeleteProgress(label: String, block: suspend (onProgress: (Int, Int) -> Unit) -> T): T =
         tasks.track(label.removePrefix("正在").removeSuffix("…"), cancellable = false) { handle ->
             try {
@@ -315,10 +305,7 @@ class QqSourceBrowseViewModel(
             }
         }
 
-    /**
-     * 保存到 Pictures/QAlbum[/子目录]；[alsoTrash] 只对保存成功的原图移入回收站。合并显示时连同其他版本；
-     * 只存了缩略图、或看图时单独存了某个版本（[whole] 为假）的，只移走存下的那个文件。
-     */
+    /** 保存到相册；[alsoTrash] 为真时，只把保存成功的移入回收站。[whole] 为假时只处理保存的那个文件 */
     fun save(ids: Collection<Long>, subdir: String?, alsoTrash: Boolean, whole: Boolean = true, onDone: (saved: Int) -> Unit = {}) {
         if (ids.isEmpty() || demo.blocks()) return
         val pictures = content.value == QqContent.IMAGES
@@ -344,7 +331,7 @@ class QqSourceBrowseViewModel(
         }
     }
 
-    // ---- 按范围整体清理（统计直接查库，文件逐组核查放到实际执行时） ----
+    // ---- 整体清理 ----
 
     val confirmation = MutableStateFlow<QqTrashConfirmation?>(null)
     private var countsGeneration = 0L
@@ -360,7 +347,7 @@ class QqSourceBrowseViewModel(
         refreshCounts()
     }
 
-    /** 调整清理选项（内容、共用、关联版本）后重新统计 */
+    /** 改变选项后重新统计 */
     fun updateScopeTrash(transform: (QqTrashConfirmation) -> QqTrashConfirmation) {
         val current = confirmation.value ?: return
         confirmation.value = transform(current).copy(counts = null)
@@ -381,7 +368,7 @@ class QqSourceBrowseViewModel(
                     counts
                 }
             }
-            // 世代号拒绝过期查询；值相等判断弹窗是否仍对应同一请求
+            // 忽略过期的查询结果
             if (generation == countsGeneration && confirmation.value == request) confirmation.value = request.copy(counts = counts)
         }
     }
@@ -399,16 +386,15 @@ class QqSourceBrowseViewModel(
 
     fun acknowledgeRepositoryMessage() = repository.acknowledgeMessage()
 
-    // ---- 按范围整体归档：这里（或当前筛选）的全部图片与缩略图，共用的也一起 ----
+    // ---- 整体归档，含共用的图片 ----
 
     val archiveRequest = MutableStateFlow<QqArchiveRequest?>(null)
 
-    /** 当前范围在不在自动归档名单里（以后的新图也自动归档） */
+    /** 当前范围是否在自动归档名单里 */
     val autoArchived: StateFlow<Boolean> = combine(dao.observeAutoArchive(), scope) { entries, current ->
         entries.any { it.conversationKey == current.groupKey.orEmpty() && it.senderKey == current.senderKey.orEmpty() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    /** 归档的图片也在图库中显示（关闭时归档后从这里消失） */
     val archiveVisible: StateFlow<Boolean> = settings.archiveVisible
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -426,12 +412,11 @@ class QqSourceBrowseViewModel(
         archiveRequest.value = null
     }
 
-    /** 归档弹窗里的「以后的新图也自动归档」 */
     fun setScopeArchiveAuto(auto: Boolean) {
         archiveRequest.value = archiveRequest.value?.copy(auto = auto)
     }
 
-    /** 把当前范围移出自动归档名单（已经归档的图不变） */
+    /** 移出名单，已归档的不变 */
     fun stopAutoArchive() {
         val current = scope.value
         appScope.launch {
@@ -440,7 +425,7 @@ class QqSourceBrowseViewModel(
         }
     }
 
-    /** [label] 为名单里显示的名称（如「群名 · 成员」） */
+    /** [label] 是名单里显示的名称 */
     fun confirmScopeArchive(label: String) {
         val request = archiveRequest.value ?: return
         if (request.counts == null || demo.blocks()) return
@@ -461,10 +446,10 @@ class QqSourceBrowseViewModel(
     }
 }
 
-/** 按范围归档前的确认状态：[counts] 为 null 表示正在统计；[auto] 以后的新图也自动归档 */
+/** [counts] 为 null 时正在统计；[auto] 为真时以后的新图也自动归档 */
 data class QqArchiveRequest(val ids: QqScopeIds, val counts: QqArchiveCounts?, val auto: Boolean = false)
 
-/** 删除结果文案：归档的图片会被跳过，文件访问未就绪时一张也删不掉，两种情况都要说清楚 */
+/** 删除结果，说明跳过的原因 */
 internal fun removalMessage(action: String, done: Int, total: Int): String = when {
     done == 0 -> "${action.removePrefix("已")}失败：图片已归档或无法访问"
     done < total -> "$action $done 张；${total - done} 张已归档或无法访问，未处理"

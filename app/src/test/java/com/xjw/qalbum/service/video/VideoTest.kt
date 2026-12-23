@@ -8,10 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * 视频页：认视频（后缀优先，没有后缀的看文件头；HEIF 图片、M4A 音频虽然也是 ftyp 开头，但不是视频）、
- * 按大小分组、时长显示。
- */
+/** 视频的识别、大小分组与时长显示 */
 class VideoTest {
 
     private val mb = 1024L * 1024L

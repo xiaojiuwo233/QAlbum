@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 import java.io.File
 
-/** 视频页的扫描、重扫与删除（文件操作在本进程内执行，走与特权进程相同的 FileOpsImpl） */
+/** 视频页的扫描、重新扫描与删除 */
 @RunWith(AndroidJUnit4::class)
 class VideoLibraryTest {
     @get:Rule val database = TestDatabase("video-library-test.db")
@@ -104,14 +104,14 @@ class VideoLibraryTest {
 
     @Test
     fun aFolderThatCannotBeListedKeepsItsVideos() = runBlocking {
-        // 放在内部存储：外部存储经 FUSE，不看权限位
+        // 放在内部存储，权限才有效
         val inner = File(appContext.filesDir, "video-library-test").apply { deleteRecursively() }
         val roots = QqStorageRoots(0, "${inner.path}/internal", inner.path)
         write(roots.shortVideo, "a/old.mp4", ftyp(1_000))
         write(roots.shortVideo, "b/other.mp4", ftyp(1_000))
         val lib = library()
         assertEquals(2, lib.scan(bound, roots))
-        // 换成读不了这些目录的访问方式：看得到的照常更新，其余记录留着
+        // 有目录读不了时保留原来的记录
         val denied = listOf(File(roots.shortVideo, "a"), File(roots.shortVideo))
         try {
             for (dir in denied) {
@@ -143,7 +143,7 @@ class VideoLibraryTest {
         val report = lib.delete(listOf(ids.getValue(delete.path), ids.getValue(replaced.path), ids.getValue(gone.path)), bound)
         assertEquals(VideoLibrary.DeleteReport(deleted = 1, bytes = 1_500, gone = 1, failed = 1), report)
         assertFalse(delete.exists())
-        // 扫描后被换掉的文件不删，记录也留着（下次扫描更新）
+        // 扫描后变过的文件不删除
         assertTrue(replaced.isFile)
         assertTrue(keep.isFile)
         assertEquals(setOf(keep.path, replaced.path), all().map { it.path }.toSet())

@@ -13,43 +13,27 @@ import kotlinx.coroutines.flow.flowOn
 import java.io.IOException
 import java.util.concurrent.Executor
 
-/**
- * 流式 shell：执行一条命令，stdout **逐行**发射。
- *
- * 旧实现把完整 stdout 读成一个 String（200w 行 ≈ 150MB 字符串驻留内存），
- * 这里改为边产出边消费，内存占用 O(1)。
- *
- * 失败语义：命令「无法执行 / 进程被杀」时流以 [IOException] 终止，绝不把失败
- * 静默当成空输出 —— 空输出会被扫描层误读为「目录已全部消失」，触发全库标 missing。
- */
+/** 执行一条命令，逐行输出。命令没能执行或被杀时抛 [IOException]，不能当成空输出，否则会误判为目录全部消失 */
 fun interface StreamingShell {
     fun stream(cmd: String): Flow<String>
 }
 
-/**
- * 退出码判定：`find` 对「路径参数不存在 / 个别项不可读」返回 1 且属常态
- * （temp 等源目录可能天然不存在），已产出的部分是有效结果，不视为失败；
- * 只把「无法执行（126/127）/ 被信号杀死（128+）/ 未执行（-1）」当传输失败抛出。
- * 「目录不可访问导致空输出 + 退出码 1」无法在此区分，由 ScanPipeline 的
- * 枚举空结果校验与消失目录熔断兜底。
- */
+/** find 遇到不存在或读不了的路径时返回 1，已输出的部分仍然有效；只有没能执行（126、127、-1）与被信号杀死（128 起）算失败 */
 private fun checkShellExit(code: Int, cmd: String) {
     if (code == 0 || code == 1) return
     throw IOException("shell 命令异常退出(code=$code): ${cmd.take(160)}")
 }
 
-/** Root：libsu 常驻 shell + CallbackList 逐行回调 */
 class RootStreamingShell : StreamingShell {
 
     override fun stream(cmd: String): Flow<String> = callbackFlow {
         val callback = object : CallbackList<String>(Executor { it.run() }) {
             override fun onAddElement(line: String) {
-                // 缓冲满则阻塞 gobbler 线程形成背压；collector 取消后发送失败，忽略即可
+                // 缓冲满时阻塞，形成背压
                 trySendBlocking(line)
             }
         }
-        // submit 异步执行：生产者协程可立即响应取消（释放 scanMutex，不再阻塞到整条
-        // find 跑完）。已提交进常驻 shell 的命令本身无法中途终止，取消后其输出被丢弃。
+        // 异步执行，取消时能立即返回；已提交的命令无法中止，之后的输出丢弃
         Shell.cmd(cmd).to(callback).submit { result ->
             val failure = runCatching { checkShellExit(result.code, cmd) }.exceptionOrNull()
             close(failure)
@@ -58,7 +42,6 @@ class RootStreamingShell : StreamingShell {
     }.flowOn(Dispatchers.IO)
 }
 
-/** Shizuku：newProcess 起 sh，BufferedReader 逐行读 stdout */
 class ShizukuStreamingShell : StreamingShell {
 
     override fun stream(cmd: String): Flow<String> = flow {

@@ -90,10 +90,7 @@ import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
-/**
- * 规则预览：命中的图片按日期或大小分组（排序同聊天来源页）。进来时什么都不选：长按（可拖动连选）或点分组标题选择，右上角全选；
- * 底部对选中的图归档、压缩或移入回收站，后台执行、通知栏显示进度。点开单张也能直接处理。
- */
+/** 规则预览：列出命中的图片，选中后归档、压缩或移入回收站，在后台执行 */
 @Composable
 fun RulePreviewScreen(
     ruleId: String,
@@ -132,7 +129,7 @@ fun RulePreviewScreen(
         viewModel.consumeMessage()
         scope.launch { snackbar.showSnackbar(text) }
     }
-    // 换排序后回到顶部（旋转屏幕不算）
+    // 换排序后回到顶部，旋转屏幕不算
     var shownSort by rememberSaveable { mutableStateOf(sort.name) }
     LaunchedEffect(sort) {
         if (sort.name != shownSort) {
@@ -140,7 +137,7 @@ fun RulePreviewScreen(
             gridState.scrollToItem(0)
         }
     }
-    // 看图时压缩了：快照里换成新的大小与压缩状态
+    // 看图时压缩后，更新快照里的大小与压缩状态
     LaunchedEffect(viewModel) {
         viewModel.compressedChanges.collect { ids ->
             val current = preview ?: return@collect
@@ -151,7 +148,7 @@ fun RulePreviewScreen(
 
     val topEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val topExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    // 顶栏固定为小顶栏：进入多选时高度不变，网格不跳，长按后拖动连选的位置才对得上
+    // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
         topBar = {
             AnimatedContent(
@@ -325,7 +322,7 @@ private fun TrashConfirm(count: Int, note: String, onDismiss: () -> Unit, onConf
     )
 }
 
-/** 规则说明（可展开）+ 参数选择 + 操作提示 + 本规则执行进度 */
+/** 规则说明、参数与执行进度 */
 @Composable
 private fun RuleHeader(
     description: String,
@@ -395,7 +392,7 @@ private fun RuleHeader(
     }
 }
 
-/** 从看图快照移除一张并停在下一张（删的是末张则后退），删空后关闭 */
+/** 从看图快照移除一张并停在相邻的一张，没有了就关闭 */
 private fun Pair<List<ImageEntity>, Int>.without(id: Long): Pair<List<ImageEntity>, Int>? {
     val index = first.indexOfFirst { it.id == id }
     if (index < 0) return this

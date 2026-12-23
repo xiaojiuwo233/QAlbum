@@ -20,7 +20,7 @@ import com.xjw.qalbum.ui.components.SegmentedGroup
 import com.xjw.qalbum.ui.components.SegmentedSwitchItem
 import org.koin.androidx.compose.koinViewModel
 
-/** 原图压缩：质量（附示例照片前后对比）、长边、先对比再替换、保留原图 */
+/** 原图压缩 */
 @Composable
 fun CompressSettingsScreen(
     onBack: () -> Unit,

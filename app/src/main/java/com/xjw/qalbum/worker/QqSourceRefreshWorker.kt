@@ -16,10 +16,7 @@ import org.koin.core.component.inject
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 
-/**
- * 每天在充电时读取聊天来源里的新消息（增量，超过一周的表会从头读一次）。只在开了高级功能的 Root 模式、
- * 且手动读取过一次之后进行；Root 没授权等失败只记日志，第二天再试。
- */
+/** 每天充电时读取聊天来源里的新消息。只在 Root 方式、开启高级功能并手动读取过一次之后执行，失败时第二天再试 */
 class QqSourceRefreshWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -46,7 +43,7 @@ class QqSourceRefreshWorker(
     companion object {
         const val NAME_UNIQUE = "qalbum_qq_source_refresh"
 
-        /** 打开时排一个每天的任务（充电、电量不低时），关闭时撤掉 */
+        /** 开启时排程，关闭时取消 */
         fun schedule(context: Context, enabled: Boolean) {
             val work = WorkManager.getInstance(context)
             if (!enabled) {

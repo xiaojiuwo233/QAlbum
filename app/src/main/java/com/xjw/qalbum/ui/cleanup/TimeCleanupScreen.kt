@@ -39,7 +39,7 @@ import com.xjw.qalbum.ui.components.SegmentedNavigationItem
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** 按时间清理：整张图按年、按月列出张数与占用（归档的不算），点进去预览后整批清理 */
+/** 按时间清理：按年、月列出张数与占用，不含归档的 */
 @Composable
 fun TimeCleanupScreen(
     viewModel: CleanupViewModel,

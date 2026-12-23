@@ -30,7 +30,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.InputStream
 
-/** 图片加载：特权进程打开的文件直接解码，格子先读更小的版本；特权进程没就绪时读一次存下 */
+/** 图片加载：直接解码特权进程打开的文件，格子先读更小的版本，连接就绪前读过的存入缓存 */
 @RunWith(AndroidJUnit4::class)
 class ImageLoadingTest {
     @get:Rule

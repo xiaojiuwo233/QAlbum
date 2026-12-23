@@ -8,7 +8,7 @@ import androidx.room.Update
 import com.xjw.qalbum.data.db.entity.VideoEntity
 import kotlinx.coroutines.flow.Flow
 
-/** 视频页（网格的有序清单由 VideoSql 拼出） */
+/** 视频页（网格清单见 VideoSql） */
 @Dao
 interface VideoDao {
 
@@ -32,7 +32,7 @@ interface VideoDao {
     @Query("UPDATE videos SET seen_at = :seenAt WHERE id IN (:ids)")
     suspend fun touch(ids: List<Long>, seenAt: Long)
 
-    /** 这次扫描没看到的（文件已经不在了） */
+    /** 这次扫描没看到的，文件已不在 */
     @Query("DELETE FROM videos WHERE source = :source AND seen_at < :since")
     suspend fun deleteUnseen(source: String, since: Long): Int
 

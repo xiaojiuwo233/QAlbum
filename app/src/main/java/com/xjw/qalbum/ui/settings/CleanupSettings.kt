@@ -21,7 +21,7 @@ import com.xjw.qalbum.ui.components.SegmentedGroup
 import com.xjw.qalbum.ui.components.SegmentedSwitchItem
 import org.koin.androidx.compose.koinViewModel
 
-/** 清理与回收站：回收站保留几天、每周自动清理哪些规则 */
+/** 清理与回收站 */
 @Composable
 fun CleanupSettingsScreen(
     onBack: () -> Unit,
@@ -33,7 +33,7 @@ fun CleanupSettingsScreen(
     val scheduled by viewModel.scheduledCleanup.collectAsState()
     val scheduledRules by viewModel.scheduledRules.collectAsState()
     val scheduledLast by viewModel.scheduledCleanupLast.collectAsState()
-    // 开启前先确认：告诉用户现在符合的有多少张，第一次执行就会全部移入回收站
+    // 开启前告知现在符合的张数，第一次执行就会全部移入回收站
     var confirming by remember { mutableStateOf<Pair<CleanupRule, String>?>(null) }
 
     SettingsPageScaffold(SettingsCategory.CLEANUP, onBack, sharedScope, animatedScope) { notify ->

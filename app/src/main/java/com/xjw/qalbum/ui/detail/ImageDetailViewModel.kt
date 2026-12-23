@@ -24,14 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/**
- * 图片详情页 ViewModel
- *
- * 时间线不再全量装载 id（200 万行时查询秒级、装箱 List 常驻数十 MB），改为以当前图为锚点的
- * keyset **窗口**（[ImageRepository.timelineWindowAround]，前后各 [ImageRepository.TIMELINE_WINDOW_RADIUS]）：
- * 滑近窗口任一端时用端点图为新锚点续页；归档页的 id 集由用户手动归档产生、规模小，仍全量装载。
- * 当前图的完整实体按 index 用 [ImageRepository.getById] 按需加载。
- */
+/** 看图页。时间线只取当前图前后的一段 id，滑近两端时再续；归档页的 id 少，全部取出 */
 class ImageDetailViewModel(
     private val imageRepository: ImageRepository,
     private val imageFileManager: ImageFileManager,
@@ -49,29 +42,25 @@ class ImageDetailViewModel(
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
-    /**
-     * 不可逆操作（保存并删除 / 移入回收站 / 永久删除）的 UI 防重入闸（C004）：
-     * 进行中忽略再次触发。QuarantineManager 的 inFlight 已保证双击第二次安全返回 false
-     * （不会销毁文件），此闸避免的是双 toast / 双次跳页等 UX 层混乱。
-     */
+    /** 进行中的操作，忽略重复点击 */
     private val _operationBusy = MutableStateFlow(false)
-    /** 从归档页打开：只在归档的图里左右滑动 */
+    /** 从归档页打开，只在归档的图里滑动 */
     private var archiveOnly = false
     private var sort: GallerySort = GallerySort.DATE_DESC
-    /** 与图库同一设置：合并显示时窗口里只有家族代表图，当前页可在各版本间切换 */
+    /** 合并显示：每张图一页，可以切换版本 */
     private var stacked = false
 
-    /** 已按该参数加载过（页面每次重组都会调 load，据此保留浏览位置） */
+    /** 已按这个参数加载过，重组时不重复加载 */
     private var loadedKey: Pair<Long, Boolean>? = null
 
-    /** 翻页加载单飞：新翻页取消在途的旧页加载，防止旧请求后完成把 pager 拽回上一页 */
+    /** 翻页时取消还没完成的上一次加载 */
     private var selectJob: Job? = null
     private var extendJob: Job? = null
     private var headExhausted = false
     private var tailExhausted = false
 
     init {
-        // 压缩或还原替换了文件：当前显示的图（及其版本条）换成新的大小与压缩状态
+        // 文件被压缩或还原后，更新当前图
         viewModelScope.launch {
             compressor.changes.collect { ids ->
                 val ready = _state.value as? ImageDetailState.Ready ?: return@collect
@@ -91,7 +80,7 @@ class ImageDetailViewModel(
         this.archiveOnly = archiveOnly
         headExhausted = false
         tailExhausted = false
-        // 从网格点开的图先直接显示（同步，页面第一帧就有），数据库查完再补齐版本与前后的图
+        // 先显示从网格带来的图，再查数据库
         OpeningImage.peek(imageId)?.let { opened ->
             if (_state.value !is ImageDetailState.Ready) {
                 _state.value = ImageDetailState.Ready(ids = listOf(imageId), currentIndex = 0, current = opened)
@@ -118,9 +107,9 @@ class ImageDetailViewModel(
                 )
                 return@launch
             }
-            // 与图库网格使用同一排序，左右滑动顺序才能跟随用户选择的排列方式
+            // 与图库的排序一致
             sort = settings.gallerySort.first()
-            // 先以单元素窗口立即展示当前图，再补齐锚点前后的 id 窗口
+            // 先显示当前图，再补齐前后的 id
             _state.value = ImageDetailState.Ready(
                 ids = listOf(imageId),
                 currentIndex = 0,
@@ -131,7 +120,7 @@ class ImageDetailViewModel(
             headExhausted = window.anchorIndex < ImageRepository.TIMELINE_WINDOW_RADIUS
             tailExhausted = window.ids.size - window.anchorIndex - 1 < ImageRepository.TIMELINE_WINDOW_RADIUS
             val latest = _state.value as? ImageDetailState.Ready ?: return@launch
-            // 补齐期间当前图已被删除切页则放弃过期窗口
+            // 期间当前图已被删除，放弃过期的结果
             if (latest.current.id != imageId) return@launch
             _state.value = latest.copy(
                 ids = window.ids,
@@ -142,18 +131,17 @@ class ImageDetailViewModel(
         }
     }
 
-    /** 翻到了 [id] 这张（看图页的 pager 停稳后调用） */
     fun select(id: Long) {
         val ready = _state.value as? ImageDetailState.Ready ?: return
         val index = ready.ids.indexOf(id)
         if (index < 0) return
-        // 滑过去又马上滑回来：先停掉还在载入的那张，不然它随后盖掉现在这张，删除就删错了
+        // 先停掉还在加载的那张，否则它会盖掉现在这张，删除时就删错了
         selectJob?.cancel()
         if (index == ready.currentIndex) return
         selectJob = viewModelScope.launch {
             val image = imageRepository.getById(id) ?: return@launch
             val variants = familyOf(image)
-            // 挂起期间窗口可能被扩窗平移或删除改写：以最新 state 为基准、按 id 重定位下标
+            // 期间窗口可能变过，按 id 重新定位
             val latest = _state.value as? ImageDetailState.Ready ?: return@launch
             val latestIndex = if (latest.ids.getOrNull(index) == id) index else latest.ids.indexOf(id)
             if (latestIndex < 0) return@launch
@@ -162,17 +150,16 @@ class ImageDetailViewModel(
         }
     }
 
-    /** 供 HorizontalPager 每页按 id 异步加载图片实体（path/mime 等） */
+    /** 各页按 id 加载 */
     suspend fun entityFor(id: Long): ImageEntity? = imageRepository.getById(id)
 
-    /** 合并显示时取这张图的全部版本（原图 / 预览图 / 缩略图）；不足两个版本返回空 */
+    /** 同一张图的全部版本，不足两个时为空 */
     private suspend fun familyOf(image: ImageEntity): List<ImageEntity> {
         val group = image.variantGroup ?: return emptyList()
         if (!stacked) return emptyList()
         return imageRepository.familyMembers(group).takeIf { it.size >= 2 }.orEmpty()
     }
 
-    /** 切换当前页显示的版本（底部版本条） */
     fun selectVariant(id: Long) {
         val ready = _state.value as? ImageDetailState.Ready ?: return
         val target = ready.variants.firstOrNull { it.id == id } ?: return
@@ -180,10 +167,7 @@ class ImageDetailViewModel(
         _state.value = ready.copy(current = target)
     }
 
-    /**
-     * 归档 / 取消归档当前图（连同同一张图的其他版本）。之后若它不再属于这个看图列表（不显示归档时在图库里归档、
-     * 在归档页取消归档），像删除那样切到下一张，已无图则回调 [onExhausted]；否则只局部翻转标记。
-     */
+    /** 归档或取消归档。不再属于这个列表时切到下一张，没有图了回调 [onExhausted] */
     fun toggleArchive(onExhausted: () -> Unit = {}) {
         val image = (_state.value as? ImageDetailState.Ready)?.current ?: return
         if (demo.blocks()) return
@@ -211,17 +195,12 @@ class ImageDetailViewModel(
         }
     }
 
-    /** 导出子目录列表（保存弹窗用） */
     val exportSubdirs: StateFlow<List<String>> = settings.exportSubdirs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 保存弹窗新建子目录（落盘走 App 级 appScope） */
     fun createSubdir(name: String) = settings.addExportSubdir(name)
 
-    /**
-     * 保存、移入回收站、永久删除当前图：放在 [appScope] 里做，点完就离开页面也会做完。[block] 返回真表示这张图移走了，
-     * 页面还在时切到下一张（已无图则回调 [onExhausted] 退出）。
-     */
+    /** 在应用范围里执行，离开页面也会完成。[block] 返回真表示图已移走，随后切到下一张，没有图了回调 [onExhausted] */
     private fun operate(onExhausted: () -> Unit, block: suspend (image: ImageEntity, pageId: Long) -> Boolean) {
         val image = (_state.value as? ImageDetailState.Ready)?.current ?: return
         if (demo.blocks()) return
@@ -236,13 +215,9 @@ class ImageDetailViewModel(
         }
     }
 
-    /**
-     * 详情页「保存」：导出到 Pictures/QAlbum[/子目录]；[alsoTrash] 为真则保存后把当前图移入回收站，
-     * 并像删除那样切到下一张（已无图则回调 [onExhausted] 退出）。
-     */
+    /** 保存到相册；[alsoTrash] 为真时随后移入回收站 */
     fun saveCurrent(subdir: String?, alsoTrash: Boolean, onExhausted: () -> Unit = {}) = operate(onExhausted) { image, pageId ->
-        // Q 以下 WRITE_EXTERNAL_STORAGE 是运行时权限：未授予时 insert 会被 catch 成
-        // 静默失败，这里先行拦截给出可读原因（与清理页 saveImage 同口径）
+        // Android 9 及以下需要存储权限，没有时提示原因
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !imageFileManager.canExportPreQ()) {
             _toast.value = "保存失败：请在系统设置中授予存储权限"
             return@operate false
@@ -252,7 +227,7 @@ class ImageDetailViewModel(
             _toast.value = if (saved) "已保存到相册" else "保存失败"
             return@operate false
         }
-        // 存的是代表整张图的那个版本，才连同其他版本一起移走；单独存某个版本（或不合并显示）时只移走存下的这个
+        // 保存的是整张图的代表版本时，才连同其他版本移走
         val whole = archiveOnly || (stacked && image.id == pageId)
         val trashed = quarantineManager.quarantinePictures(
             listOf(image.id), PictureDeleteOptions(linkedVersions = whole, includeArchived = archiveOnly), "保存后移入回收站",
@@ -290,10 +265,7 @@ class ImageDetailViewModel(
     private fun currentPageId(): Long? =
         (_state.value as? ImageDetailState.Ready)?.let { it.ids.getOrNull(it.currentIndex) }
 
-    /**
-     * 删除后的去向：合并显示时若这张图还有其他版本留着（只删了其中一个版本），留在原位改显示
-     * 现在最大的版本；整组都没了才像普通删除那样移出窗口。
-     */
+    /** 合并显示时还有其他版本就留在原位，否则切到下一张 */
     private suspend fun afterRemoval(pageId: Long, removed: ImageEntity, onExhausted: () -> Unit) {
         val group = removed.variantGroup
         if (stacked && group != null) {
@@ -317,11 +289,7 @@ class ImageDetailViewModel(
         advanceAfterRemoval(pageId, onExhausted)
     }
 
-    /**
-     * 删除 / 移入回收站成功后：基于**最新** state 把该图从窗口移除。删的是当前图则停在原位置，
-     * 即显示下一张（删的是末张才退到上一张）；删的不是当前图（挂起期间用户已滑走）则只平移下标、
-     * 不打断浏览。若已无图可显示，回调 [onExhausted]（由 UI 返回图库）。
-     */
+    /** 按最新的窗口移除这张图：删的是当前图就显示下一张，否则只调整位置 */
     private suspend fun advanceAfterRemoval(
         removedId: Long,
         onExhausted: () -> Unit,
@@ -361,7 +329,7 @@ class ImageDetailViewModel(
         maybeExtendWindow()
     }
 
-    /** 滑近窗口任一端（不足 [EXTEND_THRESHOLD]）时以端点图为新锚点续一页；归档页 ids 本就是全量，无需扩窗 */
+    /** 滑近两端时再取一段 id，归档页不需要 */
     private fun maybeExtendWindow() {
         if (archiveOnly) return
         if (extendJob?.isActive == true) return
@@ -385,7 +353,7 @@ class ImageDetailViewModel(
             return
         }
         val latest = _state.value as? ImageDetailState.Ready ?: return
-        // 查询期间窗口头已被其他操作改写则放弃拼接（下次滑近端点会重试）
+        // 期间窗口已变，放弃这次结果
         if (latest.ids.firstOrNull() != headId) return
         if (page.size < EXTEND_PAGE) headExhausted = true
         _state.value = latest.copy(
@@ -418,10 +386,9 @@ class ImageDetailViewModel(
     }
 
     companion object {
-        /** 距窗口端点不足该数量时触发续页 */
+        /** 离两端不足这么多时续取 */
         private const val EXTEND_THRESHOLD = 100
 
-        /** 每次续页取的 id 数 */
         private const val EXTEND_PAGE = ImageRepository.TIMELINE_WINDOW_RADIUS
     }
 }
@@ -430,18 +397,14 @@ sealed class ImageDetailState {
     data object Loading : ImageDetailState()
     data object NotFound : ImageDetailState()
 
-    /**
-     * @param ids 当前持有的时间线 id 窗口（归档页为全量归档 id）
-     * @param totalCount 时间线总数（COUNT 快照，随删除自减；与 [ids] 非同一快照，仅供「第 x/N 张」展示）
-     * @param rankOffset `ids[0]` 在完整时间线中的 0-based 序号（近似快照，仅供展示）
-     */
+    /** [ids] 是当前的一段，[rankOffset] 是它在完整时间线里的起点，[totalCount] 是总数；后两者只用于显示，可能有少量出入 */
     data class Ready(
         val ids: List<Long>,
         val currentIndex: Int,
         val current: ImageEntity,
         val totalCount: Int = ids.size,
         val rankOffset: Int = 0,
-        /** 当前页这张图的全部版本（合并显示时 ≥2 个才有）；[current] 是其中正在显示的那个 */
+        /** 同一张图的全部版本，[current] 是正在显示的 */
         val variants: List<ImageEntity> = emptyList(),
     ) : ImageDetailState()
 }

@@ -29,12 +29,10 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
- * 压缩的统一入口：图库、看图页、清理规则、聊天来源都走这里。
+ * 压缩的统一入口。
  *
- * - 设置里开着「压缩后先对比」（默认）：先把选中的图压到缓存（超过 [FULL_LIMIT] 张时只压 [SAMPLE_SIZE] 张样张），
- *   界面根部的对比页显示前后效果和省下的空间，可以换个质量重压；点「应用」才替换原图（样张之外的按同样设置在后台压缩），
- *   「撤销」丢掉结果、原图不动。同时只有一组对比。
- * - 关闭对比：直接交给 [CleanupRunner] 在后台压缩。
+ * - 开着「压缩后先对比」：先压到缓存（超过 [FULL_LIMIT] 张时只压 [SAMPLE_SIZE] 张样张）显示对比页，确认后才替换原图；
+ * - 关闭：直接交给 [CleanupRunner] 在后台压缩。
  */
 class CompressionCoordinator(
     private val db: AppDatabase,
@@ -43,11 +41,10 @@ class CompressionCoordinator(
     private val settings: SettingsRepository,
     private val tasks: BackgroundTasks,
     private val appScope: CoroutineScope,
-    /** 演示模式下不压缩、不还原 */
     private val demo: DemoMode? = null,
     private val analytics: Analytics? = null,
 ) {
-    /** 对比页上的一张：压缩结果（或不能压缩的原因）与是否要应用 */
+    /** 对比页上的一张：压缩结果或不能压缩的原因，以及是否应用 */
     data class Entry(val preview: Preview, val checked: Boolean) {
         val prepared: Prepared? get() = (preview as? Preview.Ready)?.prepared
     }
@@ -60,7 +57,7 @@ class CompressionCoordinator(
 
         data class Preparing(override val quality: Int, override val eligible: Int, val done: Int, val total: Int) : Session
 
-        /** [remaining]：只压了样张时，应用后要在后台压缩的其余图片 */
+        /** [remaining]：只压了样张时，应用后在后台压缩的其余图片 */
         data class Review(
             override val quality: Int, override val eligible: Int, val eligibleBytes: Long, val skipped: Int,
             val entries: List<Entry>, val remaining: List<Long>, val maxSide: Int,
@@ -75,10 +72,10 @@ class CompressionCoordinator(
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
-    /** 结果提示（界面根部用 Toast 显示） */
+    /** 结果提示 */
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    /** 一组对比要压的图：样张、样张以外的其余图片与列表里显示的不能压缩的图 */
+    /** 一组对比：样张、其余图片，以及不能压缩的图 */
     private class Plan(
         val targets: List<ImageEntity>,
         val remaining: List<Long>,
@@ -94,13 +91,13 @@ class CompressionCoordinator(
     private var ruleId: String? = null
     private var job: Job? = null
 
-    /** 每次重新压缩（换质量）或结束对比都加一：过期的压缩结果不再显示、直接删掉 */
+    /** 换质量或结束对比时加一，过期的结果直接丢掉 */
     private var generation = 0
 
-    /** 对比页上取消勾选的图：换个质量重新压缩后仍然不勾 */
+    /** 取消勾选的图，换质量重压后仍然不勾 */
     private var unchecked = emptySet<Long>()
 
-    /** 压缩这些图（只处理其中能压缩的）；[ruleId] 是从哪条规则的预览页发起的，后台压缩时那一页显示进度 */
+    /** 压缩这些图里能压缩的；[ruleId] 是发起的规则，后台压缩时由那一页显示进度 */
     fun start(ids: Collection<Long>, ruleId: String? = null) {
         if (ids.isEmpty() || demo?.blocks() == true) return
         appScope.launch {
@@ -136,7 +133,7 @@ class CompressionCoordinator(
                 plan = Plan(
                     targets = targets,
                     remaining = eligible.map { it.id }.filterNot { it in chosen },
-                    // 张数不多时把不能压缩的也列出来，说明原因
+                    // 张数不多时列出不能压缩的图及原因
                     unavailable = if (images.size <= FULL_LIMIT) unavailable else emptyList(),
                     eligible = eligible.size,
                     eligibleBytes = eligible.sumOf { it.size },
@@ -149,7 +146,6 @@ class CompressionCoordinator(
         }
     }
 
-    /** 换个质量重新压缩 */
     fun setQuality(quality: Int) {
         val current = _session.value ?: return
         if (current.quality == quality) return
@@ -160,7 +156,6 @@ class CompressionCoordinator(
         prepare(quality)
     }
 
-    /** 对比页上勾选 / 取消一张 */
     fun toggle(imageId: Long) {
         synchronized(lock) {
             val review = _session.value as? Session.Review ?: return
@@ -212,7 +207,6 @@ class CompressionCoordinator(
         old?.let { analytics?.compressDiscarded(it.eligible, it.quality) }
     }
 
-    /** 详情里的「还原原图」 */
     fun restoreOriginal(imageId: Long) {
         if (demo?.blocks() == true) return
         appScope.launch {
@@ -241,7 +235,7 @@ class CompressionCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // 存储写满、文件访问断开：收起对比页，不一直停在「正在压缩」
+                // 存储写满或访问断开时收起对比页，不停在「正在压缩」
                 Timber.w(e, "Compress: prepare failed")
                 synchronized(lock) {
                     if (gen != generation) return@launch
@@ -254,7 +248,7 @@ class CompressionCoordinator(
             val entries = previews.map { Entry(it, checked = it is Preview.Ready && it.image.id !in skip) } +
                 current.unavailable.map { Entry(it, checked = false) }
             val review = Session.Review(quality, current.eligible, current.eligibleBytes, current.skipped, entries, current.remaining, current.maxSide)
-            // 期间换了质量或撤销：这批结果作废
+            // 期间换了质量或已撤销，这批结果作废
             if (!publish(gen, review)) {
                 compressor.discard(entries.mapNotNull { it.prepared })
                 return@launch
@@ -273,14 +267,14 @@ class CompressionCoordinator(
         true
     }
 
-    /** 按选择的顺序取图片（分批查，避免超出 SQL 参数上限） */
+    /** 按选择的顺序取图片 */
     private suspend fun load(ids: Collection<Long>): List<ImageEntity> {
         val dao = db.imageDao()
         val byId = ids.distinct().chunked(500).flatMap { dao.getAnyByIds(it) }.associateBy { it.id }
         return ids.distinct().mapNotNull { byId[it] }
     }
 
-    /** 大批量时在选择里均匀取样张 */
+    /** 在选中的图里均匀取样张 */
     private fun sample(images: List<ImageEntity>): List<ImageEntity> =
         List(SAMPLE_SIZE) { index -> images[index * images.size / SAMPLE_SIZE] }.distinctBy { it.id }
 
@@ -297,7 +291,7 @@ class CompressionCoordinator(
         /** 不超过这么多张时全部压出来对比 */
         const val FULL_LIMIT = 20
 
-        /** 超过时只压这么多张样张 */
+        /** 超过时压的样张数 */
         const val SAMPLE_SIZE = 6
     }
 }

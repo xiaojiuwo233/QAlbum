@@ -1,6 +1,6 @@
 package com.xjw.qalbum.service.video
 
-/** 认视频文件：先看后缀，没有认得的后缀时看文件头（QQ 缓存里的文件常常没有后缀） */
+/** 识别视频文件：先看后缀，没有认得的后缀时看文件头 */
 object VideoFiles {
 
     private val EXTENSIONS = mapOf(
@@ -10,16 +10,15 @@ object VideoFiles {
         "mpg" to "video/mpeg", "mpeg" to "video/mpeg", "vob" to "video/mpeg", "f4v" to "video/mp4", "rmvb" to "application/vnd.rn-realmedia-vbr",
     )
 
-    /** 这些后缀肯定不是视频，不用读文件头 */
+    /** 这些后缀不必读文件头 */
     private val NOT_VIDEO = setOf(
         "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "txt", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "rar",
         "7z", "apk", "amr", "silk", "slk", "mp3", "m4a", "aac", "wav", "flac", "ogg", "json", "xml", "db", "log", "tmp", "ini",
     )
 
-    /** 读文件头判断的最小大小：太小的不可能是能看的视频 */
+    /** 更小的不可能是视频 */
     const val MIN_PROBE_SIZE = 16L * 1024
 
-    /** 需要读文件头的字节数 */
     const val HEADER_BYTES = 32
 
     fun extension(path: String): String {
@@ -28,16 +27,15 @@ object VideoFiles {
         return if (dot <= 0) "" else name.substring(dot + 1).lowercase()
     }
 
-    /** 后缀是视频 */
     fun hasVideoExtension(path: String): Boolean = extension(path) in EXTENSIONS
 
-    /** 要不要读文件头：没有视频后缀、也不是明显的别的类型、又够大 */
+    /** 没有视频后缀、也不是已知的其他类型且够大时，才读文件头 */
     fun needsProbe(path: String, size: Long): Boolean =
         size >= MIN_PROBE_SIZE && extension(path).let { it !in EXTENSIONS && it !in NOT_VIDEO }
 
     fun mimeOf(path: String): String = EXTENSIONS[extension(path)] ?: "video/mp4"
 
-    /** 按文件头认视频容器（MP4 / MOV / 3GP、Matroska / WebM、AVI、FLV、ASF、MPEG） */
+    /** 按文件头识别 MP4、MOV、3GP、Matroska、WebM、AVI、FLV、ASF、MPEG */
     fun isVideoHeader(header: ByteArray?): Boolean {
         val h = header ?: return false
         if (h.size < 12) return false
@@ -55,7 +53,7 @@ object VideoFiles {
         return false
     }
 
-    /** ftyp 里表示静态图片（HEIF / AVIF）或纯音频（M4A）的品牌 */
+    /** ftyp 里表示静态图片或纯音频的品牌 */
     private val STILL_OR_AUDIO_BRANDS = setOf(
         "heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1", "avif", "avis", "m4a", "m4b", "m4p", "f4a",
     )

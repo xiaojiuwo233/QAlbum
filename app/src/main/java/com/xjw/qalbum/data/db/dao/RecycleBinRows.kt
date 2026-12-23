@@ -5,8 +5,8 @@ import androidx.room.Embedded
 import com.xjw.qalbum.data.db.entity.ImageEntity
 
 /**
- * 回收站里的一张图：一次删除的同一张图的各个版本算一组，[image] 是组里最大的文件（status = quarantined，
- * 路径换成了内部占位，原位置是 [originalPath]），[file] 是它在回收站里的文件，[thumbnail] 是移入时 App 生成的缩略图。
+ * 回收站里的一组：一次删除的同一张图的各个版本。[image] 是最大的那个文件，[file] 是它在回收站里的位置，
+ * [thumbnail] 是移入时生成的缩略图
  */
 data class TrashUnit(
     @Embedded val image: ImageEntity,
@@ -21,7 +21,7 @@ data class TrashUnit(
     @ColumnInfo(name = "q_bytes") val bytes: Long,
 )
 
-/** 压缩前保留的原图：[image] 是压缩后的图片（还在 QQ 缓存里），[originalSize] 是备份的大小 */
+/** 压缩前保留的原图：[image] 是压缩后的图片，[originalSize] 是备份的大小 */
 data class BackupUnit(
     @Embedded val image: ImageEntity,
     @ColumnInfo(name = "b_created") val createdAt: Long,
@@ -29,5 +29,5 @@ data class BackupUnit(
     @ColumnInfo(name = "b_size") val originalSize: Long,
 )
 
-/** 回收站里按删除原因的张数 */
+/** 各删除原因的张数 */
 data class TrashReasonRow(val reason: String, val count: Int)

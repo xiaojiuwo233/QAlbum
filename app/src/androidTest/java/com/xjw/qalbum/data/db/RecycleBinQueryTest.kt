@@ -24,10 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * 回收站页的查询：同一次删除的各版本合成一格（组里最大的文件代表，张数与大小按整组），按移入时间 / 整组大小排序，
- * 按删除原因筛选，分组计数与「点标题全选」的范围一致；压缩前的原图按压缩时间与原图大小。
- */
+/** 回收站页的查询：同一次删除的各版本为一格，排序、筛选与分组计数一致 */
 @RunWith(AndroidJUnit4::class)
 class RecycleBinQueryTest {
     @get:Rule val database = TestDatabase()
@@ -38,7 +35,7 @@ class RecycleBinQueryTest {
 
     @Test
     fun eachDeletionIsOneTileRepresentedByItsLargestFile() = runBlocking {
-        // 旧图片：原图、预览图、缩略图一起删（3 天前）；缩略图规则只删了一张缩略图（今天）；只删了一张原图（昨天）
+        // 旧图片整组（3 天前）、一张缩略图（今天）、一张原图（昨天）
         val old = trashGroup("旧图片", now - 3 * day, "chatimg" to 200_000L, "chatraw" to 2_000_000L, "chatthumb" to 20_000L)
         val thumb = trashGroup("QQ 缩略图", now, "chatthumb" to 30_000L)
         val single = trashGroup("用户批量删除", now - day, "chatraw" to 500_000L)
@@ -105,7 +102,7 @@ class RecycleBinQueryTest {
 
     private data class Group(val rep: Long, val group: String)
 
-    /** 一次删除的一组文件；返回组里最大的那张的图片 id */
+    /** 一次删除的一组文件，返回最大的那张的 id */
     private suspend fun trashGroup(
         reason: String, at: Long, vararg files: Pair<String, Long>, state: String = "ready",
     ): Group {

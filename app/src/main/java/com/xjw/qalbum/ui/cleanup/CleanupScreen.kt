@@ -103,14 +103,14 @@ import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-/** 下一次切子页不播动画（用一次就失效；不是快照状态，在转场规格里读写不触发重组） */
+/** 下一次切换子页不播动画，用一次就失效。不是快照状态，在转场里读写不会触发重组 */
 private class OneShot {
     var armed = false
 
     fun take(): Boolean = armed.also { armed = false }
 }
 
-/** 清理页里的子页：主页、某条规则的预览、按时间清理、回收站、视频、QQ 缓存（[parent] 是返回时回到哪一页） */
+/** 清理页的子页；[parent] 是返回的位置 */
 private data class CleanupPage(val kind: String, val ruleId: String? = null, val parent: String = MAIN) {
     val depth: Int get() = when {
         kind == MAIN -> 0
@@ -136,16 +136,13 @@ private data class CleanupPage(val kind: String, val ruleId: String? = null, val
     }
 }
 
-/**
- * 清理页根：在「主页 / 规则预览 / 按时间清理 / 回收站 / 视频 / QQ 缓存」之间内部切换，共享同一个 [CleanupViewModel]。
- * 进入子页时通过 [onSubPageChange] 通知外层隐藏底部导航栏。
- */
+/** 清理页的根：在各子页之间切换，共用一个 [CleanupViewModel]。子页显示时用 [onSubPageChange] 隐藏底部导航栏 */
 @Composable
 fun CleanupScreen(
     contentPadding: PaddingValues,
     onOpenSources: () -> Unit,
     onSubPageChange: (Boolean) -> Unit,
-    /** 从概览点了「回收站」：直接打开回收站（打开后调 [onRecycleBinOpened]） */
+    /** 从概览直接打开回收站 */
     openRecycleBin: Boolean = false,
     onRecycleBinOpened: () -> Unit = {},
     viewModel: CleanupViewModel = koinViewModel(),
@@ -154,13 +151,13 @@ fun CleanupScreen(
     var page by rememberSaveable(stateSaver = CleanupPage.Saver) { mutableStateOf(CleanupPage(CleanupPage.MAIN)) }
     val slideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    // 主页与按时间页的滚动位置放在切页之外：从规则预览返回时停在原处
+    // 滚动位置放在子页之外，返回时停在原处
     val mainScroll = rememberScrollState()
     val mainBar = rememberTopAppBarState()
     val timeList = rememberLazyListState()
     val timeBar = rememberTopAppBarState()
 
-    // 回收站操作的结果经共享状态回到任意存活页面（规则执行与压缩的结果在界面根部提示，见 CompressionHost）
+    // 回收站操作的结果
     LaunchedEffect(Unit) {
         viewModel.message.collect { msg ->
             if (msg != null) {
@@ -169,7 +166,7 @@ fun CleanupScreen(
             }
         }
     }
-    // 从概览直接进回收站：不播子页切换动画（清理页本身正在淡入）
+    // 从概览进入时不播子页动画，清理页本身正在淡入
     val skipTransition = remember { OneShot() }
     LaunchedEffect(openRecycleBin) {
         if (!openRecycleBin) return@LaunchedEffect
@@ -180,7 +177,6 @@ fun CleanupScreen(
         onRecycleBinOpened()
     }
     LaunchedEffect(page.kind) { onSubPageChange(page.kind != CleanupPage.MAIN) }
-    // 统计：清理页和它的各个子页（规则只记规则 id，按时间清理的时间段记为 range）
     val analytics = koinInject<Analytics>()
     LaunchedEffect(page.kind, page.ruleId) {
         analytics.screen(
@@ -254,12 +250,11 @@ fun CleanupScreen(
         }
     }
 
-    // 清空回收站等操作的进度模态提升到根部：无论处于哪个子页都保持输入屏蔽
+    // 进度对话框放在根部，在哪个子页都能挡住操作
     val purgeProgress by viewModel.purgeProgress.collectAsState()
     purgeProgress?.let { PurgeProgressDialog(it) }
 }
 
-/** 清理主页：存储概览 + 清理建议（规则）+ 按时间 / 按聊天 / 回收站 */
 @Composable
 private fun CleanupMainScreen(
     contentPadding: PaddingValues,
@@ -328,7 +323,7 @@ private fun CleanupMainScreen(
                 }
             }
             if (chatAvailable) {
-                // 不显示时不订阅：这几条统计要翻几遍整张表
+                // 不显示时不订阅，这几条统计很慢
                 val chatRules by viewModel.chatRules.collectAsState()
                 StaggeredEntrance(2) {
                     SegmentedGroup(header = "按聊天") {
@@ -343,7 +338,6 @@ private fun CleanupMainScreen(
                         }
                         chatRules.forEach { card ->
                             item(card.rule.id) { position ->
-                                // 还没读取来源时先去来源页
                                 val blocked = chatRuleBlocker(card.rule, sources)
                                 SegmentedNavigationItem(
                                     position = position,
@@ -402,7 +396,7 @@ private fun CleanupMainScreen(
     }
 }
 
-/** 规则列表的副标题：参数 · 张数 · 大小（压缩按当前质量显示预计能省多少） */
+/** 参数、张数与大小；压缩显示按当前质量估算的节省 */
 internal fun ruleSubtitle(card: RuleCard, quality: Int): String {
     val option = card.rule.subtitle(card.option)
     val stats = card.stats ?: return listOf(option, "统计中…").filter { it.isNotBlank() }.joinToString(" · ")
@@ -415,7 +409,7 @@ internal fun ruleSubtitle(card: RuleCard, quality: Int): String {
     return listOf(option, detail).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-/** 手机照片原图（长边缩到 2560）按质量压缩大致能省的比例，只用于提示 */
+/** 手机照片按质量压缩大致能省的比例，只用于提示 */
 internal fun compressSaving(quality: Int): Double = when {
     quality >= 90 -> 0.55
     quality >= 80 -> 0.68
@@ -436,17 +430,14 @@ internal fun ruleIcon(rule: CleanupRule): ImageVector = when (rule) {
     is CleanupRule.TimeRange -> Icons.Outlined.CalendarMonth
 }
 
-/**
- * 按聊天的规则还不能用时的说明（null = 可以用）。读过来源就能用（之后切回 Shizuku 也行，清理只需要文件访问）；
- * 「聊天记录已删除」还要完整读取过一次。
- */
+/** 按聊天的规则不能用的原因，可用时为 null */
 internal fun chatRuleBlocker(rule: CleanupRule, sources: SourcesState): String? = when {
     !sources.read -> "先读取一次聊天来源"
     rule == CleanupRule.DeletedChats && sources.completeReadAt <= 0 -> "需要完整读取一次聊天来源"
     else -> null
 }
 
-/** 存储概览：缓存总大小 + 原图 / 预览图 / 缩略图占比条 + 已归档数 */
+/** 存储概览：总大小、各版本占比与归档数 */
 @Composable
 private fun StorageCard(storage: StorageOverview?, archived: Int) {
     Card(
@@ -517,7 +508,7 @@ private fun StorageCard(storage: StorageOverview?, archived: Int) {
 
 private data class StoragePart(val label: String, val bytes: Long, val count: Int, val color: Color)
 
-/** 正在执行的规则：进度 + 停止（也可以在通知栏停止） */
+/** 正在执行的规则，可以停止 */
 @Composable
 internal fun RunningCard(running: CleanupRunner.Running, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     Card(
@@ -544,7 +535,7 @@ internal fun RunningCard(running: CleanupRunner.Running, onCancel: () -> Unit, m
     }
 }
 
-/** 清理 / 移入回收站进度对话框：完成后由调用方置空自动消失，不可手动关闭；不到半秒就做完的操作不弹出，免得一闪而过 */
+/** 批量操作的进度，不能手动关闭；不到半秒就完成的不显示 */
 @Composable
 internal fun PurgeProgressDialog(progress: PurgeProgress) {
     var visible by remember { mutableStateOf(false) }

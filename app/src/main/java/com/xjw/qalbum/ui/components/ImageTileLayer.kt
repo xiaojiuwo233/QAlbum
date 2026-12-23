@@ -28,9 +28,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** 算分块要的几样：视口、图片节点（整张放下的大小）、缩放与偏移（同 ZoomableImage）、整图解码出来的像素大小 */
+/** 计算分块所需的参数：视口、整张放下的大小、缩放与偏移、整图解码后的大小 */
 internal data class TileInput(val viewport: Size, val node: Size, val scale: Float, val offset: Offset, val base: Size) {
-    /** 手势或动画偶尔算出 NaN / 无穷（双指缩放的中心点就出过 NaN）：这一帧不分块，不能拿去取整 */
+    /** 缩放偶尔会算出无效值，这一帧不分块 */
     val isFinite: Boolean
         get() = scale.isFinite() && offset.x.isFinite() && offset.y.isFinite() &&
             viewport.isFinite() && node.isFinite() && base.isFinite()
@@ -38,24 +38,20 @@ internal data class TileInput(val viewport: Size, val node: Size, val scale: Flo
     private fun Size.isFinite() = width.isFinite() && height.isFinite()
 }
 
-/**
- * 放大后叠在整图上的清晰分块。整图按看图页大小解码，放大几倍后就糊了（长图整张放下时只有一百多像素宽）：
- * 缩放超过整图的清晰度时，按当前缩放选 2 的幂的采样率，只解码看得见的几块（四周多备一些），由近到远一块块解，
- * 画在整图上面；没解好的地方先露出整图。所有看图页共用一个解码线程，翻走、换图时释放。
- */
+/** 放大后叠在整图上的清晰分块：缩放超过整图的清晰度时，只解码看得见的部分，由近到远。所有看图页共用一个解码线程 */
 internal class ImageTileLayer(
     private val scope: CoroutineScope,
     private val openSource: suspend () -> ImageTileSource?,
 ) {
     private data class Key(val sample: Int, val col: Int, val row: Int)
 
-    /** 一块：[rect] 是图上的范围，[src] 是它在解出来的位图里的范围（四周多解了一圈） */
+    /** [rect] 是图上的范围，[src] 是它在位图里的范围，四周多解一圈 */
     private class Tile(val bitmap: Bitmap, val rect: IntRect, val src: Rect)
 
     private var source: ImageTileSource? = null
     private var opening: Job? = null
     private var unusable = false
-    /** 转正后的原图大小与用的方向（和整图对得上的那个） */
+    /** 转正后的原图大小与采用的方向 */
     private var image: IntSize? = null
     private var orientation = ExifInterface.ORIENTATION_NORMAL
     private val tiles = mutableStateMapOf<Key, Tile>()
@@ -68,25 +64,25 @@ internal class ImageTileLayer(
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val dst = RectF()
 
-    /** 缩放或位置变了：重新算要哪些块 */
+    /** 缩放或位置变化后重新计算 */
     fun update(input: TileInput) {
         last = input
         if (unusable || !input.isFinite || input.base.width <= 0f || input.node.width <= 0f || input.viewport.width <= 0f || input.scale <= 0f) return
-        // 整图的清晰度还够（每个整图像素放大不到 1.15 倍）就不用分块
+        // 整图的清晰度还够
         if (input.node.width * input.scale / input.base.width <= SHARP_ENOUGH) return setWanted(emptyList())
         val image = image ?: return ensureOpen(input)
         val k = max(input.node.width / image.width, input.node.height / image.height)
         val sample = TileMath.sampleSize(k * input.scale)
-        // 整图本身就有这么清楚（原图本来就不大）
+        // 原图本来就不大
         if (sample >= image.width / input.base.width) return setWanted(emptyList())
-        // 先解屏幕上看得见的（离屏幕中心近的先），再解四周多备的
+        // 先解屏幕上看得见的，再解四周的
         val shown = visible(input, image, k, margin = false)
         val core = TileMath.tilesCovering(shown, sample, image)
         val around = TileMath.tilesCovering(visible(input, image, k, margin = true), sample, image).filterNot { it in core }
         setWanted((core + around).map { (col, row) -> Key(sample, col, row) })
     }
 
-    /** 不需要了（翻走、缩回整张）：丢掉解好的块，解码器留着 */
+    /** 丢掉解好的块，保留解码器 */
     fun clear() {
         wanted = emptyList()
         tiles.clear()
@@ -102,9 +98,9 @@ internal class ImageTileLayer(
         source = null
     }
 
-    /** 在图片节点里画（节点大小 = 整张放下的大小，缩放平移由外面的 graphicsLayer 做）：粗的先画，细的盖在上面 */
+    /** 粗的先画，细的盖在上面 */
     fun draw(scope: DrawScope) {
-        // 先读 tiles（快照状态，[image] 不是）：头一次画时还没有块也订阅上，块解好了才会重画
+        // 先读 tiles 以便订阅，块解好后才会重画
         if (tiles.isEmpty()) return
         val image = image ?: return
         val node = scope.size
@@ -120,7 +116,7 @@ internal class ImageTileLayer(
         }
     }
 
-    /** 视口在图上（转正后的原图像素）的范围；[margin] 时四周多备一些（上下各半屏、左右各四分之一屏），滑动时不用等 */
+    /** 视口在图上的范围；[margin] 为真时四周多备一些，滑动时不用等 */
     private fun visible(input: TileInput, image: IntSize, k: Float, margin: Boolean): IntRect {
         val left = (input.node.width - image.width * k) / 2f
         val top = (input.node.height - image.height * k) / 2f
@@ -161,7 +157,7 @@ internal class ImageTileLayer(
                 unusable = true
                 return@launch
             }
-            // 方向用和整图对得上的那个：Coil 套用了 EXIF 就跟着转，没套用就不转；都对不上就不分块
+            // 与整图的方向保持一致，对不上时不分块
             val baseAspect = input.base.width / input.base.height
             fun matches(size: IntSize) = abs(size.width.toFloat() / size.height - baseAspect) <= baseAspect * 0.02f
             val withExif = TileMath.orientedSize(opened.rawSize.width, opened.rawSize.height, opened.exifOrientation)
@@ -209,7 +205,7 @@ internal class ImageTileLayer(
         }
     }
 
-    /** 超过上限时先丢不在当前视口附近的块（最早解的先丢） */
+    /** 超过上限时先丢掉视口之外最早解的 */
     private fun evict() {
         if (tiles.size <= MAX_TILES) return
         val keep = wanted.toHashSet()
@@ -225,10 +221,10 @@ internal class ImageTileLayer(
     private companion object {
         const val SHARP_ENOUGH = 1.15f
 
-        /** 最多留多少块（512×512 一块约 1 MB） */
+        /** 一块 512×512 约 1 MB */
         const val MAX_TILES = 40
 
-        /** 所有看图页共用一个解码线程：同一时间只有当前这张在解，不和缩略图加载抢 */
+        /** 同一时间只解一块，不与缩略图争抢 */
         @OptIn(ExperimentalCoroutinesApi::class)
         val TileDecoding = Dispatchers.IO.limitedParallelism(1)
     }

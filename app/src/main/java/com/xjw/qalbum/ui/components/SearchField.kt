@@ -27,9 +27,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 
-/**
- * 胶囊形搜索框（M3 搜索栏外观）：前导放大镜，有内容时出现清除按钮。
- */
 @Composable
 fun SearchField(
     value: String,

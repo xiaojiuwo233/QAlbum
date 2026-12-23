@@ -41,9 +41,7 @@ import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.File
 
-/**
- * 设置首页与各二级页共用的 ViewModel（每个页面各一个实例）：读写设置、检测文件访问、发起扫描。
- */
+/** 设置首页与各二级页共用，每个页面各一个实例 */
 class SettingsViewModel(
     private val context: Context,
     private val settings: SettingsRepository,
@@ -56,10 +54,7 @@ class SettingsViewModel(
     private val analytics: Analytics? = null,
 ) : ViewModel() {
 
-    /**
-     * 设置落盘统一走 App 级 [appScope]，而非 [viewModelScope]：二级设置页改完常直接返回，
-     * 页面的 viewModelScope 会随返回取消，写入会丢。全部写入经 [persistMutex] 串行。
-     */
+    /** 在应用范围里保存：改完常直接返回，页面范围会随之取消 */
     private fun persist(block: suspend () -> Unit) {
         appScope.launch { persistMutex.withLock { block() } }
     }
@@ -73,14 +68,14 @@ class SettingsViewModel(
 
     private val _access = MutableStateFlow<AccessState?>(null)
 
-    /** 当前访问方式的检测结果（null = 还没检测） */
+    /** 检测结果，还没检测时为 null */
     val access: StateFlow<AccessState?> = _access.asStateFlow()
 
     private var accessJob: Job? = null
 
     /**
-     * 检测当前（或刚选的 [mode]）访问方式：授权状态，以及能不能读到图片目录（[path] 为刚改的目录，设置还没落盘时传入）。
-     * 同一方式重新检测时先留着上次的结果（回到页面不闪「检测中」），换了方式或 [showProgress]（手动刷新、重试）才显示检测中。
+     * 检测访问方式：授权状态，以及能否读到图片目录。[mode]、[path] 是刚改的、可能还没保存的值。
+     * 重新检测时先保留上次的结果，换了方式或 [showProgress] 时才显示检测中
      */
     fun checkAccess(mode: AccessMode? = null, path: String? = null, showProgress: Boolean = false) {
         accessJob?.cancel()
@@ -92,12 +87,12 @@ class SettingsViewModel(
             }
             val state = withContext(Dispatchers.IO) { probeAccess(target, path ?: settings.chatpicPath.first()) }
             _access.value = state
-            // 页面刚打开时设置还没读出来，会先按默认的 Shizuku 检测一次：不是当前方式的结果不记
+            // 设置没读出来时会先按默认方式检测一次，这种结果不记
             if (target == settings.accessMode.first()) analytics?.accessChecked(target.name.lowercase(), state.resultCode())
         }
     }
 
-    /** 统计用的检测结果 */
+    /** 统计用的结果 */
     private fun AccessState.resultCode(): String = when {
         shizuku?.state == ShizukuState.NotInstalled -> "not_installed"
         shizuku?.state == ShizukuState.NotRunning -> "not_running"
@@ -121,27 +116,24 @@ class SettingsViewModel(
 
     fun setAccessMode(mode: AccessMode) {
         persist { settings.setAccessMode(mode) }
-        // 落盘是异步的，这里直接检测选中的方式，不读设置
+        // 设置还没保存，直接检测选中的方式
         checkAccess(mode)
     }
 
-    /** 高级功能（读取并解密 QQ 数据库），只能在这里的 Root 方式下开启 */
     val advancedFeatures: StateFlow<Boolean> = settings.advancedFeatures.state(false)
 
-    /** 第一次开启时看过风险提示（null = 还没读出来） */
+    /** 还没读出来时为 null */
     val advancedRiskAcknowledged: StateFlow<Boolean?> = settings.advancedRiskAcknowledged.state(null)
 
     fun setAdvancedFeatures(enabled: Boolean) {
         persist { settings.setAdvancedFeatures(enabled) }
     }
 
-    /** 风险提示里点了开启 */
     fun enableAdvancedFeatures() {
         analytics?.advancedRisk(confirmed = true)
         persist { settings.enableAdvancedFeatures() }
     }
 
-    /** 风险提示里点了取消 */
     fun cancelAdvancedFeatures() {
         analytics?.advancedRisk(confirmed = false)
     }
@@ -150,7 +142,7 @@ class SettingsViewModel(
         requestShizukuPermission()
     }
 
-    /** Shizuku 启动、退出、授权结果回来时重新检测（只在 Shizuku 模式下） */
+    /** Shizuku 的状态变化后重新检测 */
     private val shizukuChanged: () -> Unit = {
         if (_access.value?.mode == AccessMode.SHIZUKU) checkAccess(AccessMode.SHIZUKU)
     }
@@ -181,13 +173,12 @@ class SettingsViewModel(
     val scanProgress: StateFlow<ScanProgress?> = scanController.progress
     val scanAutomatic: StateFlow<Boolean> = scanController.automatic
 
-    /** 后台自动扫描（每 6 小时）与上次的结果 */
     val autoScan: StateFlow<Boolean> = settings.autoScan.state(true)
     val autoScanLast: StateFlow<String?> = settings.autoScanLast.state(null)
 
     fun setAutoScan(enabled: Boolean) = persist { settings.setAutoScan(enabled) }
 
-    /** 保存图片目录；空的不保存，返回是否保存了 */
+    /** 空的不保存，返回是否已保存 */
     fun setChatpicPath(path: String): Boolean {
         val trimmed = path.trim()
         if (trimmed.isBlank()) return false
@@ -208,13 +199,13 @@ class SettingsViewModel(
         persist { settings.setQuarantineRetentionDays(days) }
     }
 
-    /** 每周自动执行的规则 id */
+    /** 每周自动执行的规则 */
     val scheduledCleanup: StateFlow<Set<String>> = settings.scheduledCleanupRules.state(emptySet())
 
-    /** 上次定时清理的结果（没跑过为 null） */
+    /** 没有执行过时为 null */
     val scheduledCleanupLast: StateFlow<String?> = settings.scheduledCleanupLast.state(null)
 
-    /** 能定时执行的规则与它们当前的参数（如「30 天前」）；按聊天的规则只在能用时列出 */
+    /** 能定时执行的规则及其当前参数 */
     val scheduledRules: StateFlow<List<Pair<CleanupRule, String>>> = combine(
         combine(
             ScheduledCleanup.eligible.map { rule ->
@@ -231,7 +222,7 @@ class SettingsViewModel(
         persist { settings.setScheduledCleanupRule(ruleId, enabled) }
     }
 
-    /** 这条规则现在执行会移入多少张、多大（开启每周自动清理前确认用） */
+    /** 现在执行会移入多少 */
     suspend fun scheduledRulePreview(rule: CleanupRule): RuleStats = withContext(Dispatchers.IO) { cleanupScheduler.preview(rule) }
 
     // ---- 原图压缩 ----
@@ -246,7 +237,7 @@ class SettingsViewModel(
     fun setCompressKeepOriginal(keep: Boolean) = persist { settings.setCompressKeepOriginal(keep) }
     fun setCompressCompare(enabled: Boolean) = persist { settings.setCompressCompare(enabled) }
 
-    /** 压缩质量演示：内置照片按当前质量实际压一次 */
+    /** 内置照片按当前质量压缩一次 */
     val compressDemoResult: StateFlow<CompressDemo.Result?> = settings.compressQuality
         .mapLatest { compressDemo.render(it) }
         .state(null)
@@ -274,13 +265,12 @@ class SettingsViewModel(
     fun setArchiveVisible(visible: Boolean) = persist { settings.setArchiveVisible(visible) }
     fun setDetailSharedTransition(enabled: Boolean) = persist { settings.setDetailSharedTransition(enabled) }
 
-    /** 新建 / 删除导出子目录（SettingsRepository 内部已走 appScope 落盘） */
     fun addExportSubdir(name: String) = settings.addExportSubdir(name)
     fun removeExportSubdir(name: String) = settings.removeExportSubdir(name)
 
     // ---- 首页摘要 ----
 
-    /** 数据库文件与日志的大小（首页「存储空间」「日志」的副标题） */
+    /** 数据库与日志的大小 */
     val footprint: StateFlow<Footprint?> = MutableStateFlow<Footprint?>(null).also { flow ->
         viewModelScope.launch(Dispatchers.IO) {
             val db = context.getDatabasePath(AppDatabase.DB_NAME)
@@ -290,13 +280,11 @@ class SettingsViewModel(
 
     data class Footprint(val databaseBytes: Long, val logBytes: Long)
 
-    /** 详细日志开着（首页「日志」的副标题提醒一下） */
     val detailedLog: StateFlow<Boolean> = settings.detailedLog.state(false)
 
-    /** 同意了用户协议（引导里或协议更新后） */
     fun acceptAgreement() = persist { settings.setAgreementVersion(AGREEMENT_VERSION) }
 
-    /** 首次引导走完；[scan] 是点了开始扫描 */
+    /** [scan] 为真时开始扫描 */
     fun finishOnboarding(scan: Boolean) {
         val access = _access.value
         analytics?.onboardingDone(scan, (access?.mode ?: AccessMode.SHIZUKU).name.lowercase(), access?.ready == true)
@@ -304,15 +292,12 @@ class SettingsViewModel(
     }
 
     companion object {
-        /** 设置写串行锁（公平）：见 [persist]；跨页面 ViewModel 实例共用，防先后两页的写乱序覆盖 */
+        /** 各页面共用，避免先后写入乱序 */
         private val persistMutex = Mutex()
     }
 }
 
-/**
- * 文件访问的检测结果。[shizuku] 只在 Shizuku 模式下有；[granted] 为 null 表示还没走到这一步；
- * [folderFound] 是能不能找到图片目录，[folderReadable] 是当前身份能否读取并进入目录。
- */
+/** [granted] 为 null 表示还没检测到这一步；[folderFound] 能否找到图片目录，[folderReadable] 能否列出内容 */
 data class AccessState(
     val mode: AccessMode,
     val checking: Boolean = false,
@@ -321,6 +306,6 @@ data class AccessState(
     val folderFound: Boolean? = null,
     val folderReadable: Boolean? = null,
 ) {
-    /** 可以扫描、清理 */
+    /** 可以扫描与清理 */
     val ready: Boolean get() = granted == true && folderFound == true && folderReadable == true
 }

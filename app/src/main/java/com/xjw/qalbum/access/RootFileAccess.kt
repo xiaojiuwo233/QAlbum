@@ -9,27 +9,20 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.InputStream
 
-/**
- * Root 模式文件访问实现（基于 libsu）
- *
- * Root 模式比 Shizuku 多了访问 QQ 私有目录的能力（QQNT 数据库）。
- * **扫描管线不走这里**——它优先使用 AIDL RootService（com.xjw.qalbum.fileops，
- * 原生 IO），仅在绑定失败时降级 shell 流式命令。
- */
+/** Root 方式的文件访问（libsu）。扫描优先用 RootFileOpsService，只在绑定失败时用这里的命令 */
 class RootFileAccess : FileAccessProvider {
 
     override fun getAccessMode(): AccessMode = AccessMode.ROOT
 
     override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
         try {
-            // libsu 会一直用第一次建的 shell：那时还没授权的话缓存的是普通 shell，
-            // 用户之后在 Root 管理器里允许了也拿不到 root，所以先关掉它，下面重新建（会再请求一次 root）。
-            // 关掉后第一次取缓存还会拿到这个已关的 shell（同时清掉缓存），所以再取一次
+            // libsu 会一直沿用第一次建的 shell，当时没授权的话要关掉重建。
+            // 关掉后第一次仍会取到这个已关的 shell，所以再取一次
             Shell.getCachedShell()?.takeIf { !it.isRoot }?.let { stale ->
                 stale.close()
                 Shell.getCachedShell()
             }
-            // libsu 在第一次调用时会异步请求 root，需要主动等待结果
+            // 第一次调用会请求 Root，要等结果
             Shell.getShell().isRoot
         } catch (t: Throwable) {
             Timber.w(t, "RootFileAccess isAvailable() failed")
@@ -73,20 +66,19 @@ class RootFileAccess : FileAccessProvider {
             if (paths.isEmpty()) return@withContext emptyList()
             val result = ArrayList<ByteArray?>(paths.size)
             for (chunk in paths.chunked(SHELL_HEADER_CHUNK)) {
-                // 整批一条命令走 libsu 常驻 shell：脚本内逐项 head|base64 带定界输出，
-                // 避免每文件一次 SuFileInputStream 开流往返
+                // 一批文件一条命令
                 val parsed = parseBatchHeaderOutput(runScriptOut(buildBatchReadHeaderScript(chunk, n)), chunk.size)
                 if (parsed != null) {
                     result.addAll(parsed)
                 } else {
-                    // 定界段数不符（输出被截断/base64 不可用）：该批退回逐文件读，保证正确性
+                    // 输出不完整时逐个读取
                     for (p in chunk) result.add(readHeader(p, n))
                 }
             }
             result
         }
 
-    /** 在 libsu 常驻 root shell 执行脚本，返回 stdout 各行拼接（失败返回空串） */
+    /** 返回标准输出，失败时为空 */
     private fun runScriptOut(script: String): String =
         runCatching { Shell.cmd(script).exec().out.joinToString("\n") }.getOrDefault("")
 }

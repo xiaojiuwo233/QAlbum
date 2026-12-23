@@ -4,14 +4,9 @@ import rikka.shizuku.Shizuku
 import timber.log.Timber
 import java.lang.reflect.Method
 
-/**
- * `Shizuku.newProcess` 的反射封装（13.x 之后是 hidden API，@RestrictTo）。
- * 供 [ShizukuFileAccess]（cat / head 等单文件操作）与扫描兜底的
- * ShizukuStreamingShell 共用。扫描主路径已改走 UserService binder，不依赖它。
- */
+/** 反射调用 Shizuku.newProcess（13.x 起为隐藏接口） */
 internal object ShizukuShell {
 
-    /** 反射 Method 只解析一次后缓存：原先每次调用都 getDeclaredMethod，逐文件操作时纯属浪费。 */
     private val newProcessMethod: Method? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         try {
             Shizuku::class.java.getDeclaredMethod(

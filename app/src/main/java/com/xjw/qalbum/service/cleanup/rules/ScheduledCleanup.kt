@@ -10,11 +10,8 @@ import com.xjw.qalbum.ui.common.formatDateTime
 import kotlinx.coroutines.flow.first
 
 /**
- * 定时清理：把设置里选中的规则（各用当前参数）命中的图依次移入回收站，返回汇总。
- * 没有文件访问（Shizuku 没在跑、Root 没授权）就整次跳过；按聊天的规则没读取过来源时命中为 0，关了高级功能时不执行。
- *
- * [accessError] 为文件访问不可用的原因（可用为 null），[trash] 移入回收站并返回处理的张数
- * （实际由 QuarantineManager / CleanupRunner 提供，测试里可以换掉）。
+ * 定时清理：把选中的规则命中的图依次移入回收站。没有文件访问时跳过；关了高级功能时不执行按聊天的规则。
+ * [accessError] 是文件访问不可用的原因，[trash] 移入回收站并返回张数
  */
 class ScheduledCleanup(
     private val settings: SettingsRepository,
@@ -23,7 +20,7 @@ class ScheduledCleanup(
     private val trash: suspend (ids: List<Long>, title: String, linkedVersions: Boolean) -> Int,
     private val analytics: Analytics? = null,
 ) {
-    /** [moved] 移入回收站的张数，[bytes] 约占用，[parts] 每条规则的结果；[skipped] 没执行的原因 */
+    /** [moved] 移入的张数，[parts] 各规则的结果，[skipped] 没有执行的原因 */
     data class Summary(val moved: Int, val bytes: Long, val parts: List<String>, val skipped: String? = null) {
         val text: String
             get() = when {
@@ -51,11 +48,11 @@ class ScheduledCleanup(
         return summary
     }
 
-    /** [rule] 现在执行的话会移入多少（开启前给用户确认） */
+    /** 现在执行会移入多少，开启前给用户确认 */
     suspend fun preview(rule: CleanupRule, now: Long = System.currentTimeMillis()): RuleStats =
         db.cleanupRuleDao().stats(RuleSql.stats(rule.where(optionOf(rule), now), rule.scope))
 
-    /** 规则页上选的条件（选项已经没有了就用默认的） */
+    /** 规则页上选的参数，已不存在时用默认的 */
     private suspend fun optionOf(rule: CleanupRule): Int =
         settings.cleanupRuleParam(rule.id).first()?.takeIf { rule.option(it) != null } ?: rule.defaultOption
 
@@ -78,7 +75,7 @@ class ScheduledCleanup(
     }
 
     companion object {
-        /** 能定时执行的规则：移入回收站的规则（压缩要先看效果，不自动做） */
+        /** 压缩要先看效果，不能定时执行 */
         val eligible: List<CleanupRule> get() = (CleanupRule.listed + CleanupRule.chat).filter { it.action == RuleAction.TRASH }
     }
 }

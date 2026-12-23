@@ -14,24 +14,14 @@ import timber.log.Timber
 import java.io.IOException
 import java.io.InputStream
 
-/**
- * Shizuku 模式文件访问实现
- *
- * 命令执行通过 Shizuku.newProcess(...) 派发到 shell 用户（UID 2000），
- * 文件读取通过 `cat` / `head -c` 的进程 stdout 管道完成。
- *
- * 说明：[Shizuku.newProcess] 在 13.x 之后是 hidden API（@RestrictTo），
- * 这里经 [ShizukuShell] 反射调用。**扫描管线已不走这里**——它优先使用
- * AIDL UserService（com.xjw.qalbum.fileops），仅在绑定失败时降级 shell。
- */
+/** Shizuku 方式的文件访问，用 shell 命令读取。扫描优先用 FileOpsUserService，只在绑定失败时用这里的命令 */
 class ShizukuFileAccess : FileAccessProvider {
 
     override fun getAccessMode(): AccessMode = AccessMode.SHIZUKU
 
     override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
         try {
-            // pingBinder = true 表示 Shizuku 服务已经在跑
-            // 同时需要 App 已经被授权（PERMISSION_GRANTED）
+            // 服务在运行，且已授权
             Shizuku.pingBinder() &&
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         } catch (t: Throwable) {
@@ -72,26 +62,21 @@ class ShizukuFileAccess : FileAccessProvider {
         if (!isAvailable()) return List(paths.size) { null }
         val result = ArrayList<ByteArray?>(paths.size)
         for (chunk in paths.chunked(SHELL_HEADER_CHUNK)) {
-            // 整批一次起进程：脚本内逐项 head|base64 带定界输出，避免每文件一次 newProcess
+            // 一批文件一条命令
             val parsed = parseBatchHeaderOutput(runShell(buildBatchReadHeaderScript(chunk, n)), chunk.size)
             if (parsed != null) {
                 result.addAll(parsed)
             } else {
-                // 定界段数不符（输出被截断/base64 不可用）：该批退回逐文件读，保证正确性
+                // 输出不完整时逐个读取
                 for (p in chunk) result.add(readHeader(p, n))
             }
         }
         return result
     }
 
-    // ---- 内部实现 ----
-
     /**
-     * 起 shell 子进程执行 [cmd]，在当前协程消费其输出后返回；进程创建失败/执行异常返回 null。
-     *
-     * - 整段脚本 stderr 重定向 /dev/null：无人消费的 stderr 管道写满会把子进程与阻塞读一起卡死
-     * - 管道阻塞读不可被线程 interrupt 打断，取消时由 watcher 协程 destroy 关闭管道解除阻塞
-     * - finally 兜底 destroy，杜绝子进程与管道 fd 泄漏
+     * 在 shell 子进程里执行 [cmd] 并用 [consume] 读取输出，失败时为 null。
+     * 丢弃 stderr，写满会卡住；取消时关掉子进程，否则读取不会停
      */
     private suspend fun <T : Any> execShell(cmd: String, consume: (Process) -> T): T? =
         withContext(Dispatchers.IO) {
@@ -99,7 +84,7 @@ class ShizukuFileAccess : FileAccessProvider {
                 ?: return@withContext null
             try {
                 coroutineScope {
-                    // UNDISPATCHED：确保先挂起在 awaitCancellation 再开始阻塞读，取消钩子必定就位
+                    // 先等在取消信号上再开始读，确保取消能生效
                     val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             awaitCancellation()
@@ -123,9 +108,7 @@ class ShizukuFileAccess : FileAccessProvider {
             }
         }
 
-    /**
-     * 在 Shizuku 派发的 shell 进程中执行命令，返回 stdout 字符串（失败返回空串）
-     */
+    /** 返回标准输出，失败时为空 */
     private suspend fun runShell(cmd: String): String = execShell(cmd) { process ->
         val out = process.inputStream.bufferedReader().use { it.readText() }
         process.waitFor()
@@ -134,26 +117,18 @@ class ShizukuFileAccess : FileAccessProvider {
 
     private suspend fun runShellExit(cmd: String): Int = execShell(cmd) { process ->
         process.inputStream.use { input ->
-            // 丢弃 stdout：子进程写满无人消费的管道会阻塞
+            // 读掉输出，否则写满管道会卡住
             val buf = ByteArray(1024)
             while (input.read(buf) != -1) continue
         }
         process.waitFor()
     } ?: -1
 
-    /** 反射调用 Shizuku.newProcess —— 已抽到 [ShizukuShell] 与扫描兜底共用 */
     private fun invokeNewProcess(cmd: Array<String>): Process? = ShizukuShell.newProcess(cmd)
 
-    /** 对 shell 字符串中的单引号做转义 */
     private fun String.escape(): String = replace("'", "'\\''")
 
-    /**
-     * 包装 Shizuku 子进程的 stdout 流：close 时一并回收子进程，避免进程泄漏。
-     *
-     * EOF 既可能是正常读完，也可能是 cat 失败（SELinux 拒读得 0 字节）或子进程中途
-     * 被杀导致的提前断流。这里在 EOF 处校验退出码、非 0 抛出，禁止消费方（如隔离
-     * 拷贝兜底）把空/截断流当完整文件写完备份后删掉原图。
-     */
+    /** 读到末尾时核对退出码，不为 0 就抛异常，免得把中断的内容当成完整文件；关闭时一并结束子进程 */
     private class ProcessInputStream(private val process: Process) : InputStream() {
         private val delegate = process.inputStream
         private var exitChecked = false

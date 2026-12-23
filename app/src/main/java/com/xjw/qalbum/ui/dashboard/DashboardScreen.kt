@@ -103,7 +103,7 @@ fun DashboardScreen(
     viewModel: DashboardViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
-    // 打开 App 进概览：检查一次更新（每次启动一次，有新版本时在界面根部弹窗）
+    // 每次启动检查一次更新
     val updates = koinInject<AppUpdates>()
     LaunchedEffect(Unit) { updates.checkOnLaunch() }
     val chatAvailable by viewModel.chatAvailable.collectAsState()
@@ -171,9 +171,9 @@ fun DashboardScreen(
     }
 }
 
-// ── 新手引导（库为空时） ─────────────────────────────────────────────
+// ---- 首次使用 ----
 
-/** 库里还没有图时显示（扫描中隐藏）：重新走一遍引导，或直接去文件访问 */
+/** 还没有图片时显示，扫描中隐藏 */
 @Composable
 private fun FirstRunGuideCard(onOpenGuide: () -> Unit, onOpenAccess: () -> Unit) {
     Card(
@@ -208,14 +208,14 @@ private fun FirstRunGuideCard(onOpenGuide: () -> Unit, onOpenAccess: () -> Unit)
     }
 }
 
-// ── 顶栏「已清理」 ─────────────────────────────────────────────────
+// ---- 已清理 ----
 
 @Composable
 private fun CleanedStatsLabel(
     stats: CleanedStats,
     todayStats: CleanedStats,
 ) {
-    // 从未清理过时不显示；清理过后单击在字节 / 张数间切换，长按切到「今日」维度
+    // 从未清理过时不显示；单击切换大小与张数，长按切换今日与累计
     if (stats.isEmpty) return
     var todayMode by remember { mutableStateOf(false) }
     var showCount by remember { mutableStateOf(false) }
@@ -264,7 +264,7 @@ private fun CleanedStatsLabel(
     }
 }
 
-/** 张数：删除的与压缩的分开说（压缩的图还在） */
+/** 删除的与压缩的分开写 */
 internal fun cleanedCountText(row: CleanedStats, today: Boolean): String {
     val deleted = "${formatCount(row.deleted.count)} 张"
     val compressed = "压缩 ${formatCount(row.compressed.count)} 张"
@@ -275,7 +275,7 @@ internal fun cleanedCountText(row: CleanedStats, today: Boolean): String {
     }
 }
 
-// ── 关键指标 2×2 ────────────────────────────────────────────────────
+// ---- 概览数字 ----
 
 @Composable
 private fun MetricsGrid(state: DashboardUiState, onOpenRecycleBin: () -> Unit) {
@@ -334,9 +334,9 @@ private fun MetricCard(
     contentColor: Color,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    /** 精确值：非空时卡片可点击，在缩写与精确值间切换 */
+    /** 精确值，点击切换 */
     expandedValue: String? = null,
-    /** 点卡片打开对应的页面（有它时不再切换精确值） */
+    /** 点击打开对应页面，此时不再切换精确值 */
     onClick: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -370,7 +370,7 @@ private fun MetricCard(
     }
 }
 
-// ── 存储分布 ─────────────────────────────────────────────────────────
+// ---- 存储分布 ----
 
 @Composable
 private fun DashboardCard(
@@ -511,7 +511,7 @@ private fun LegendItem(color: Color, label: String, value: String, percentage: F
     }
 }
 
-// ── 扫描 ─────────────────────────────────────────────────────────────
+// ---- 扫描 ----
 
 @Composable
 private fun ScanCard(
@@ -556,7 +556,7 @@ private fun ScanCard(
     }
 }
 
-// ── 工具 ─────────────────────────────────────────────────────────────
+// ---- 工具 ----
 
 private fun mapSourceLabel(source: String): String = when (source) {
     "chatimg" -> "预览图 chatimg"
@@ -566,7 +566,7 @@ private fun mapSourceLabel(source: String): String = when (source) {
     else -> source.ifBlank { "其他" }
 }
 
-/** 扫描进度的文字（概览与设置的扫描页共用）；[automatic] 为后台定时的自动扫描时标出来，免得以为是自己点的 */
+/** 扫描进度的文字，自动扫描时注明 */
 internal fun statusText(running: Boolean, progress: ScanProgress?, automatic: Boolean = false): String {
     val text = when (progress) {
         is ScanProgress.Cancelled -> "已取消"
@@ -580,13 +580,13 @@ internal fun statusText(running: Boolean, progress: ScanProgress?, automatic: Bo
     return if (automatic && text.isNotEmpty()) "自动扫描 · $text" else text
 }
 
-/** 进度比例：null 不显示，-1 表示不确定进度 */
+/** null 不显示，-1 为不确定进度 */
 internal fun ScanProgress?.toProgressFraction(): Float? = when (this) {
     is ScanProgress.Indexing -> if (total > 0) processed.toFloat() / total else -1f
     is ScanProgress.Enumerating -> -1f
     else -> null
 }
 
-/** 「占用空间」点击展开：精确到 MB（带千分位），如 1,177 MB */
+/** 精确到 MB，如 1,177 MB */
 private fun formatExactMb(bytes: Long): String =
     if (bytes <= 0) "0 MB" else "%,d MB".format(Math.round(bytes / (1024.0 * 1024.0)))

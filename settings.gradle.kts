@@ -1,6 +1,5 @@
 pluginManagement {
     repositories {
-        // Google Maven 仓库
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -18,7 +17,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // Shizuku / libsu 等依赖托管在 jitpack
+        // Shizuku 与 libsu 的仓库
         maven { url = uri("https://jitpack.io") }
     }
 }

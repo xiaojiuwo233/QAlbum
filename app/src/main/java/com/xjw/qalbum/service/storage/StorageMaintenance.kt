@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-/** 设置 → 存储空间：数据库、图片缓存、日志的占用，精简数据库与清理缓存（精简在后台进行，离开页面也不中断） */
+/** 设置中「存储空间」的统计、精简数据库与清理缓存，精简在后台进行 */
 class StorageMaintenance(
     private val slimmer: DatabaseSlimmer,
     private val sources: QqSourceRepository,
@@ -50,7 +50,7 @@ class StorageMaintenance(
         _usage.value = Usage(database, cache, withContext(Dispatchers.IO) { AppLog.diskSizeBytes() })
     }
 
-    /** 精简数据库；正在精简时忽略 */
+    /** 正在精简时忽略 */
     fun slim() {
         if (!_progress.compareAndSet(null, Progress("准备精简"))) return
         appScope.launch(Dispatchers.IO) {

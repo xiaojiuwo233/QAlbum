@@ -3,7 +3,7 @@ package com.xjw.qalbum.log
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 没开详细日志时：uid、QQ 号、账号目录、收到的文件名、长哈希去掉，其余照常 */
+/** 日志脱敏 */
 class LogRedactorTest {
 
     @Test

@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 
-/** 读文件头取宽高：PNG、GIF、WebP、BMP、JPEG（含 EXIF 方向）、HEIF，读不出时返回 null */
+/** 从文件头读取各种格式的宽高 */
 class ImageHeaderParserTest {
 
     @Test
@@ -96,7 +96,6 @@ class ImageHeaderParserTest {
 
     private fun sos() = segment(0xDA, ByteArray(10)) + ByteArray(16) + bytes(0xFF, 0xD9)
 
-    /** APP1：Exif 头 + TIFF 头 + IFD0 里一项 Orientation（SHORT） */
     private fun exif(orientation: Int, little: Boolean): ByteArray {
         fun u16(v: Int) = if (little) le16(v) else be16(v)
         fun u32(v: Int) = if (little) le32(v) else be32(v)

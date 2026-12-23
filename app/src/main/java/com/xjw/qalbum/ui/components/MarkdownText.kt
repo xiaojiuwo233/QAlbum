@@ -36,10 +36,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 
-/**
- * 简单的 Markdown（更新说明用）：标题、段落（换行照原样）、无序 / 有序列表（可缩进）、引用、代码块、分隔线，
- * 行内粗体、斜体、删除线、行内代码、链接与网址；图片显示成链接。点链接调 [onOpenUrl]。
- */
+/** 更新说明用的 Markdown，支持常用的块与行内格式，图片显示成链接 */
 @Composable
 fun MarkdownText(markdown: String, onOpenUrl: (String) -> Unit, modifier: Modifier = Modifier) {
     val blocks = remember(markdown) { Markdown.parse(markdown) }
@@ -107,12 +104,12 @@ private fun List<Markdown.Span>.toAnnotated(linkColor: Color, codeBackground: Co
         }
     }
 
-/** Markdown 的解析（纯计算，见 [MarkdownText]） */
+/** Markdown 的解析 */
 internal object Markdown {
     sealed interface Block {
         data class Heading(val level: Int, val text: String) : Block
         data class Paragraph(val text: String) : Block
-        /** 列表项：[marker] 是「•」或「1.」，[depth] 缩进层级 */
+        /** [marker] 是「•」或「1.」，[depth] 是缩进层级 */
         data class Item(val depth: Int, val marker: String, val text: String) : Block
         data class Quote(val text: String) : Block
         data class Code(val text: String) : Block
@@ -198,7 +195,7 @@ internal object Markdown {
         return blocks
     }
 
-    /** 每两个空格（或一个制表符）缩进一层，最多三层 */
+    /** 两个空格或一个制表符为一层，最多三层 */
     private fun depthOf(indent: String): Int = (indent.replace("\t", "  ").length / 2).coerceAtMost(3)
 
     private val INLINE = Regex(
@@ -212,7 +209,7 @@ internal object Markdown {
             "|(https?://[^\\s<>()（）]+)",
     )
 
-    /** 转义（\* 等）先换成私用区字符，解析完再换回来 */
+    /** 转义字符先换成私用区字符，解析完再换回来 */
     private const val ESCAPABLE = "\\`*_{}[]()#+-.!~>"
 
     fun inline(text: String): List<Span> {

@@ -19,11 +19,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import kotlin.random.Random
 
-/**
- * 复制 QQ 数据库的一致性：QQ 运行中追加 WAL 不影响；复制主库途中 checkpoint 改写主库、但 WAL 没重新开始时也一致；
- * 主库没变、WAL 在复制它之前重新开始也一致；WAL 复制途中重新开始、两样都变了、QQ 一直占着锁都失败，不重试；
- * 复制主库途中已经对不上就停下。这里用本地文件模拟 QQ 的写入。
- */
+/** 复制 QQ 数据库的一致性：QQ 正在写入时能得到一致的副本，做不到时立即停下 */
 class QqSnapshotCopierTest {
     private lateinit var qq: File
     private lateinit var out: File
@@ -31,14 +27,14 @@ class QqSnapshotCopierTest {
     private val body = random.nextBytes(300 * 1024)
     private val wal = walHeader(salt = 1) + random.nextBytes(100 * 1024)
 
-    /** 模拟 QQ 那边：文件、修改计数、读取时的回调（用来在复制途中写入） */
+    /** 模拟 QQ：文件、修改计数与读取时的回调 */
     private inner class FakeQq(var pinResult: Int = 0) : QqSnapshotCopier.Source {
         val pins = mutableListOf<Int>()
         val modified = mutableMapOf<String, Int>()
         val opens = mutableMapOf<String, Int>()
         val unpinned = mutableListOf<Int>()
         var pinned = false
-        /** 每个读取流读过 [crossed] 字节时调用一次（模拟 QQ 在复制途中写入） */
+        /** 每个流读过 [crossed] 字节时调用一次 */
         var onRead: (name: String) -> Unit = {}
         var crossed = 128L * 1024
 
@@ -122,7 +118,7 @@ class QqSnapshotCopierTest {
         val source = FakeQq()
         seed(source)
         val frames = random.nextBytes(40 * 1024)
-        // 复制主库时 QQ 收到新消息：只追加 WAL，主库不变
+        // 期间收到新消息，只追加 WAL
         source.onRead = { name -> if (name == "nt_msg.db") source.write("nt_msg.db-wal", frames, append = true) }
         val copy = copier(source).copyAll(Long.MAX_VALUE).getValue("nt_msg.db")
 
@@ -146,7 +142,7 @@ class QqSnapshotCopierTest {
     fun `复制主库途中 checkpoint、WAL 没重新开始时一致`() = runBlocking {
         val source = FakeQq()
         seed(source)
-        // 复制主库时 QQ 做了 checkpoint（改写主库），WAL 没重新开始：改写的页都还在复制到的 WAL 里，一次就行
+        // 期间做了 checkpoint，但 WAL 没有重新开始
         source.onRead = { name -> if (name == "nt_msg.db") source.write("nt_msg.db", qqHeader() + body.copyOf().also { it[0] = 1 }) }
         copier(source).copyAll(Long.MAX_VALUE)
 
@@ -158,7 +154,7 @@ class QqSnapshotCopierTest {
     fun `主库没变、WAL 在复制它之前重新开始也一致`() = runBlocking {
         val source = FakeQq()
         seed(source)
-        // 复制主库时 WAL 重新开始了（新的 salt，从头写），主库没变：复制到的是新一轮的帧，都比主库新
+        // 期间 WAL 重新开始，主库没变
         val restarted = walHeader(salt = 2) + random.nextBytes(1024)
         source.onRead = { name -> if (name == "nt_msg.db") source.write("nt_msg.db-wal", restarted) }
         copier(source).copyAll(Long.MAX_VALUE)
@@ -170,7 +166,7 @@ class QqSnapshotCopierTest {
     fun `WAL 复制途中重新开始就失败`() {
         val source = FakeQq()
         seed(source)
-        // 复制 WAL 时它重新开始了（从头写、变短）：复制到的只是上一轮的前一段，比主库里回写的旧
+        // 复制 WAL 时它重新开始，得到的只是上一轮的一部分
         source.crossed = QqSnapshotCopier.WAL_HEADER_BYTES + 1L
         source.onRead = { name -> if (name == "nt_msg.db-wal") source.write("nt_msg.db-wal", walHeader(salt = 2) + random.nextBytes(1024)) }
 
@@ -181,7 +177,7 @@ class QqSnapshotCopierTest {
     fun `主库与 WAL 都变了就失败，不重试`() {
         val source = FakeQq(pinResult = QqReadAccess.PIN_FAILED)
         seed(source)
-        // 没加上锁，复制主库途中 QQ checkpoint 并让 WAL 重新开始：主库与 WAL 都变了
+        // 主库与 WAL 都变了
         source.onRead = { name ->
             if (name == "nt_msg.db") {
                 source.write("nt_msg.db", qqHeader() + body.copyOf().also { it[0] = 2 })
@@ -225,7 +221,7 @@ class QqSnapshotCopierTest {
         val source = FakeQq(pinResult = 3)
         seed(source)
         var deferred = false
-        // QQ 想 checkpoint：拿不到锁就跳过，等放开后再做
+        // 加锁期间 QQ 的 checkpoint 推迟到放开之后
         source.onRead = { name -> if (name == "nt_msg.db") { if (source.pinned) deferred = true else source.write("nt_msg.db", qqHeader() + body) } }
         copier(source).copyAll(Long.MAX_VALUE)
 
@@ -254,7 +250,7 @@ class QqSnapshotCopierTest {
         assertEquals(null, source.opens["nt_msg.db"])
     }
 
-    /** QQ 数据库前 1024 字节：「QQ_NT DB」+ 长度 + protobuf（2 = random，4 = HMAC 算法） */
+    /** QQ 数据库开头 1024 字节：「QQ_NT DB」、长度与参数 */
     private fun qqHeader(): ByteArray {
         val payload = ByteArrayOutputStream().also { bytes ->
             CodedOutputStream.newInstance(bytes).apply {
@@ -270,7 +266,6 @@ class QqSnapshotCopierTest {
         return header
     }
 
-    /** WAL 文件头：magic、版本、页大小、checkpoint 序号、salt 1/2、校验和 */
     private fun walHeader(salt: Int): ByteArray = ByteBuffer.allocate(QqSnapshotCopier.WAL_HEADER_BYTES)
         .putInt(0x377f0682).putInt(3007000).putInt(4096).putInt(salt).putInt(salt).putInt(salt * 31).putInt(0).putInt(0)
         .array()

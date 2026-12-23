@@ -26,10 +26,7 @@ import org.koin.android.ext.android.inject
 import timber.log.Timber
 import java.text.NumberFormat
 
-/**
- * 后台任务的前台服务：[BackgroundTasks] 里有任务时运行，通知栏显示当前任务与进度（可停止），
- * 让切到后台的进程保持前台优先级；任务全部结束后移除通知并退出。
- */
+/** 后台任务的前台服务：有任务时运行，通知栏显示进度并可停止，全部结束后退出 */
 class TaskForegroundService : Service() {
 
     private val tasks: BackgroundTasks by inject()
@@ -48,12 +45,12 @@ class TaskForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         if (intent?.action == ACTION_CANCEL) tasks.cancel(intent.getLongExtra(EXTRA_TASK, -1))
-        // startForegroundService 之后必须尽快转为前台，哪怕任务已经结束
+        // 启动后必须尽快转为前台，即使任务已经结束
         show(tasks.tasks.value)
         if (!observing) {
             observing = true
             scope.launch {
-                // StateFlow 本身合并：通知更新期间的中间进度直接跳过，只显示最新的
+                // 只显示最新的进度
                 tasks.tasks.collect { list ->
                     if (list.isEmpty()) {
                         delay(STOP_DELAY_MS)
@@ -68,7 +65,7 @@ class TaskForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Android 15 起 dataSync 前台服务每天有时长上限，到时必须退出 */
+    /** Android 15 起每天有时长上限，到时必须退出 */
     override fun onTimeout(startId: Int, fgsType: Int) {
         Timber.w("TaskForegroundService: foreground time limit reached")
         stop()
@@ -78,7 +75,7 @@ class TaskForegroundService : Service() {
         running = false
         scope.cancel()
         super.onDestroy()
-        // 停下的同时又有新任务登记：重新拉起（拿不到前台权限时任务照常跑，只是没有通知）
+        // 停下时又有新任务，重新启动
         if (tasks.tasks.value.isNotEmpty()) ensureRunning(applicationContext)
     }
 
@@ -123,7 +120,7 @@ class TaskForegroundService : Service() {
         @Volatile
         private var running = false
 
-        /** 有任务时确保服务在跑；App 在后台、系统不允许启动前台服务时只记日志，任务照常执行 */
+        /** 系统不允许从后台启动时只记日志，任务照常执行 */
         fun ensureRunning(context: Context) {
             if (running) return
             running = true

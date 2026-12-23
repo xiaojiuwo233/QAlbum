@@ -46,17 +46,12 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 import timber.log.Timber
 
-/**
- * Koin 主模块
- *
- * 组织方式：按职责分组 —— 数据 / 访问 / 索引 / 清理 / ViewModel / Worker
- */
 val appModule = module {
 
     // ---- 数据 ----
 
     single { AppDatabase.build(get()) }
-    // 需要升级数据库时启动即打开（升级弹窗显示进度）
+    // 需要升级时启动后立即打开数据库
     single { DatabaseOpener(context = get(), db = get(), tasks = get(), appScope = get()) }
     single { get<AppDatabase>().imageDao() }
     single { get<AppDatabase>().cleanupDao() }
@@ -66,9 +61,7 @@ val appModule = module {
     single { SettingsRepository(get(), appScope = get()) }
     single { ImageRepository(imageDao = get()) }
 
-    // 应用级协程作用域：用于必须脱离 UI / 页面生命周期完成的写入与批量操作，随进程存活。
-    // 落在此 scope 的写入均为 fire-and-forget（无调用方 try/catch）；磁盘满等 IO 失败
-    // 必须在这里兜住记日志，否则未捕获异常经默认 handler 直接杀进程。
+    // 应用范围的协程，用于离开页面也要完成的写入；未捕获的异常会让应用崩溃，这里统一记日志
     single {
         CoroutineScope(
             SupervisorJob() + Dispatchers.IO +
@@ -76,10 +69,8 @@ val appModule = module {
         )
     }
 
-    // 后台长任务登记：有任务时以前台服务运行（通知栏显示进度），切到后台不降速
     single { BackgroundTasks(context = get()) }
 
-    // 匿名统计与崩溃日志（后端由 App 按构建类型提供：release 为 Firebase）
     single { Analytics(backend = get(), settings = get(), scope = get(), images = get()) }
 
     // ---- 文件访问 ----
@@ -87,7 +78,6 @@ val appModule = module {
     single { ShizukuFileAccess() }
     single { RootFileAccess() }
     single { AccessManager(get(), get<ShizukuFileAccess>(), get<RootFileAccess>()) }
-    // 聊天来源相关的入口在 Shizuku 模式下（没读过来源时）不显示
     single { com.xjw.qalbum.access.ChatFeatures(settings = get(), sources = get()) }
 
     // ---- 索引服务 ----
@@ -102,7 +92,7 @@ val appModule = module {
             imageDao = get(),
             dirSnapshotDao = get(),
             openTransport = get<ScanTransportFactory>()::create,
-            // 扫描结束：发送图片缓存并回原图那一家，归档跟上（包括刚并进来的）、自动归档名单
+            // 扫描结束后：预览并回原图那一家，归档补齐，再处理自动归档名单
             afterScan = { com.xjw.qalbum.qq.QqSentPreviewLinker.mergeFamilies(database); archive.sync(); archive.applyAutoArchive() },
         )
     }
@@ -131,13 +121,11 @@ val appModule = module {
         )
     }
     single { ArchiveManager(db = get(), settings = get(), appScope = get(), analytics = get()) }
-    // 清理页、规则页的统计缓存（图片变了才重算，清理执行期间暂停）
     single { com.xjw.qalbum.data.db.StatsCache(db = get(), scope = get()) }
     single { com.xjw.qalbum.data.preferences.LastRuleStats(context = get()) }
     single { ImageFileManager(context = get(), accessManager = get(), imageDao = get(), analytics = get()) }
     single { OriginalCompressor(context = get(), db = get(), accessManager = get(), fileOpsClient = get(), settings = get()) }
     single { CleanupRunner(quarantine = get(), compressor = get(), tasks = get(), appScope = get(), statsCache = get(), analytics = get()) }
-    // 定时清理（每周，设置里选规则）
     single {
         val runner = get<CleanupRunner>()
         val quarantine = get<QuarantineManager>()
@@ -145,14 +133,12 @@ val appModule = module {
             settings = get(), db = get(), accessError = quarantine::fileAccessError, trash = runner::trashNow, analytics = get(),
         )
     }
-    // 压缩的统一入口（先对比再替换）与设置页的质量演示
     single {
         CompressionCoordinator(
             db = get(), compressor = get(), runner = get(), settings = get(), tasks = get(), appScope = get(), demo = get(), analytics = get(),
         )
     }
     single { CompressDemo(context = get()) }
-    // QQ 缓存页（复刻 QQ 的清理缓存）与视频页
     single { com.xjw.qalbum.service.cleanup.QqCacheCleaner(accessManager = get(), fileOpsClient = get(), settings = get(), analytics = get()) }
     single {
         com.xjw.qalbum.service.video.VideoLibrary(
@@ -173,23 +159,20 @@ val appModule = module {
         )
     }
 
-    // ---- Coil ImageLoader（全局单例，通过 Koin 暴露，App.onCreate 安装为 SingletonImageLoader） ----
+    // ---- 图片加载，App.onCreate 里设为全局的 ----
 
     single { FdFastPath(accessManager = get(), bind = get<FileOpsClient>()::bind) }
     single {
         val demo = get<DemoMode>()
         buildImageLoader(context = get(), accessManager = get(), fastPath = get(), demo = demo).also { loader ->
-            // 开关演示模式后清掉内存里的图：看图页的占位图按格子的 key 取，别取到另一种
+            // 切换演示模式后清掉内存里的图，避免取到另一种
             get<CoroutineScope>().launch { demo.enabled.drop(1).collect { loader.memoryCache?.clear() } }
         }
     }
-    // 看图放大后分块解码
     single { ImageTileSources(imageLoader = get(), fastPath = get(), demo = get()) }
 
-    // 演示模式（截图用）：图片换成示意图、聊天来源换成虚构的名称，不执行改动图片的操作
     single { DemoMode(settings = get(), scope = get()) }
 
-    // 检查更新（GitHub Releases）：打开 App 进概览时自动查一次，「关于」里可以手动查
     single { UpdateChecker() }
     single { AppUpdates(checker = get(), scope = get(), analytics = get()) }
 

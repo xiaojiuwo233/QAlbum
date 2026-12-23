@@ -37,29 +37,18 @@ import org.koin.core.logger.Level
 import org.koin.dsl.module
 import timber.log.Timber
 
-/**
- * QAlbum Application 入口
- *
- * 职责：
- * 1. 初始化日志框架 [Timber]
- * 2. 启动 [Koin]，注入 [appModule]；WorkManager 由 workManagerFactory() 初始化
- */
 class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
 
-        // Android 的应用数据挂载隔离会随普通 su 进程继承：即使 uid=0，仍看不到 QQ
-        // 私有目录。RootService 从同一 shell 启动，因此必须在首次 Root 调用前配置。
-        // KernelSU/Magisk 支持 --mount-master；不支持的管理器由 libsu 回退普通 su。
+        // 应用数据的挂载隔离会被 su 进程继承，不加这个参数即使是 root 也看不到 QQ 的私有目录；
+        // 必须在第一次使用 Root 前设置
         Shell.setDefaultBuilder(Shell.Builder.create().setFlags(Shell.FLAG_MOUNT_MASTER))
 
-        // 日志系统：最早期装好，保证之后所有日志（含崩溃）都被持久化捕获。
-        // - FileLoggingTree：所有构建都把 Timber 日志写入文件（release 也生效，闪退后仍在）
-        // - DebugTree（仅 debug）：开发期回显到 Android Studio logcat
-        // - LogcatCapture（仅 release）：镜像 logcat，补齐绕过 Timber 的第三方/原生日志，且与上面零重复
+        // 日志要最早初始化，才能记录之后的一切。LogcatCapture 只在 release 启动，不与 Timber 的输出重复
         AppLog.init(this)
-        // 统计与崩溃日志（release 为 Firebase，debug 只写日志）：崩溃交给 Crashlytics 之前先脱敏
+        // 统计与崩溃日志：release 为 Firebase，debug 只写日志
         val analyticsBackend = createAnalyticsBackend(this)
         CrashHandler.install(forUpload = analyticsBackend::forCrashReport)
         Timber.plant(FileLoggingTree())
@@ -82,30 +71,29 @@ class App : Application() {
             modules(appModule, module { single { analyticsBackend } })
         }
 
-        // 按用户协议与「关于」里的两个开关收集统计；带异常的 error 日志作为非致命错误上传
+        // 带异常的 error 日志作为非致命错误上传
         val analytics = get<Analytics>()
         analytics.start()
         Timber.plant(analytics.errorTree())
-        // 详细日志开着才原样记录 uid、QQ 数据库路径等（关着时见 LogRedactor）
         get<CoroutineScope>().launch { get<SettingsRepository>().detailedLog.collect(AppLog::setDetailed) }
 
-        // 需要升级数据库时立即打开（迁移期间界面显示进度弹窗），其余启动工作照常排队等它
+        // 需要升级数据库时立即打开，其余启动工作排队等它
         get<DatabaseOpener>().upgradeIfNeeded()
 
-        // 文件操作日志必须在任何新扫描/清理前尽快对账；周期 Worker 仍会再次幂等兜底。
+        // 在新的扫描与清理之前，处理上次没完成的文件操作
         val quarantineManager = get<QuarantineManager>()
         val compressor = get<OriginalCompressor>()
         get<CoroutineScope>().launch {
             quarantineManager.reconcilePending()
             runCatching { compressor.reconcile() }.onFailure { Timber.w(it, "Compress reconcile failed") }
         }
-        // 后台任务通知的渠道（Android 8+）；没有任务时不显示任何通知
+        // 后台任务通知的渠道
         TaskForegroundService.createChannel(this)
-        // 归档与「是否在图库显示」设置保持一致
+        // 让归档图的显示状态与设置一致
         get<ArchiveManager>().start()
 
-        // 后台任务排程（均 KEEP 幂等，重复调用无副作用）：
-        // - 回收站到期清理：每日一次，兑现 UI 承诺的「N 天后自动删除」（含压缩前的原图）
+        // ---- 后台任务，重复排程不受影响 ----
+        // 每天清理到期的回收站与原图备份
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             QuarantinePurgeWorker.NAME_UNIQUE,
             ExistingPeriodicWorkPolicy.KEEP,
@@ -115,9 +103,9 @@ class App : Application() {
             ).build(),
         )
 
-        // - 定时清理：设置里选了规则才每周跑一次，全部取消即撤掉排程
+        // 每周清理，选了规则才排程
         val settings = get<SettingsRepository>()
-        // - 自动扫描：每 6 小时增量扫描一次（设置 → 扫描里可关，关掉即撤掉排程）
+        // 自动扫描，每 6 小时一次增量
         get<CoroutineScope>().launch {
             settings.autoScan.distinctUntilChanged().collect { enabled -> IncrementalScanWorker.schedule(this@App, enabled) }
         }
@@ -129,13 +117,12 @@ class App : Application() {
                 ScheduledCleanupWorker.schedule(this@App, rules.isNotEmpty(), restart = added)
             }
         }
-        // - 聊天来源：打开「每天自动读取」后每天充电时读一次新消息
+        // 每天充电时读取聊天来源里的新消息
         get<CoroutineScope>().launch {
             settings.qqAutoRefresh.distinctUntilChanged().collect { enabled -> QqSourceRefreshWorker.schedule(this@App, enabled) }
         }
 
-        // 把 Koin 注入的 ImageLoader 安装为 Coil 全局单例，
-        // 这样 Compose 内的 AsyncImage 不需要显式传 ImageLoader 也能用到自定义 Fetcher
+        // AsyncImage 用这个图片加载器，才能读取 QQ 的缓存
         SingletonImageLoader.setSafe { get<ImageLoader>() }
     }
 }

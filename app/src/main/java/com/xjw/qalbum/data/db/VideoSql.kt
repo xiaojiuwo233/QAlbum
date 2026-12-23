@@ -5,16 +5,15 @@ import com.xjw.qalbum.data.paging.gridQuery
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 
-/** 视频页的查询：source 为 null 时不按来源筛选；日期按文件修改时间，大小另有一套分组 */
+/** 视频页的查询，source 为 null 时不按来源筛选 */
 object VideoSql {
 
-    /** 网格的有序清单 */
     fun index(sort: SourceSort, source: String?): SupportSQLiteQuery = gridQuery(
         "videos" + if (source == null) "" else " WHERE source = ?",
         listOfNotNull(source), sort, id = "id", time = "mtime", bytes = "size",
     )
 
-    // ---- 大小分组：视频大多在 10 MB 以上，分得比图片粗 ----
+    // ---- 大小分组：视频大多超过 10 MB，分得比图片粗 ----
 
     private const val MB = 1024L * 1024L
 

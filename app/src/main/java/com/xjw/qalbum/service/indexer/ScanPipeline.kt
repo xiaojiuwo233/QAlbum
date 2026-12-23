@@ -32,42 +32,39 @@ import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.io.IOException
 
-/** 扫描档位 */
 enum class ScanMode {
     /** 增量：只看修改时间变了的目录 */
     INCREMENTAL,
 
-    /** 全量：核对所有目录里的文件，只对新增和变化的读文件头 */
+    /** 全量：核对所有文件，只读新增和变化的文件头 */
     FULL,
 
-    /** 深度校验：没变化的文件也重读文件头，改正以前认错的格式 */
+    /** 深度校验：没变化的也重读文件头，改正认错的格式 */
     DEEP_VERIFY,
 }
 
 /**
- * 扫描：列出图片目录 → 与上次的目录快照比，挑出要看的 → 分批列文件、与库里的行比对、认新图、写库。
- *
- * 一批只涉及 [DIR_BATCH] 个目录；行变更与目录快照在同一个事务里提交，中断后没提交的目录下次自然重扫。
- * 读不了的目录跳过、索引原样保留，一个也读不了时才整场失败。
+ * 扫描：列出目录并与上次的快照比对，再分批列文件、认图、写库。
+ * 图片与目录快照在同一个事务里提交，中断后没提交的目录下次重扫。读不了的目录跳过，索引不动，全都读不了才算失败
  */
 class ScanPipeline(
     private val db: AppDatabase,
     private val imageDao: ImageDao,
     private val dirSnapshotDao: DirSnapshotDao,
-    /** 一般是 ScanTransportFactory.create；文件访问没就绪时为 null */
+    /** 文件访问没就绪时为 null */
     private val openTransport: suspend () -> ScanTransport?,
-    /** 扫描结束后的维护：新入库 / 重新出现的版本跟随已归档的图（见 ArchiveManager.sync） */
+    /** 扫描结束后的维护（见 ArchiveManager.sync） */
     private val afterScan: suspend () -> Unit = {},
 ) {
 
-    /** 定时扫描与手动扫描可能同时发起，排队进行，免得重复插入 */
+    /** 定时与手动扫描可能同时发起，排队进行 */
     private val scanMutex = Mutex()
 
     fun scan(chatpicRoot: String, mode: ScanMode): Flow<ScanProgress> = channelFlow {
         scanMutex.withLock { runScan(chatpicRoot, mode) }
     }.flowOn(Dispatchers.IO)
 
-    /** 读文件的连接。断了（特权进程没了、shell 被杀）重连一次，把那一步重做，仍失败才让整场失败 */
+    /** 读文件的连接：断开后重连一次并重做那一步 */
     private inner class Connection(@Volatile var transport: ScanTransport) {
         private val lock = Mutex()
 
@@ -76,12 +73,12 @@ class ScanPipeline(
             return try {
                 step(used)
             } catch (e: Exception) {
-                // 目录读不了（DirectoryReadException）换个连接也一样，不重试
+                // 目录读不了时换连接也没用
                 if (e !is RemoteException && e !is IOException) throw e
-                // 已经取消了就不再重连，连接多半正是因为取消才断的
+                // 连接多半是因为取消才断开的
                 currentCoroutineContext().ensureActive()
                 lock.withLock {
-                    // 同时进行的另一步可能已经重连过
+                    // 同时进行的另一步可能已经重连
                     if (transport === used) {
                         Timber.w(e, "ScanPipeline: transport failure, rebuilding to retry")
                         used.close()
@@ -95,7 +92,7 @@ class ScanPipeline(
 
     private suspend fun ProducerScope<ScanProgress>.runScan(chatpicRoot: String, mode: ScanMode) {
         val startedAt = System.currentTimeMillis()
-        // 设置里存的已经去掉末尾的 '/'；有的话拼出的路径带双斜杠，与库里的全对不上，整个库会被重复插入一遍
+        // 末尾多一个 '/'，拼出的路径就与库里的全对不上，会把整个库重复插入一遍
         val root = chatpicRoot.trim().trimEnd('/')
         if (root.isBlank()) {
             send(ScanProgress.Failed("图片目录为空，先在「设置 → 扫描」里填写", "no_path"))
@@ -112,7 +109,7 @@ class ScanPipeline(
             // ---- 列出图片目录 ----
             send(ScanProgress.Enumerating(0))
             val fsDirs = ArrayList<DirStat>(4096)
-            // 读不了的来源目录（如 Shizuku 读不了 QQ 只给自己开权限的目录）先跳过，读得了的照常扫
+            // 读不了的来源目录先跳过
             val deniedSources = LinkedHashMap<String, DirectoryReadException>()
             for (src in SOURCE_DIRS) {
                 val dir = "$root/$src"
@@ -127,13 +124,13 @@ class ScanPipeline(
 
             // ---- 与上次的目录快照比 ----
             val rootPrefix = "$root/"
-            // 跳过的来源目录不参与比对：它下面的目录不能算「消失」
+            // 跳过的目录不参与比对，不能算消失
             val deniedPrefixes = deniedSources.keys.map { "$it/" }
             val snapshots = dirSnapshotDao.listAll().filter { snapshot ->
                 snapshot.dirPath.startsWith(rootPrefix) && deniedPrefixes.none { snapshot.dirPath.startsWith(it) }
             }
 
-            // 一个目录也没列到不等于目录真没了（存储没挂载、路径填错也一样），直接往下走会把全库标成已消失：先看根目录
+            // 一个目录也没列到，可能是存储没挂载或路径填错，不能当成全部消失
             if (fsDirs.isEmpty()) {
                 val rootChildren = connection.use { it.listSubdirs(root) }
                 when {
@@ -149,18 +146,18 @@ class ScanPipeline(
                         send(ScanProgress.Failed("这次没读到任何图片目录，已中止扫描（索引未改动）", "nothing_listed"))
                         return
                     }
-                    // 有来源目录、还没有图片，也没扫过：正常的空库
+                    // 有来源目录但还没有图片，是正常的空库
                 }
             }
-            // 按路径排好：同一批的图在路径索引里挨着，写得快
+            // 同一批的路径挨着，索引写得快
             fsDirs.sortBy { it.path }
             val dirDiff = DirDiffer.diff(fsDirs, snapshots)
             val toScan = if (mode == ScanMode.INCREMENTAL) dirDiff.toScan else fsDirs
 
             // ---- 消失的目录：里面的图标成已消失 ----
             if (dirDiff.deletedDirPaths.isNotEmpty()) {
-                // 大半目录同时没了：重装过 QQ、清过缓存时是真的，列目录出了岔子时不是。再列一遍，还是没有才算数。
-                // shell 分不出「读不了」和「空目录」，列几遍都一样，一律中止
+                // 大半目录同时消失：可能是重装过 QQ，也可能是没列全，所以再列一遍。
+                // shell 分不出读不了和空目录，一律中止
                 val vanished = dirDiff.deletedDirPaths.size
                 if (vanished >= VANISH_FUSE_MIN_DIRS && vanished * 2 > snapshots.size) {
                     val gone = dirDiff.deletedDirPaths.toHashSet()
@@ -176,7 +173,7 @@ class ScanPipeline(
                         return
                     }
                 }
-                // 分块提交：可能有上万个目录，一个事务会长时间占住写锁
+                // 分块提交，避免长时间占住写锁
                 for (chunk in dirDiff.deletedDirPaths.chunked(VANISHED_DIR_TX_CHUNK)) {
                     db.withTransaction {
                         for (dir in chunk) {
@@ -189,7 +186,7 @@ class ScanPipeline(
                 Timber.i("ScanPipeline: ${dirDiff.deletedDirPaths.size} dirs vanished, rows marked missing")
             }
 
-            // ---- 分批扫描目录：列文件、认图、写库各在前后相邻的批上同时进行 ----
+            // ---- 分批扫描，前后相邻的批同时进行 ----
             var processedDirs = 0
             var updatedFiles = 0
             var missingFiles = 0
@@ -230,7 +227,7 @@ class ScanPipeline(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: DirectoryReadException) {
-            // 当前访问方式读不了图片目录：要用户换方式的环境问题，不当成程序错误上报
+            // 需要用户更换访问方式，不作为错误上报
             Timber.w(e, "ScanPipeline[$mode] directory access failed via ${connection.transport.name}")
             val denied = e.errno == OsConstants.EACCES || e.errno == OsConstants.EPERM
             send(
@@ -241,10 +238,10 @@ class ScanPipeline(
                 ),
             )
         } catch (t: Throwable) {
-            // 已经取消了：进行中的调用随服务解绑抛出的异常只是连带结果，不算失败
+            // 已取消，解绑引起的异常不算失败
             ensureActive()
             if (t is RemoteException || t is IOException) {
-                // 重连后仍连不上特权服务（Shizuku 被停、进程被系统回收）：环境问题，下次扫描会重新连
+                // 重连后仍连不上特权服务，下次扫描再试
                 Timber.w(t, "ScanPipeline[$mode] transport failed via ${connection.transport.name}")
                 val detail = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
                 send(ScanProgress.Failed("文件访问服务出错了，再扫一次试试（$detail）", t.javaClass.simpleName))
@@ -259,7 +256,7 @@ class ScanPipeline(
 
     // ---- 一批目录 ----
 
-    /** 一批目录比对出来的变更。[denied] 是读不了而跳过的，[dirs] 含它们；[unread] 里有文件没读出来 */
+    /** 一批目录的变更。[denied] 是读不了的目录，[unread] 里有文件没读出来 */
     private class Batch(
         val dirs: List<DirStat>,
         val denied: List<String>,
@@ -274,7 +271,7 @@ class ScanPipeline(
 
     private class MimeFix(val id: Long, val mime: String, val isAnimated: Boolean)
 
-    /** 与库里的行比对，新增和变化的文件读文件头认格式与宽高；[verify] 时没变化的也核对一遍格式 */
+    /** 与库里的行比对，读新增和变化的文件头；[verify] 时没变化的也核对格式 */
     private suspend fun compare(connection: Connection, dirs: List<DirStat>, listings: List<DirListing>, verify: Boolean): Batch {
         val newFiles = ArrayList<FileInfo>()
         val changedFiles = ArrayList<FileInfo>()
@@ -289,7 +286,7 @@ class ScanPipeline(
                 continue
             }
             val diff = FileClassifier.classify(
-                // 压缩、还原途中的临时文件不入库；空文件认不出格式，会让整个目录每次都重扫
+                // 跳过压缩、还原的临时文件；空文件认不出格式，会让目录每次都重扫
                 fsFiles = files.filterNot { it.size == 0L || it.name.endsWith(FileOpsImpl.TEMP_SUFFIX) },
                 dbRows = imageDao.listScanRowsInPathRange("${listing.dir}/", "${listing.dir}0"),
                 collectUnchanged = verify,
@@ -335,7 +332,7 @@ class ScanPipeline(
         batch.reviveIds.chunked(DB_VAR_LIMIT).forEach { imageDao.reviveByIds(it) }
         batch.missingIds.chunked(DB_VAR_LIMIT).forEach { imageDao.markMissingByIds(it, scanStart) }
         for (fix in batch.mimeFixes) imageDao.fixMimeType(fix.id, fix.mime, fix.isAnimated)
-        // 读不了的目录、有文件没读出来的目录不记快照：下次再扫，不然没读出来的图会一直漏掉
+        // 有没读到的目录不记快照，下次再扫
         if (batch.unread.isNotEmpty()) Timber.w("ScanPipeline: files unreadable in ${batch.unread.size} dirs (e.g. ${batch.unread.first()}), rescanning next time")
         dirSnapshotDao.upsertAll(
             batch.dirs.filter { it.path !in batch.unread && it.path !in batch.denied }
@@ -343,14 +340,13 @@ class ScanPipeline(
         )
     }
 
-    /** 路径结构：…/{source_type}/{三字符}/{文件名} */
+    /** 路径结构：…/{来源}/{三字符}/{文件名} */
     private fun buildEntity(file: FileInfo, type: MagicBytesDetector.ImageType, width: Int, height: Int, now: Long): ImageEntity {
         val pathParts = file.path.split('/')
         val sourceType = pathParts.getOrNull(pathParts.size - 3) ?: "unknown"
         return ImageEntity(
             path = file.path,
             sourceType = sourceType,
-            // 同一张图的原图、预览图、缩略图共用家族键，入库时由触发器归到一起
             variantGroup = QqCachePaths.familyKey(file.path),
             size = file.size,
             mtime = file.lastModified,
@@ -360,7 +356,7 @@ class ScanPipeline(
             width = width,
             height = height,
             isAnimated = type.isAnimated,
-            // QQ 缩略图不进图库，状态名沿用以前的
+            // QQ 缩略图不进图库
             status = if (sourceType == "chatthumb") "thumbnail_trash" else "active",
         )
     }
@@ -369,22 +365,20 @@ class ScanPipeline(
         /** 扫描的子目录 */
         val SOURCE_DIRS = listOf("chatimg", "chatraw", "chatthumb", "temp")
 
-        /** 每批的目录数：一批一个事务，太小时间都花在提交上，太大占内存、长时间占住写锁 */
+        /** 一批一个事务：太小时间花在提交上，太大占内存、长时间占住写锁 */
         private const val DIR_BATCH = 256
 
-        /** 列文件、认图各比后一步最多超前这么多批 */
+        /** 列文件、认图各比后一步最多提前这么多批 */
         private const val BATCHES_AHEAD = 1
 
-        /** 单条 insert 语句的实体数 */
         private const val INSERT_CHUNK = 500
 
-        /** 旧系统的 SQLite 一条语句最多 999 个参数 */
+        /** 旧版 SQLite 一条语句最多 999 个参数 */
         private const val DB_VAR_LIMIT = 900
 
-        /** 处理消失的目录时一个事务的目录数 */
         private const val VANISHED_DIR_TX_CHUNK = 256
 
-        /** 少于这么多个目录消失时不用再确认 */
+        /** 消失的目录少于这么多时不用再确认 */
         private const val VANISH_FUSE_MIN_DIRS = 64
     }
 }

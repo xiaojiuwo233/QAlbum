@@ -28,7 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
 
-/** 统计缓存：再次订阅直接给缓存不重查；图片变了才重查；清理执行期间（hold）不查，结束后补上；规则的张数重开应用后还记得 */
+/** 统计缓存：数据没变不重查，清理期间暂停，结束后补上；规则的张数重开应用后仍记得 */
 @RunWith(AndroidJUnit4::class)
 class StatsCacheTest {
     @get:Rule val database = TestDatabase("stats-cache-test.db")
@@ -92,7 +92,7 @@ class StatsCacheTest {
         val holder = scope.launch { cache.hold { released.await() } }
         delay(100)
         assertTrue(BulkWrites.active)
-        // 删除进行中才打开的页面：还没有结果的照算，不至于一直「统计中」
+        // 清理期间打开的页面，还没有结果的照算
         withTimeout(5_000) { assertEquals(1, cache.observe("count-during-hold") { count() }.first()) }
         released.complete(Unit)
         holder.join()

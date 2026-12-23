@@ -14,19 +14,16 @@ import java.security.MessageDigest
 import kotlin.math.abs
 
 /**
- * 发送图片缓存：自己发图时 QQ 把压缩后的图复制到 chatraw（按它的 MD5 命名，消息里记的就是这个 MD5），再把生成的预览
- * 复制到 chatimg，却按预览文件自己的 MD5 命名（9.2.50 / 9.3.60 MsgUtil 的 createPicElement）。消息里没有这个 MD5，
- * QQ 显示聊天、看大图、保存、转发时都按消息的 MD5 找文件，之后不会再读它；按 MD5 关联不上，也不和原图算同一张图。
+ * 发送图片缓存：自己发图时，QQ 把预览按它自己内容的 MD5 存到 chatimg，消息里没有这个 MD5，之后不会再读它。
  *
- * 两份文件在同一次发送里先后写入：给自己发出的原图配修改时间紧挨着、宽高比一致、还没核对过也没关联任何消息的 chatimg
- * （按消息 MD5 命名、QQ 显示用的都关联得上），再核对文件名确实是按它自己内容的 MD5 算的。核对结果记在 qq_preview_checks：
- * 是的沿用原图的消息来源、在图库里并进原图那一家（[mergeFamilies]），「发送图片缓存」列表也按它列出。
+ * 给自己发的原图配上修改时间挨着、宽高比一致、没关联任何消息的 chatimg，再核对文件名确实按自己的内容命名；
+ * 核对通过的并进原图那一家（[mergeFamilies]），结果记在 qq_preview_checks。
  */
 internal class QqSentPreviewLinker(
     private val db: AppDatabase,
     private val open: suspend (path: String) -> InputStream?,
 ) {
-    /** 核对 [selfSenders]（各账号自己的发送人键）发的图留下的预览，返回这次认出的张数 */
+    /** [selfSenders] 是各账号自己的发送人键，返回认出的张数 */
     suspend fun link(selfSenders: List<String>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
         if (selfSenders.isEmpty()) return 0
         val dao = db.qqSourceDao()
@@ -47,7 +44,7 @@ internal class QqSentPreviewLinker(
         db.withTransaction {
             dao.putPreviewChecks(previews.map { QqPreviewCheckEntity(it.previewPath, it.previewSize, raws[it.previewId], now) })
         }
-        // 并进原图那一家（改家族键时触发器按家族关联到原图的消息）
+        // 并进原图那一家，触发器随之关联到原图的消息
         mergeFamilies(db)
         Timber.i("QQ sent previews: candidates=%d verified=%d", previews.size, verified.size)
         return raws.size
@@ -80,16 +77,13 @@ internal class QqSentPreviewLinker(
     }
 
     companion object {
-        /** 原图先写、预览后写，相差不到一秒；放宽到原图在预览之前 10 秒、之后 2 秒内 */
+        /** 原图先写、预览后写，通常相差不到一秒，这里放宽一些 */
         const val BEFORE_MS = 10_000L
         const val AFTER_MS = 2_000L
         private const val MAX_BYTES = 32L * 1024 * 1024
         private const val SHAPE_PENALTY_MS = 30_000L
 
-        /**
-         * 发送图片缓存并进原图那一家（图库里不再多出一张，删整张图时一起处理）。家族键平时由路径算出、扫描时写入，
-         * 这里改了键要自己重算两边的家族；读取来源与每次扫描结束都会做一遍，被重新入库的预览也会并回去。
-         */
+        /** 把预览并进原图那一家，并重算两边的家族。每次扫描后都要执行：重新入库的预览家族键会按路径重算 */
         suspend fun mergeFamilies(db: AppDatabase) {
             val moves = db.qqSourceDao().previewFamilyMoves()
             if (moves.isEmpty()) return
@@ -103,10 +97,7 @@ internal class QqSentPreviewLinker(
             Timber.i("QQ sent previews merged into their pictures: %d", moves.size)
         }
 
-        /**
-         * 每张预览配一张原图：时间越近越好（预览应比原图晚写），宽高比不一致的排在后面；先按得分一对一配（一次发几张图时
-         * 各配各的），一对一配不上的取它自己得分最好的那张。
-         */
+        /** 每张预览配一张原图：时间越近越好，宽高比不一致的排在后面。先一对一配，配不上的取得分最好的 */
         fun rawsOf(candidates: List<QqPreviewCandidate>): Map<Long, String> {
             val chosen = pair(candidates).associate { it.previewId to it.rawPath }.toMutableMap()
             candidates.groupBy { it.previewId }.forEach { (preview, options) ->
@@ -115,7 +106,7 @@ internal class QqSentPreviewLinker(
             return chosen
         }
 
-        /** 一对一配对：按得分从好到差依次配，配过的预览和原图不再参与 */
+        /** 按得分依次一对一配对 */
         fun pair(candidates: List<QqPreviewCandidate>): List<QqPreviewCandidate> {
             val previews = HashSet<Long>()
             val raws = HashSet<String>()
@@ -132,7 +123,7 @@ internal class QqSentPreviewLinker(
             return (if (gap >= 0) gap else -gap * 4) + if (sameShape(candidate)) 0 else SHAPE_PENALTY_MS
         }
 
-        /** 宽高比相差 3% 以内（读不到宽高时不比） */
+        /** 宽高比相差 3% 以内；读不到宽高时不比较 */
         private fun sameShape(candidate: QqPreviewCandidate): Boolean {
             val (pw, ph, rw, rh) = listOf(candidate.previewWidth, candidate.previewHeight, candidate.rawWidth, candidate.rawHeight)
             if (pw <= 0 || ph <= 0 || rw <= 0 || rh <= 0) return true

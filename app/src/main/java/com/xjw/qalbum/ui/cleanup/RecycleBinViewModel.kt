@@ -55,18 +55,13 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 
-/** 回收站页显示哪类：移入回收站的图片，或压缩前保留的原图 */
+/** 移入回收站的图，或压缩前保留的原图 */
 enum class BinContent { DELETED, ORIGINALS }
 
-/** 按删除原因筛选的一项：同一类原因合成一个（如「手动删除」），[reasons] 是库里记的原文 */
+/** 一类删除原因，[reasons] 是库里记的原文 */
 data class ReasonFilter(val label: String, val reasons: List<String>, val count: Int)
 
-/**
- * 回收站页：移入回收站的图（同一次删除的同一张图的各版本算一组，组里最大的文件代表）与压缩前的原图。
- * 网格、排序、多选与图库一致，日期按移入回收站（压缩）的时间分组，标题带到期天数。恢复、恢复后归档、
- * 永久删除、还原原图、删除原图都在 App 级作用域里跑：期间网格保持原样，结束后统一刷新一次；
- * 进度与结果由清理页根部显示（见 [CleanupOpState]）。
- */
+/** 回收站页：同一次删除的同一张图的各版本为一组。操作在应用范围里执行，期间网格不变，结束后统一刷新 */
 class RecycleBinViewModel(
     private val db: AppDatabase,
     private val quarantine: QuarantineManager,
@@ -84,7 +79,7 @@ class RecycleBinViewModel(
     private val _content = MutableStateFlow(BinContent.DELETED)
     val content: StateFlow<BinContent> = _content.asStateFlow()
 
-    /** 选中的删除原因（标签），null = 全部 */
+    /** 选中的删除原因，null 为全部 */
     private val _reason = MutableStateFlow<String?>(null)
     val reason: StateFlow<String?> = _reason.asStateFlow()
 
@@ -103,7 +98,7 @@ class RecycleBinViewModel(
     val originalStats: StateFlow<CleanupDao.QuarantineStatsRow> = db.originalBackupDao().observeStats().calmDuringBulkWrites()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupDao.QuarantineStatsRow(0, 0))
 
-    /** 回收站里的删除原因，按张数从多到少 */
+    /** 按张数从多到少 */
     val reasons: StateFlow<List<ReasonFilter>> = dao.observeTrashReasons().calmDuringBulkWrites()
         .throttle()
         .map { rows ->
@@ -133,16 +128,16 @@ class RecycleBinViewModel(
 
     private data class Key(val content: BinContent, val sort: SourceSort, val reasons: List<String>?)
 
-    /** 当前列表的条件；筛选的那类原因已经没有了就当全部 */
+    /** 筛选的原因已经没有了，就显示全部 */
     private val key = combine(_content, settings.recycleBinSort, _reason, reasons) { content, order, label, all ->
         val chosen = if (content == BinContent.DELETED) label?.let { l -> all.firstOrNull { it.label == l }?.reasons } else null
         Key(content, order, chosen)
     }.distinctUntilChanged().shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
 
-    /** 执行期间关上：网格保持原样，执行完统一刷新 */
+    /** 操作期间关闭，结束后统一刷新 */
     private val refreshGate = RefreshGate()
 
-    /** 看图时取到的各组的各个版本：图片 id → 回收站记录（每次取版本时更新） */
+    /** 看图时取到的各版本的回收站记录 */
     private val members = ConcurrentHashMap<Long, TrashUnit>()
 
     private val grid = IndexedGrid(db, refreshGate)
@@ -166,26 +161,23 @@ class RecycleBinViewModel(
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 点分组标题全选：这一天 / 这个大小区间的全部 */
     suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
-    /** 右上角全选：当前筛选下的全部 */
     suspend fun allIds(): Set<Long> = grid.allIds()
 
-    /** 格子：回收站里的图显示移入时生成的缩略图（没有时读回收站里的文件），压缩前的原图显示压缩后的图片 */
+    /** 回收站里的图显示移入时生成的缩略图，压缩前的原图显示压缩后的图片 */
     fun tileModel(photo: GalleryTimelineItem.Photo): Any = when (val tag = photo.tag) {
         is TrashUnit -> FileAccessPath(tag.thumbnail ?: tag.file, tag.image.demoSeed, tag.image.width, tag.image.height)
         else -> ImageEntityModel(photo.image, tile = true)
     }
 
-    /** 看图读哪个文件：回收站里的图读回收站里的文件，其余（压缩前的原图）看图片本身 */
+    /** 回收站里的图读回收站里的文件，其余读图片本身 */
     fun viewerModel(image: ImageEntity, unit: TrashUnit?): Any =
         unit?.let { FileAccessPath(it.file, image.demoSeed, image.width, image.height) } ?: ImageEntityModel(image)
 
-    /** 看图时取到的某个版本的回收站记录 */
     fun member(imageId: Long): TrashUnit? = members[imageId]
 
-    /** 看图时这组的各个版本（不止一个才有版本条） */
+    /** 看图时这组的各个版本 */
     suspend fun versionsOf(unit: TrashUnit?): List<ImageEntity> {
         val group = unit?.takeIf { it.files >= 2 }?.groupId ?: return emptyList()
         val rows = dao.trashUnits(RecycleBinSql.trashMembers(group))
@@ -195,7 +187,7 @@ class RecycleBinViewModel(
 
     // ---- 操作 ----
 
-    /** 原位置已经有文件（多是 QQ 又下载了一份）、没有恢复的组（回收站记录 id）：页面问要不要用现有的文件 */
+    /** 原位置已有文件、没有恢复的组，询问保留哪一份 */
     data class RestoreConflict(val quarantineIds: List<Long>, val thenArchive: Boolean)
 
     private val _conflict = MutableStateFlow<RestoreConflict?>(null)
@@ -205,7 +197,7 @@ class RecycleBinViewModel(
         _conflict.value = null
     }
 
-    /** 恢复选中的图（整组恢复）；[thenArchive] 恢复后再归档，之后不会被清理 */
+    /** 恢复整组；[thenArchive] 为真时恢复后归档 */
     fun restore(imageIds: Collection<Long>, thenArchive: Boolean, onDone: () -> Unit = {}): Boolean {
         if (imageIds.isEmpty()) return false
         val label = if (thenArchive) "恢复并归档" else "恢复"
@@ -228,7 +220,7 @@ class RecycleBinViewModel(
         }
     }
 
-    /** 原位置已经有文件的那几组：用现有的文件，回收站里的这几份删掉，其余照常恢复 */
+    /** 保留现有的文件，删掉回收站里的这几份 */
     fun keepExisting(conflict: RestoreConflict) {
         _conflict.value = null
         val label = if (conflict.thenArchive) "恢复并归档" else "恢复"
@@ -255,7 +247,7 @@ class RecycleBinViewModel(
             }
         }
 
-    /** 恢复了几张；归档的图默认不在图库里显示，告诉用户去哪里找 */
+    /** 归档的图默认不在图库显示，提示去哪里找 */
     private suspend fun restoredText(count: Int, thenArchive: Boolean): String? = when {
         count == 0 -> null
         !thenArchive -> "已恢复 $count 张"
@@ -263,7 +255,6 @@ class RecycleBinViewModel(
         else -> "已恢复并归档 $count 张，可在「归档」里查看"
     }
 
-    /** 永久删除选中的图（整组） */
     fun purge(imageIds: Collection<Long>, onDone: () -> Unit = {}): Boolean {
         if (imageIds.isEmpty()) return false
         return appScope.launchCleanupOp("永久删除", demo) {
@@ -287,7 +278,6 @@ class RecycleBinViewModel(
         }
     }
 
-    /** 清空回收站 */
     fun purgeAll() {
         appScope.launchCleanupOp("清空回收站", demo) {
             val total = dao.countQuarantine()
@@ -315,7 +305,7 @@ class RecycleBinViewModel(
         }
     }
 
-    /** 还原压缩前的原图（换回压缩前的文件） */
+    /** 换回压缩前的文件 */
     fun restoreOriginals(imageIds: Collection<Long>, onDone: () -> Unit = {}): Boolean {
         if (imageIds.isEmpty()) return false
         return appScope.launchCleanupOp("还原原图", demo) {
@@ -336,7 +326,7 @@ class RecycleBinViewModel(
         }
     }
 
-    /** 删除压缩前的原图（压缩后的图片保留） */
+    /** 保留压缩后的图片 */
     fun deleteOriginals(imageIds: Collection<Long>, onDone: () -> Unit = {}): Boolean {
         if (imageIds.isEmpty()) return false
         return appScope.launchCleanupOp("删除原图", demo) {
@@ -369,7 +359,7 @@ class RecycleBinViewModel(
         }
     }
 
-    /** 批量操作：清理页根部显示进度对话框，同时登记为后台任务（通知栏显示进度，切到后台不中断） */
+    /** 显示进度并登记为后台任务 */
     private suspend fun <T> progress(label: String, total: Int, block: suspend (report: (Int, Int) -> Unit) -> T): T {
         CleanupOpState.purgeProgress.value = PurgeProgress(0, total, label)
         try {
@@ -386,7 +376,6 @@ class RecycleBinViewModel(
         }
     }
 
-    /** 选中的图（每组的代表）对应的回收站记录 */
     private suspend fun records(imageIds: Collection<Long>): List<QuarantineEntity> =
         imageIds.distinct().chunked(SQL_CHUNK).flatMap { dao.readyByImageIds(it) }
 
@@ -398,7 +387,7 @@ class RecycleBinViewModel(
         const val DAY_MS = 24L * 60 * 60 * 1000
     }
 
-    /** 日期分组标题后附上到期天数 */
+    /** 标题后附上到期天数 */
     private fun expiryNote(photo: GalleryTimelineItem.Photo): String? {
         val expires = when (val tag = photo.tag) {
             is TrashUnit -> tag.expiresAt
@@ -414,24 +403,24 @@ class RecycleBinViewModel(
     }
 }
 
-/** 网格与看图里显示的图片：路径换回原位置（回收站里的图片行存的是内部占位），版本数与大小按整组 */
+/** 回收站里的图片行存的是内部路径，显示时换回原位置 */
 internal fun TrashUnit.display(): ImageEntity = image.copy(path = originalPath, variantCount = files, variantBytes = bytes)
 
-/** 分组用的时间：移入回收站 / 压缩的时间 */
+/** 移入回收站或压缩的时间 */
 private fun GalleryTimelineItem.Photo.binTime(): Long = when (val tag = tag) {
     is TrashUnit -> tag.quarantinedAt
     is BackupUnit -> tag.createdAt
     else -> image.mtime
 }
 
-/** 分组用的大小：整组合计 / 原图备份的大小 */
+/** 整组合计，或原图备份的大小 */
 private fun GalleryTimelineItem.Photo.binBytes(): Long = when (val tag = tag) {
     is TrashUnit -> tag.bytes
     is BackupUnit -> tag.originalSize
     else -> image.size
 }
 
-/** 删除原因的显示名：手动删除、聊天来源、按时间清理合成一类，规则名照用 */
+/** 删除原因的显示名，相近的合成一类 */
 internal fun trashReasonLabel(reason: String): String = when (reason) {
     "用户批量删除", "用户手动删除" -> "手动删除"
     "保存后移入回收站" -> "保存后删除"

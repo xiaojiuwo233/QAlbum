@@ -77,9 +77,7 @@ import com.xjw.qalbum.ui.theme.seedColorScheme
 import com.xjw.qalbum.ui.theme.supportsWallpaperColors
 import org.koin.androidx.compose.koinViewModel
 
-/**
- * 外观：深浅色（跟随系统 / 浅色 / 深色）、纯黑背景；配色跟随壁纸（Android 12+），或自选主题色与配色风格，改了立刻生效。
- */
+/** 外观 */
 @Composable
 fun AppearanceSettingsScreen(
     onBack: () -> Unit,
@@ -190,7 +188,7 @@ internal fun paletteStyleLabel(style: PaletteStyle): String = when (style) {
     PaletteStyle.FIDELITY -> "原色"
 }
 
-/** 预设的主题色：品牌蓝打头，色相大致均匀（加上自选正好两排） */
+/** 预设的主题色 */
 internal val SEED_PRESETS: List<Int> = listOf(
     ThemeSettings.DEFAULT_SEED_COLOR,
     0xFF00838F.toInt(),
@@ -212,7 +210,7 @@ private fun TitleRow(icon: ImageVector, title: String) {
     }
 }
 
-/** 主题色色板：每个色块显示这个颜色生成的主色 / 次要色 / 第三色；最后一个是自选颜色 */
+/** 主题色色板，最后一个是自选颜色 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SeedPalette(theme: ThemeSettings, onSelect: (Int) -> Unit, onCustom: () -> Unit) {
@@ -239,10 +237,7 @@ private fun SeedPalette(theme: ThemeSettings, onSelect: (Int) -> Unit, onCustom:
     }
 }
 
-/**
- * 色块：上半主色，左下次要色，右下第三色（与系统壁纸配色的色块一样取浅色调，深浅色下都看得清）；
- * 选中时外圈描边、中间打勾，并稍微放大
- */
+/** 色块显示主色、次要色与第三色，选中时描边并打勾 */
 @Composable
 private fun SeedSwatch(
     seed: Int,
@@ -295,7 +290,7 @@ private fun SeedSwatch(
     }
 }
 
-/** 自选颜色的入口：彩虹色块 */
+/** 自选颜色的入口 */
 @Composable
 private fun CustomSwatch(onClick: () -> Unit) {
     Box(
@@ -329,7 +324,7 @@ private val HUE_STOPS = listOf(
     Color(0xFF0000FF), Color(0xFFFF00FF), Color(0xFFFF0000),
 )
 
-/** 自选颜色：拖动色相，预览这个颜色生成的配色 */
+/** 自选颜色，拖动色相 */
 @SuppressLint("RestrictedApi")
 @Composable
 private fun CustomColorDialog(initial: Int, style: PaletteStyle, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
@@ -369,6 +364,6 @@ private fun CustomColorDialog(initial: Int, style: PaletteStyle, onDismiss: () -
     )
 }
 
-/** 色相对应的主题色：中等饱和、适中的明度，任何色相都能生成像样的配色 */
+/** 色相对应的主题色，中等饱和度与明度 */
 @SuppressLint("RestrictedApi")
 internal fun hueSeed(hue: Float): Int = Hct.from(hue.toDouble(), 48.0, 50.0).toInt()

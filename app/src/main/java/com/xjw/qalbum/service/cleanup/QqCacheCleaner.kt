@@ -18,8 +18,8 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
- * 「QQ 缓存」页：统计并清空 QQ 自己的「清理缓存」会清空的目录（见 [QqCacheTargets]）。统计与清空都在特权进程里做；
- * 内部目录（/data/user/N/com.tencent.mobileqq）只有 Root 进得去，Shizuku 只能处理外部的 Android/data 目录。
+ * 「QQ 缓存」页：统计并清空 QQ 自己会清理的目录（见 [QqCacheTargets]）。内部目录只有 Root 进得去，
+ * Shizuku 只能处理 Android/data
  */
 class QqCacheCleaner(
     private val accessManager: AccessManager,
@@ -35,12 +35,12 @@ class QqCacheCleaner(
 
     data class Child(val name: String, val directory: Boolean, val files: Long, val bytes: Long)
 
-    /** 清空的结果：删掉的大小、没删掉的项数、不允许清的路径数 */
+    /** [failed] 没删掉的项数，[refused] 不允许清空的路径数 */
     data class Report(val bytes: Long, val failed: Long, val refused: Int)
 
     suspend fun mode(): AccessMode = accessManager.current().getAccessMode()
 
-    /** 各目录的统计（登记顺序：QQ 清理时整个清空的三个在前）；文件访问没就绪时为 null */
+    /** 各目录的统计，文件访问没就绪时为 null */
     suspend fun scan(): List<Entry>? = withBound { bound ->
         val roots = QqStorageRoots.fromChatpic(settings.chatpicPath.first())
         val targets = QqCacheTargets.all
@@ -51,12 +51,12 @@ class QqCacheCleaner(
         targets.mapIndexed { i, target -> Entry(target, paths[i], stateOf(stats[i * 3]), stats[i * 3 + 1], stats[i * 3 + 2]) }
     }
 
-    /** [path] 里占用最大的几项（简要预览） */
+    /** [path] 里占用最大的几项 */
     suspend fun children(path: String, limit: Int = CHILD_LIMIT): List<Child> = withBound { bound ->
         bound.callWithTimeout(TREE_TIMEOUT_MS) { it.largestChildren(path, limit) }.mapNotNull(::parseChild)
     }.orEmpty()
 
-    /** 逐个清空 [paths]，[onProgress]（已处理, 总数）每个目录回调一次；文件访问没就绪时为 null */
+    /** 逐个清空 [paths]，文件访问没就绪时为 null */
     suspend fun clear(paths: List<String>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Report? = withBound { bound ->
         val started = System.nanoTime()
         var files = 0L
@@ -79,7 +79,7 @@ class QqCacheCleaner(
         Report(bytes, failed, refused)
     }
 
-    /** 连上特权进程执行 [block]；连接中途断了（服务进程被回收）就重连再做一遍（统计、清空都可以重做） */
+    /** 在特权进程执行 [block]，连接中断时重连一次再做一遍 */
     private suspend fun <T> withBound(block: suspend (BoundFileOps) -> T): T? = withContext(Dispatchers.IO) {
         repeat(2) { attempt ->
             val provider = accessManager.current()
@@ -98,7 +98,7 @@ class QqCacheCleaner(
     }
 
     companion object {
-        /** 一次统计几个目录：缓存目录可能有几万个文件，分开调用免得一次 binder 调用等太久 */
+        /** 缓存目录可能有几万个文件，分开调用以免超时 */
         private const val STAT_CHUNK = 8
         private const val TREE_TIMEOUT_MS = 180_000L
         private const val CHILD_LIMIT = 8
@@ -110,7 +110,7 @@ class QqCacheCleaner(
             else -> State.ERROR
         }
 
-        /** "D|文件数|字节数|名字" / "F|1|字节数|名字"（名字可能含 |） */
+        /** "D|文件数|字节数|名字" 或 "F|1|字节数|名字"，名字可能含 | */
         internal fun parseChild(line: String): Child? {
             val parts = line.split('|', limit = 4)
             if (parts.size < 4) return null

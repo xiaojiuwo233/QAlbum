@@ -13,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
-/** 分组标题的范围（点标题全选用）、合并显示时的大小分组，以及快速滚动条的目录 */
+/** 分组的范围与快速滚动条的目录 */
 class TimelineSectionsTest {
 
     @Test
@@ -79,7 +79,7 @@ class TimelineSectionsTest {
 
     @Test
     fun `日期目录跨年时按年份标刻度，只有一年时按月份`() {
-        // date_bucket = year * 1000 + dayOfYear：2026-10-07、2026-04-10、2025-10-27
+        // date_bucket = 年 × 1000 + 当年第几天
         val severalYears = dateDirectory(mapOf(2_026_280L to 10, 2_026_100L to 5, 2_025_300L to 20), ascending = false)
         assertEquals(listOf("2026年10月7日", "2026年4月10日", "2025年10月27日"), severalYears.entries.map { it.label })
         // 落点对齐用的标题键与图库日期标题一致

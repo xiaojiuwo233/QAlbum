@@ -2,9 +2,9 @@ package com.xjw.qalbum.fileops
 
 import android.os.ParcelFileDescriptor
 
-/** [IFileOps] 到 [FileOpsImpl] 的转发，Root 与 Shizuku 两种宿主共用；QQ 数据库只有 Root 读得到，由 Root 宿主补上 */
+/** 把 [IFileOps] 转给 [FileOpsImpl]，Root 与 Shizuku 共用；QQ 数据库由 Root 服务补上 */
 open class FileOpsBinder : IFileOps.Stub() {
-    /** Root 宿主的生命周期由 libsu 管理，不用做什么；Shizuku 的见 [FileOpsUserService] */
+    /** Root 服务由 libsu 管理，Shizuku 的见 [FileOpsUserService] */
     override fun destroy() = Unit
 
     override fun listDirs(dirs: Array<String>, directories: Boolean, output: ParcelFileDescriptor) = FileOpsImpl.listDirs(dirs, directories, output)

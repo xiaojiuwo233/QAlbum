@@ -63,28 +63,21 @@ import kotlin.math.max
 private const val MAX_ZOOM = 5f
 private const val DOUBLE_TAP_ZOOM = 2.5f
 
-/** 长图在「宽度占满」的基础上还能再放大几倍 */
+/** 长图在宽度占满后还能再放大的倍数 */
 private const val MAX_ZOOM_OVER_BASE = 3f
 
-/** 长图先整张看一下，再自动放大到顶上 */
+/** 长图先整张显示这么久，再放大 */
 private const val LONG_IMAGE_PREVIEW_MS = 300L
 
-/** 手势：还没定（没过触摸阈值）、平移、交给外面（拖到边了横滑翻页）、双指缩放 */
+/** 手势：未确定、平移、交给翻页、双指缩放 */
 private enum class Gesture { Undecided, Pan, Released, Transform }
 
 /**
- * 可缩放图片：双指捏合放大/缩小、双击放大/还原、放大后单指拖动平移（松手带惯性）。
+ * 可缩放的图片：双指或双击缩放，放大后拖动平移，拖到边缘后横滑交给翻页。
  *
- * 长图（比屏幕细长得多，见 [ImageZoomGeometry.isLong]）打开后先整张显示一下，再自动放大到宽度占满、从顶上开始看，
- * 上下拖着看；这个「宽度占满」就是它的正常大小：报给外面的缩放（[onZoomChanged]）以它为 1，返回键直接关掉看图页，
- * 双击在它的基础上放大。普通图片不自动放大。
- *
- * 与 HorizontalPager 协作：没放大时**不消费**单指手势（横滑交给 Pager 翻页）；放大后拖动用来平移，
- * 拖到左右边缘再横着拖就交给 Pager（长图宽度占满时一直在边缘，横滑照样翻页）。状态按 [stateKey] 记忆，换图回到整张。
- *
- * 图片节点按宽高比放在视口中间（手势仍然整个视口都能用）：[imageModifier]（如共享元素）的边界就是
- * 图片本身，而不是整屏；转场里边界变成正方形格子时内容按 Crop 裁成正方形，不会被拉成竖屏整屏。
- * 放大到整图看不清时，看得见的部分按原图分块解码叠在上面（[ImageTileLayer]），超长的图放大也是清楚的。
+ * 长图打开后先整张显示，再放大到宽度占满、从顶部开始看；这个大小视为它的 1 倍，[onZoomChanged] 与返回键都以它为准。
+ * 图片节点按宽高比放置，共享元素（[imageModifier]）的边界就是图片本身；放大到看不清时叠上分块（[ImageTileLayer]）。
+ * 状态按 [stateKey] 记忆，换图后复位。
  */
 @Composable
 internal fun ZoomableImage(
@@ -96,15 +89,15 @@ internal fun ZoomableImage(
     resetSignal: Any? = null,
     onTap: (() -> Unit)? = null,
     onZoomChanged: (Float) -> Unit = {},
-    /** 图片的宽 / 高（库里记的，加载前就知道）；不知道时按加载出来的图 */
+    /** 图片的宽高比，不知道时按加载出来的图 */
     aspectRatio: Float? = null,
-    /** 加在图片节点上、缩放之前的修饰（如共享元素） */
+    /** 加在图片节点上，如共享元素 */
     imageModifier: Modifier = Modifier,
-    /** 图片加载出来之前先显示的内存缓存（网格里已经解码好的小图） */
+    /** 加载完成前显示的缓存小图 */
     placeholderKey: MemoryCache.Key? = null,
-    /** 页面的打开转场已经结束（共享元素落定）：长图到这时才自动放大 */
+    /** 打开的转场已结束，长图这时才放大 */
     settled: Boolean = true,
-    /** 页面正在离开（返回中）：先缩回整张，共享元素从整张图飞回格子；取消返回时恢复 */
+    /** 正在返回：先缩回整张，取消时恢复 */
     leaving: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -114,17 +107,17 @@ internal fun ZoomableImage(
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var nodeSize by remember { mutableStateOf(IntSize.Zero) }
     var imageSize by remember(stateKey) { mutableStateOf(Size.Zero) }
-    // 占位小图的尺寸：库里没有宽高时先按它定宽高比
+    // 库里没有宽高时先按占位图的
     var placeholderSize by remember(stateKey) { mutableStateOf(Size.Zero) }
     var failed by remember(stateKey) { mutableStateOf(false) }
-    // 整图是静态位图（动图不分块）
+    // 动图不分块
     var staticImage by remember(stateKey) { mutableStateOf(false) }
-    // 长图自动放大过（或用户先动了手）就不再自动放大：每张图、每次翻到这一页只做一次
+    // 每次打开只自动放大一次，用户先动了手也不再放大
     var autoFitDone by remember(stateKey) { mutableStateOf(false) }
-    // 离开前的缩放与位置：取消返回时恢复
+    // 返回前的缩放与位置，取消时恢复
     var beforeLeaving by remember(stateKey) { mutableStateOf<Pair<Float, Offset>?>(null) }
     var animation by remember { mutableStateOf<Job?>(null) }
-    // 缩放动画的终点：动画期间分块按终点准备，落定时就是清楚的（不去解中途经过的那几档）
+    // 缩放动画的终点，分块按终点准备，不解中途的几档
     var zoomTarget by remember(stateKey) { mutableStateOf<Pair<Float, Offset>?>(null) }
     var fling by remember { mutableStateOf<Job?>(null) }
     val latestOnTap by rememberUpdatedState(onTap)
@@ -139,20 +132,20 @@ internal fun ZoomableImage(
         val known = latestAspectRatio?.takeIf { it > 0f && it.isFinite() }
         return when {
             known == null -> loaded
-            // 库里的宽高和实际解码出来的对不上（如方向没算对）时以实际的为准
+            // 库里的宽高与实际不符时以实际的为准
             loaded != null && abs(loaded - known) > known * 0.02f -> loaded
             else -> known
         }
     }
-    // 几何只看宽高比
+    // 几何计算只看宽高比
     fun content(): Size = ratio()?.let { Size(it, 1f) } ?: imageSize
     fun isLong() = ImageZoomGeometry.isLong(viewportSize(), content())
-    /** 正常大小：长图宽度占满，其余整张 */
+    /** 长图宽度占满，其余整张 */
     fun base() = if (isLong()) ImageZoomGeometry.fillWidthScale(viewportSize(), content()) else 1f
     fun maxScale() = max(MAX_ZOOM, base() * MAX_ZOOM_OVER_BASE)
     fun clamp(value: Offset, atScale: Float) = ImageZoomGeometry.clamp(value, atScale, viewportSize(), content())
 
-    /** 缩放到 [target]，[toOffset] 给出那个缩放下的位置（缩放过程中按比例过渡） */
+    /** 缩放到 [target]，[toOffset] 给出那时的位置 */
     fun animateZoom(target: Float, durationMs: Int = 220, toOffset: (Float) -> Offset) {
         animation?.cancel()
         fling?.cancel()
@@ -172,7 +165,7 @@ internal fun ZoomableImage(
         }
     }
 
-    /** 长图：从整张放大到宽度占满，顶边一直贴着屏幕顶上 */
+    /** 长图放大到宽度占满，顶边贴着屏幕 */
     fun fitWidthFromTop() {
         animation?.cancel()
         val start = scale
@@ -190,7 +183,7 @@ internal fun ZoomableImage(
         }
     }
 
-    // 换图、翻走：回到整张；再翻回来时长图重新自动放大
+    // 换图或翻走后回到整张
     LaunchedEffect(stateKey, isActive) {
         animation?.cancel()
         fling?.cancel()
@@ -198,7 +191,7 @@ internal fun ZoomableImage(
         offset = Offset.Zero
         autoFitDone = false
     }
-    // 返回键（放大时）：缩回正常大小（长图回到宽度占满，位置不变；普通图回到整张）
+    // 缩回正常大小
     val lastReset = remember { mutableStateOf(resetSignal) }
     LaunchedEffect(resetSignal) {
         if (lastReset.value == resetSignal) return@LaunchedEffect
@@ -209,7 +202,7 @@ internal fun ZoomableImage(
         animateZoom(target) { s -> if (s <= 1f) Offset.Zero else startOffset * (s / startScale) }
     }
     LaunchedEffect(stateKey, isActive) {
-        // 相对正常大小的缩放；差一点点就算正好（宽高比换成解码出来的之后正常大小会有零点几的出入）
+        // 差一点点就算正好：宽高比换成实际值后会有微小出入
         snapshotFlow { (scale / base()).let { if (abs(it - 1f) < 0.01f) 1f else it } }
             .distinctUntilChanged()
             .collect { latestOnZoomChanged(it) }
@@ -240,7 +233,7 @@ internal fun ZoomableImage(
         }
     }
 
-    // 分块清晰图：只给当前这一页、静态图
+    // 只给当前页的静态图分块
     val tileSources = LocalImageTileSources.current
     val tiles = remember(stateKey, model, tileSources) {
         tileSources?.let { sources -> ImageTileLayer(scope) { sources.open(latestModel) } }
@@ -270,7 +263,7 @@ internal fun ZoomableImage(
                     onDoubleTap = { position ->
                         val base = base()
                         val start = scale
-                        // 放大过 → 回到正常大小；长图整张时 → 宽度占满；正常大小 → 放大
+                        // 放大过的回到正常大小，长图整张时放大到宽度占满，其余放大
                         val target = when {
                             start > base * 1.05f -> base
                             start < base * 0.95f -> base
@@ -311,7 +304,7 @@ internal fun ZoomableImage(
                                 scale = next
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
-                            // 放大后：过了触摸阈值再定是平移，还是拖到边了横滑交给翻页
+                            // 超过触摸阈值后再判断是平移还是翻页
                             Gesture.Undecided -> if (scale > 1.001f) {
                                 drag += pan
                                 if (drag.getDistance() > slop) {
@@ -337,7 +330,7 @@ internal fun ZoomableImage(
                     } while (event.changes.any { it.pressed })
                     if (gesture == Gesture.Pan) {
                         val speed = velocity.calculateVelocity()
-                        // 横着本来就拖不动时只按竖直方向滑，撞到边就停
+                        // 横向拖不动时只按竖直方向滑
                         val canX = ImageZoomGeometry.maxPan(scale, viewportSize(), content()).x >= 0.5f
                         val initial = Offset(if (canX) speed.x else 0f, speed.y)
                         if (initial.getDistance() > 300f) {
@@ -357,7 +350,7 @@ internal fun ZoomableImage(
         AsyncImage(
             model = ImageRequest.Builder(context).data(model).placeholderMemoryCacheKey(placeholderKey).crossfade(true).build(),
             contentDescription = contentDescription,
-            // 节点已按宽高比放好，Crop 与 Fit 看起来一样；转场中边界变形时 Crop 填满、不留空
+            // 转场中边界变形时，Crop 能填满
             contentScale = if (ratio != null) ContentScale.Crop else ContentScale.Fit,
             onLoading = { state -> state.painter?.intrinsicSize?.let { placeholderSize = it } },
             onSuccess = {

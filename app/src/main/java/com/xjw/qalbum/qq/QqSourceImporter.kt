@@ -15,9 +15,8 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import timber.log.Timber
 
 /**
- * 一个账号的读取结果。[marks] 是读完整的消息表新的水位（表名 → 最大 rowid），没读完整的表不在其中（下次从头读）；
- * 个别读不了的坏行不影响水位（QQ 库里本来就坏的行每次都一样，从头重读也读不出来）。
- * [renamed] 是名字变了的会话（0）/ 发送人（1），来源统计要重算它们的名称。
+ * 一个账号的读取结果。[marks] 是读完整的消息表与读到的最大行号，没读完整的下次从头读；[renamed] 是改了名的会话（0）
+ * 与发送人（1）
  */
 internal data class QqImportResult(
     val pictures: Int,
@@ -35,18 +34,14 @@ internal data class QqPerson(val uid: String, val nickname: String, val remark: 
     }
 }
 
-/** 一条消息的一张图：第一个 MD5 的家族键记在 [origin] 上，[families] 是其余 MD5 的，[paths] 是推不出家族键的路径 */
+/** 一条消息里的一张图：第一个 MD5 的家族记在 [origin] 上，[families] 是其余 MD5 的，[paths] 是推不出家族键的路径 */
 private class PictureSource(val origin: QqOriginEntity, val families: List<Long>, val paths: List<String>)
 
 internal class QqSourceImporter(private val db: AppDatabase) {
     /**
-     * 读取一个账号的消息来源。[readStart] 是这次读取的开始时间：读到的每条消息都记 seen_at = [readStart]，
-     * 完整读取后仍早于它的消息就是 QQ 里已经删掉的（见「聊天记录已删除」规则）。
-     * [startAfter]（表名 → rowid）给出时只读这之后的新消息（增量读取）。
-     * 图片按 MD5 的家族键关联（见 QqOriginEntity.family）；以前读过的消息只更新读取时间，[reparse]（解析规则更新后）时
-     * 也核对图片属性，补登记其他家族与另记的路径。
-     *
-     * 读消息、算来源、写库在前后相邻的批上同时进行；关联与统计由调用方在全部读完后补上。
+     * 读取一个账号的聊天来源。读到的消息记下 [readStart]，完整读取后仍早于它的就是已在 QQ 里删除的。
+     * [startAfter] 是各表上次读到的行号，只读之后的新消息；[reparse] 时也更新以前读过的消息的图片属性。
+     * 读消息、算来源、写库同时进行；关联与统计由调用方在读完后补上
      */
     suspend fun import(
         snapshot: QqDatabaseSnapshot,
@@ -90,7 +85,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                 skipped += stats.skipped
                 unreadable += stats.unreadable
                 if (stats.incompleteTable) incompleteTables++
-                // 读完整的表推进水位（没有新消息时沿用原来的）；读不了的坏行下次从头读也一样读不了，不拦着
+                // 读不了的坏行每次都一样，不影响下次从这里继续
                 if (!stats.incompleteTable) marks[table] = maxOf(stats.maxRowid, after ?: 0)
                 Timber.i("QQ copied message scan: table=%s from=%s inspected=%d skipped=%d unreadable=%d incomplete=%s ms=%d",
                     table, if (after == null) "start" else "mark", stats.inspected, stats.skipped, stats.unreadable,
@@ -109,7 +104,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
             emit(batch)
         }.buffer(Channel.RENDEZVOUS).flowOn(Dispatchers.IO).collect { write(it, readStart, reparse) }
 
-        // 更新名称时不丢弃旧消息来源；QQ 自身清理历史记录后仍可筛选已经关联的本地图片。
+        // 更新名称时保留旧消息的来源
         val renamed = mutableSetOf<Pair<Int, String>>()
         keepingClean {
             sources.conversationNames.forEach { (key, name) -> if (dao.updateConversationName(account.key, key, name) > 0) renamed += 0 to key }
@@ -123,7 +118,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
     private suspend fun write(batch: List<PictureSource>, readStart: Long, reparse: Boolean) = db.withTransaction {
         val dao = db.qqSourceDao()
         batch.chunked(SQL_CHUNK).forEach { chunk ->
-            // 整段都读过（从头再读时大多如此）就不用再插
+            // 整段都读过就不用再插入
             val known = dao.markSeen(chunk.map { it.origin.id }, readStart)
             val rowids = if (known == chunk.size) emptyList() else dao.insertOrigins(chunk.map { it.origin })
             val register = if (reparse) chunk else chunk.filterIndexed { index, _ -> rowids.getOrElse(index) { -1 } != -1L }
@@ -131,17 +126,14 @@ internal class QqSourceImporter(private val db: AppDatabase) {
             val paths = register.flatMap { source -> source.paths.map { QqOriginPathEntity(it, source.origin.id) } }
             if (families.isNotEmpty()) dao.insertFamilies(families)
             if (paths.isNotEmpty()) dao.insertPaths(paths)
-            // 按属性分组核对，只写与这次读到的不一样的
+            // 按属性分组，只写有变化的
             if (reparse) chunk.map { it.origin }.groupBy { Triple(it.picType, it.picSubType, it.sentOriginal) }.forEach { (info, group) ->
                 dao.updatePictureInfo(group.map { it.id }, info.first, info.second, info.third)
             }
         }
     }
 
-    /**
-     * 在一个事务里执行 [block]：其中的改名、改账号名称会让触发器把来源统计标脏，原本不脏时撤掉
-     * （名称由读取后的增量更新重算，计数不受影响），原本就脏的不动（等整体重建）。
-     */
+    /** 在事务里执行 [block]。改名会让触发器把统计标脏，原本不脏的撤掉，名称由之后的增量更新重算 */
     private suspend fun <T> keepingClean(block: suspend () -> T): T = db.withTransaction {
         val dao = db.qqSourceDao()
         val clean = !dao.cacheDirty()
@@ -149,18 +141,18 @@ internal class QqSourceImporter(private val db: AppDatabase) {
     }
 
     private companion object {
-        /** 一个事务写这么多条来源：索引是随机写入，批越小同一页重写得越多（2,000 条一批要慢两倍） */
+        /** 索引是随机写入，批太小会反复重写同一页，2,000 条一批要慢两倍 */
         const val WRITE_BATCH = 20_000
 
-        /** 读消息比算来源最多超前这么多批 */
+        /** 读消息最多提前这么多批 */
         const val RECORD_BATCHES_AHEAD = 4
 
-        /** 单条语句的参数个数（旧系统的 SQLite 最多 999 个） */
+        /** 旧版 SQLite 一条语句最多 999 个参数 */
         const val SQL_CHUNK = 400
     }
 }
 
-/** 由消息记录算出图片来源：各种键、会话与发送人的名称。发送人与会话的键各算一次，几百万条图片消息只涉及几千个人、几百个会话 */
+/** 由消息记录算出图片来源。发送人与会话的键只算一次 */
 private class QqSources(private val account: QqAccount, private val names: QqNames, private val chatpicRoot: String, private val readStart: Long) {
     val conversationNames = mutableMapOf<String, String>()
     val senderNames = mutableMapOf<String, String>()
@@ -171,7 +163,7 @@ private class QqSources(private val account: QqAccount, private val names: QqNam
     private val senderKeys = HashMap<String, String>()
     private val conversationKeys = HashMap<Pair<Int, String>, String>()
 
-    /** [record] 里的图片来源，加到 [out] 后面 */
+    /** 把 [record] 里的图片来源加到 [out] */
     fun of(table: String, chatType: Int, record: QqMessageRecord, out: MutableList<PictureSource>) {
         val values = record.values
         val msgId = values[0]
@@ -211,7 +203,7 @@ private class QqSources(private val account: QqAccount, private val names: QqNam
             add(opaqueKey(account.key, table, msgId, picture.elementId.ifBlank { index.toString() }, picture.md5s.joinToString(",")),
                 picture, conversationKey, conversationName, chatType, memberName)
         }
-        // 合并转发统一进入虚拟分类。所有层的图片使用最外层转发者，不借用内层人物或原群。
+        // 合并转发统一归为一个会话，各层图片都算作转发者发送的
         record.forwardedPictures.forEach { forwarded ->
             add(opaqueKey(account.key, table, msgId, "forwarded", forwarded.identity, forwarded.picture.md5s.joinToString(",")),
                 forwarded.picture, QqForwardSource.KEY, QqForwardSource.NAME, QqForwardSource.CHAT_TYPE, "")
@@ -222,11 +214,11 @@ private class QqSources(private val account: QqAccount, private val names: QqNam
 private fun cleanHistoricalName(name: String, uin: String): String {
     if (uin.isBlank()) return name
     if (name == uin) return ""
-    // 旧 QQ 迁入的群名片可能在昵称后自动附上 QQ 号。
+    // 旧版 QQ 迁移来的群名片可能带着 QQ 号
     return name.removeSuffix("($uin)").trim()
 }
 
-/** 名称按图片消息涉及的身份按需查询；不读取个人签名、手机号或其他资料。 */
+/** 只查询图片消息涉及的名称，不读取签名、手机号等资料 */
 private class QqNames(private val groups: SQLiteDatabase?, private val profiles: SQLiteDatabase?) {
     private val groupColumns = groups?.let { mapOf("group_list" to it.columns("group_list"), "group_detail_info_ver1" to it.columns("group_detail_info_ver1"), "group_member3" to it.columns("group_member3")) }.orEmpty()
     private val profileColumns = profiles?.columns("profile_info_v6").orEmpty()

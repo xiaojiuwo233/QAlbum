@@ -49,24 +49,19 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.util.Locale
 
-/** 视频页的筛选：全部、聊天里的视频、收到的文件里的视频 */
 enum class VideoFilter(val label: String, val source: String?) {
     ALL("全部", null),
     CHAT("聊天视频", VideoEntity.SOURCE_CHAT),
     FILE("文件", VideoEntity.SOURCE_FILE),
 }
 
-/** 视频按大小分组 */
 internal object VideoSizeBuckets : SizeBucketing {
     override fun bucketOf(size: Long): Long = VideoSql.sizeBucket(size)
     override fun labelOf(bucket: Long): String = VideoSql.sizeLabel(bucket)
     override fun sectionOf(bucket: Long): TimelineSection.Size = VideoSql.sizeSection(bucket)
 }
 
-/**
- * 视频页：QQ 聊天里的视频与收到的视频文件。网格与图库一致（日期 / 大小分组、长按拖选、点标题选整组、捏合改列数），
- * 进入时扫描一遍，之后在后台补上时长；删除是永久删除，跑在 App 级作用域（进度与结果由清理页根部显示）。
- */
+/** 视频页。打开时扫描，再在后台补上时长；删除在应用范围里执行 */
 class VideoViewModel(
     private val db: AppDatabase,
     private val library: VideoLibrary,
@@ -92,11 +87,10 @@ class VideoViewModel(
     val exportSubdirs: StateFlow<List<String>> = settings.exportSubdirs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 包含收到的文件（QQfile_recv，多是手动下载的群文件），默认不包含 */
+    /** 默认不包含收到的文件 */
     val includeFiles: StateFlow<Boolean> = settings.videoIncludeFiles
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    /** 页面上显示的各来源的个数与大小（不包含收到的文件时只有聊天视频） */
     val sources: StateFlow<List<VideoDao.SourceStats>?> = combine(dao.observeSources(), settings.videoIncludeFiles) { rows, include ->
         rows.filter { include || it.source == VideoEntity.SOURCE_CHAT }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -104,7 +98,7 @@ class VideoViewModel(
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
 
-    /** 文件访问没就绪（没连 Root / Shizuku） */
+    /** 文件访问没就绪 */
     private val _noAccess = MutableStateFlow(false)
     val noAccess: StateFlow<Boolean> = _noAccess.asStateFlow()
 
@@ -112,7 +106,7 @@ class VideoViewModel(
 
     init {
         refresh()
-        // 筛选的那类视频删光了（筛选条随之隐藏）就回到全部
+        // 筛选的那类已经没有了，回到全部
         viewModelScope.launch {
             dao.observeSources().collect { rows ->
                 val source = _filter.value.source
@@ -121,11 +115,10 @@ class VideoViewModel(
         }
     }
 
-    /** 扫描进行中又要求扫描（比如打开了「包含收到的文件」）：这一遍结束后再扫一遍 */
+    /** 扫描中又要求扫描，这一遍结束后再扫一遍 */
     @Volatile
     private var rescan = false
 
-    /** 扫描一遍，再在后台补上还没读过的时长与尺寸 */
     fun refresh() {
         if (_scanning.value) {
             rescan = true
@@ -157,7 +150,7 @@ class VideoViewModel(
         _filter.value = next
     }
 
-    /** 打开时扫一遍收到的文件；关掉后那些视频不再显示 */
+    /** 开启后扫描一遍收到的文件，关闭后不再显示 */
     fun setIncludeFiles(include: Boolean) {
         _filter.value = VideoFilter.ALL
         viewModelScope.launch {
@@ -184,7 +177,7 @@ class VideoViewModel(
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
 
-    /** 删除期间关上：网格保持原样，删完统一刷新 */
+    /** 操作期间关闭，结束后统一刷新 */
     private val refreshGate = RefreshGate()
 
     private val grid = IndexedGrid(db, refreshGate, VideoSizeBuckets)
@@ -202,24 +195,21 @@ class VideoViewModel(
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 点分组标题全选：这一天 / 这个大小区间的全部 */
     suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
-    /** 右上角全选：当前筛选下的全部 */
     suspend fun allIds(): Set<Long> = grid.allIds()
 
-    /** 选中视频的个数与大小（确认删除时显示） */
+    /** 选中视频的总大小 */
     suspend fun selectionBytes(ids: Collection<Long>): Long =
         ids.distinct().chunked(SQL_CHUNK).flatMap { dao.byIds(it) }.sumOf { it.size }
 
     fun tileModel(photo: GalleryTimelineItem.Photo): Any = (photo.tag as? VideoEntity)?.frameModel() ?: VideoFrameModel(photo.image.path, photo.image.size, photo.image.mtime, photo.image.width, photo.image.height)
 
-    /** 播放：只读打开视频 */
     suspend fun open(video: VideoEntity): ParcelFileDescriptor? = library.open(video.path)
 
     // ---- 操作 ----
 
-    /** 永久删除；没有执行（演示模式）时返回 false */
+    /** 永久删除，演示模式下返回 false */
     fun delete(ids: Collection<Long>, onDone: () -> Unit = {}): Boolean {
         if (ids.isEmpty() || demo.blocks()) return false
         val label = "删除视频"
@@ -248,7 +238,6 @@ class VideoViewModel(
         return true
     }
 
-    /** 保存到相册 */
     fun export(id: Long, subdir: String?) {
         appScope.launchCleanupOp("保存视频", demo) {
             CleanupOpState.message.value = if (library.export(id, subdir)) {
@@ -262,7 +251,6 @@ class VideoViewModel(
     companion object {
         private const val SQL_CHUNK = 500
 
-        /** 各来源的统计合成筛选条上的文案 */
         fun filterLabel(filter: VideoFilter, sources: List<VideoDao.SourceStats>): String {
             val rows = if (filter.source == null) sources else sources.filter { it.source == filter.source }
             return "${filter.label} · ${formatCountExact(rows.sumOf { it.count })}"
@@ -270,7 +258,7 @@ class VideoViewModel(
     }
 }
 
-/** 网格与看图要的图片行：视频没有图片表里的那些状态，只借用文件信息 */
+/** 只借用文件信息，供网格与看图使用 */
 internal fun VideoEntity.asImage(): ImageEntity = ImageEntity(
     id = id,
     path = path,
@@ -287,7 +275,7 @@ internal fun VideoEntity.asImage(): ImageEntity = ImageEntity(
 
 internal fun VideoEntity.frameModel(): VideoFrameModel = VideoFrameModel(path, size, mtime, width, height)
 
-/** 时长：1:05、1:02:03；还没读出来为 null */
+/** 如 1:05、1:02:03，还没读出时为 null */
 internal fun formatDuration(ms: Long): String? {
     if (ms <= 0) return null
     val total = (ms + 500) / 1000

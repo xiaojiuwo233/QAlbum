@@ -10,7 +10,7 @@ import org.junit.Test
 import java.io.FileNotFoundException
 import java.io.IOException
 
-/** 上传前脱敏：路径、uid、长数字、长十六进制都去掉，类型和栈帧保留；不用改的原样返回 */
+/** 上传前脱敏：去掉路径、uid 与长数字，保留类型与堆栈 */
 class CrashSanitizerTest {
 
     private val qqPath = "$CHATPIC/chatimg/1a2/Cache_6d3f"

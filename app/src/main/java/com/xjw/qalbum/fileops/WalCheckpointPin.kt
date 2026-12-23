@@ -7,19 +7,13 @@ import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
 
 /**
- * 在不改动别人数据库的前提下，暂停它的 WAL checkpoint 与 WAL 重新开始：对 `-shm` 的 checkpoint 锁字节、
- * 1 号读锁字节和 DMS 字节加共享锁（fcntl F_RDLCK，不写任何内容）。
+ * 暂停别人数据库的 WAL checkpoint：在 `-shm` 的几个锁字节上加共享锁，不写任何内容。
  *
- * - SQLite 做 checkpoint 先要拿 checkpoint 锁的排他锁，被别的进程占着时直接返回 SQLITE_BUSY，不会等待
- *   （sqlite3WalCheckpoint：「Even if there is a busy-handler configured, it will not be invoked」）。
- *   于是主库文件在此期间不被改写，写入照常追加到 WAL。
- * - 写入方要让 WAL 从头开始（上一次 checkpoint 已全部回写时，walRestartLog）得拿 1–4 号读锁的排他锁，拿不到就
- *   接着往后追加，不会覆盖已有的帧：加锁前刚好做完的 checkpoint 也不会让复制途中的 WAL 重新开始。
- *   读的一方照常用其余的读锁槽位。
- * - DMS 共享锁让此期间新打开数据库的连接沿用现有 `-shm`（不会当成第一个连接去截断重建）。
+ * - checkpoint 需要 CKPT 锁的排他锁，拿不到就返回 SQLITE_BUSY：主库文件不变，写入继续追加到 WAL；
+ * - WAL 从头开始需要 READ1–4 的排他锁，占住 READ1 后只能继续追加；
+ * - 占住 DMS，期间新打开的连接不会重建 `-shm`。
  *
- * 锁字节是 SQLite unix VFS 的固定布局：120 起依次为 WRITE、CKPT、RECOVER、READ0–4，128 为 DMS。
- * 进程退出时锁由内核自动释放。
+ * 锁字节的布局是固定的：120 起依次为 WRITE、CKPT、RECOVER、READ0–4，128 为 DMS。进程退出时锁自动释放。
  */
 class WalCheckpointPin private constructor(
     private val file: RandomAccessFile,
@@ -36,7 +30,7 @@ class WalCheckpointPin private constructor(
         const val READ1_LOCK_BYTE = 124L
         const val DMS_LOCK_BYTE = 128L
 
-        /** 在 [timeoutMs] 内拿到三把共享锁返回 pin；一直有 checkpoint、WAL 重新开始或初始化在进行则返回 null */
+        /** 在 [timeoutMs] 内拿到三把锁就返回，否则为 null */
         fun acquire(shm: File, timeoutMs: Long): WalCheckpointPin? {
             val file = RandomAccessFile(shm, "r")
             val channel = file.channel
@@ -53,7 +47,7 @@ class WalCheckpointPin private constructor(
                     Thread.sleep(50)
                 }
             } catch (_: OverlappingFileLockException) {
-                // 本进程已经锁着同一个文件（上一次没释放）：交给调用方按「没拿到」处理
+                // 本进程已锁着同一个文件，按没拿到处理
             } catch (e: Exception) {
                 file.close()
                 throw e

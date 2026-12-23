@@ -93,17 +93,14 @@ import kotlinx.coroutines.flow.first
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-/**
- * 首次打开的引导：认识 QAlbum → 用户协议与免责声明（看满 10 秒才能同意）→ 选访问方式并授权 → 确认图片目录、开始扫描。
- * 不能跳过；之后在「设置 → 关于」里能再看。
- */
+/** 首次引导：介绍、用户协议、文件访问、图片目录。不能跳过，之后可在「关于」里再看 */
 @Composable
 fun OnboardingScreen(
     onDone: () -> Unit,
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
     var page by rememberSaveable { mutableIntStateOf(0) }
-    // 协议页还要等几秒、有没有拉到底：放在这里，翻回上一页再回来不重新计时
+    // 放在这里，翻回上一页再回来不重新计时
     var agreementWait by rememberSaveable { mutableIntStateOf(AGREEMENT_WAIT_SECONDS) }
     var agreementRead by rememberSaveable { mutableStateOf(false) }
     val finish: (scan: Boolean) -> Unit = { scan ->
@@ -161,13 +158,13 @@ fun OnboardingScreen(
 
 private const val PAGES = 4
 
-/** 各页的名字（统计用） */
+/** 各页的统计名 */
 private val ONBOARDING_PAGES = listOf("welcome", "agreement", "access", "scan")
 
-/** 协议页至少要看这么久才能同意 */
+/** 协议至少要看这么久 */
 private const val AGREEMENT_WAIT_SECONDS = 10
 
-/** 页码：当前页是拉长的胶囊 */
+/** 页码 */
 @Composable
 private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -184,7 +181,7 @@ private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** 每页的骨架：可滚动的正文 + 底部按钮 */
+/** 每页的框架：可滚动的正文与底部按钮 */
 @Composable
 private fun PageFrame(
     buttons: @Composable () -> Unit,
@@ -242,7 +239,6 @@ private fun WelcomePage(onNext: () -> Unit) {
     }
 }
 
-/** 欢迎页的大图标：慢慢转动的曲奇形 */
 @Composable
 private fun HeroBadge() {
     val rotation by rememberInfiniteTransition(label = "hero").animateFloat(
@@ -273,9 +269,7 @@ private fun Feature(icon: ImageVector, title: String, text: String) {
     }
 }
 
-/**
- * 协议更新后（老用户）再同意一次：同样要看满 10 秒、拉到底，不同意就退出。同意之前不收集任何统计。
- */
+/** 协议更新后重新同意，不同意就退出，之前不收集任何统计 */
 @Composable
 fun AgreementUpdateScreen(onAgreed: () -> Unit, viewModel: SettingsViewModel = koinViewModel()) {
     var wait by rememberSaveable { mutableIntStateOf(AGREEMENT_WAIT_SECONDS) }
@@ -304,7 +298,7 @@ fun AgreementUpdateScreen(onAgreed: () -> Unit, viewModel: SettingsViewModel = k
     }
 }
 
-/** 用户协议与免责声明：倒数 [remaining] 秒、并且拉到底看完（[read]）才能同意；不同意就退出 */
+/** 倒数结束并拉到底（[read]）后才能同意 */
 @Composable
 private fun AgreementPage(
     remaining: Int,
@@ -323,7 +317,7 @@ private fun AgreementPage(
             onTick()
         }
     }
-    // 拉到离底部不到 24dp（或者一屏就放得下）算看完；量出高度之前 maxValue 是 Int.MAX_VALUE
+    // 离底部不到 24 dp 就算看完；量出高度之前 maxValue 是 Int.MAX_VALUE
     val slop = with(LocalDensity.current) { 24.dp.toPx() }
     LaunchedEffect(scroll, read) {
         if (read) return@LaunchedEffect
@@ -335,7 +329,7 @@ private fun AgreementPage(
             TextButton(onClick = { context.findActivity()?.finishAffinity() }) { Text("不同意") }
             Spacer(Modifier.weight(1f))
             Button(onClick = onAgree, enabled = remaining == 0 && read, shapes = ButtonDefaults.shapes()) {
-                // 最长的两种文字垫在下面：换文字时按钮宽度不变
+                // 垫上最长的文字，按钮宽度不变
                 Box(contentAlignment = Alignment.Center) {
                     Text("同意并继续（10 秒）", modifier = Modifier.alpha(0f))
                     Text("请完整阅读后继续", modifier = Modifier.alpha(0f))

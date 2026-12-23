@@ -6,14 +6,11 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * 原图压缩的记录：压缩前先写一条 pending 日志，替换成功后转 ready，之后作为这张图的压缩记录留着（详情里显示）。
+ * 原图压缩记录：压缩前先写一条 pending，替换成功后转为 ready，之后作为这张图的压缩记录保留。
  *
- * - [path] 是 QQ 缓存里的原图路径，压缩后的文件仍在这里，QQ 照常读取；
- * - [backupPath] 是原图备份（QAlbum 私有目录），为 null 表示没保留原图或备份已删除；
- * - 还原：把备份写回 [path]（替换压缩后的文件）并删除记录；到期或手动删除只删备份、清空 [backupPath]；
- * - [quality] 压缩用的 JPEG 质量（v21 起记录；之前的压缩固定为 85）；[originalMime] 压缩前的格式（v22 起）。
- * - [freedAt] 省下的空间真正腾出来的时间：没保留原图时是压缩时间，保留了的是原图备份删掉的时间（v26 起；
- *   之前的记录为空，首页「今日已清理」不算它们，累计照算）。
+ * - [path]：QQ 缓存里的位置，压缩后的文件仍在这里；
+ * - [backupPath]：原图备份，为 null 表示没有保留或已删除；
+ * - [freedAt]：空间真正腾出来的时间，即压缩时间或原图备份删掉的时间。
  */
 @Entity(
     tableName = "original_backups",
@@ -33,10 +30,10 @@ data class OriginalBackupEntity(
     @ColumnInfo(name = "compressed_height") val compressedHeight: Int,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "expires_at") val expiresAt: Long,
-    /** pending = 替换前日志；ready = 已替换（有备份时可还原）；restoring = 还原前日志 */
+    /** pending 替换中，ready 已替换，restoring 还原中 */
     @ColumnInfo(name = "state") val state: String,
     @ColumnInfo(name = "quality", defaultValue = "0") val quality: Int = 0,
-    /** 压缩前的格式（PNG 压缩后是 JPEG，还原时改回来）；v22 以前的记录为空，都是 JPEG */
+    /** 压缩前的格式；为 null 时是 JPEG */
     @ColumnInfo(name = "original_mime") val originalMime: String? = null,
     @ColumnInfo(name = "freed_at") val freedAt: Long? = null,
 )

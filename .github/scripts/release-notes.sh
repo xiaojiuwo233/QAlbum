@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# 生成 GitHub Release 的更新说明（Markdown，输出到 stdout）。
-# 用法：release-notes.sh [目标提交，默认 HEAD]
+# 生成 GitHub Release 的更新说明。用法：release-notes.sh [目标提交，默认 HEAD]
 set -euo pipefail
 shopt -s nocasematch
 
 cd "$(git rev-parse --show-toplevel)"
 target="${1:-HEAD}"
 
-# 从目标的父提交找起，目标自己身上的 tag 不算「上一个版本」
+# 从父提交找起，目标自己的 tag 不算上一个版本
 if prev=$(git describe --tags --abbrev=0 --match '[0-9]*-[0-9]*' "$target^" 2>/dev/null); then
   range="$prev..$target"
 else

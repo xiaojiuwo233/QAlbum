@@ -19,12 +19,8 @@ paging = "3.3.5"
 datastore = "1.1.2"
 
 # Compose
-# 改用 compose-bom-alpha（alpha 通道 BOM），统一管理 alpha 版本的 Compose 库
-# 2025.12.00 绑定 material3 1.5.0-alpha10：暴露 MaterialExpressiveTheme / expressiveLightColorScheme / MotionScheme，
-# 且 minCompileSdk=35、minAGP=8.6.0，与本项目 AGP 8.7.3 / compileSdk 35 兼容
-# （material3 1.4.0 stable 把 Expressive API 改成了 internal；1.5.0-alpha19+ 要求 AGP 9 / compileSdk 37）
-# 迁移目标：material3 1.5.0 stable 发布后，与 AGP 9 + compileSdk 37 一并升级并换回稳定通道 BOM；
-# 在此之前冻结本 BOM 不做顺手 bump（alpha 通道无 API/行为稳定性保证，且全局 opt-in 使受影响面不可见）
+# 用 alpha 通道：Expressive 接口在 material3 1.4.0 里不公开，1.5.0-alpha19 起又要求 AGP 9 与 compileSdk 37。
+# 不要单独升级，等 AGP 9 时一并换回稳定通道
 composeBom = "2025.12.00"
 material = "1.12.0"
 
@@ -73,7 +69,7 @@ androidx-paging-compose = { group = "androidx.paging", name = "paging-compose", 
 androidx-paging-runtime-ktx = { group = "androidx.paging", name = "paging-runtime-ktx", version.ref = "paging" }
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 
-# Compose（BOM 管理所有 androidx.compose.* 与 androidx.compose.material3:* 的版本，子模块声明无需写版本）
+# Compose（版本由 BOM 管理）
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom-alpha", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
@@ -81,7 +77,7 @@ androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-toolin
 androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
 androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 
-# Material Components for Android — 仅用于 XML 主题 Theme.Material3.* 桥接
+# 只用于 XML 主题
 google-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 
@@ -117,7 +113,7 @@ koin-androidx-workmanager = { group = "io.insert-koin", name = "koin-androidx-wo
 # 日志
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
 
-# Firebase（BOM 管理版本）
+# Firebase（版本由 BOM 管理）
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics" }
 firebase-crashlytics = { group = "com.google.firebase", name = "firebase-crashlytics" }

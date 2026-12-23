@@ -6,12 +6,12 @@ import android.os.Build
 import timber.log.Timber
 import java.io.FileDescriptor
 
-/** 读视频的时长、尺寸与封面帧（MediaMetadataRetriever，读特权进程传来的 fd） */
+/** 用 MediaMetadataRetriever 读取视频的时长、尺寸与封面 */
 object VideoProbe {
 
     data class Meta(val durationMs: Long, val width: Int, val height: Int)
 
-    /** 时长与按显示方向的宽高；读不出来返回 null */
+    /** 时长与按显示方向的宽高，读不出来时为 null */
     fun meta(fd: FileDescriptor): Meta? = withRetriever(fd) { retriever ->
         val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
@@ -20,7 +20,7 @@ object VideoProbe {
         if (rotation % 180 != 0) Meta(duration, height, width) else Meta(duration, width, height)
     }
 
-    /** 封面：前三分之一处（最多第 1 秒）最近的关键帧，缩到长边不超过 [maxPx] */
+    /** 封面：前三分之一处（最多第 1 秒）最近的关键帧，长边不超过 [maxPx] */
     fun frame(fd: FileDescriptor, maxPx: Int): Bitmap? = withRetriever(fd) { retriever ->
         val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         val timeUs = (duration * 1000 / 3).coerceIn(0L, 1_000_000L)

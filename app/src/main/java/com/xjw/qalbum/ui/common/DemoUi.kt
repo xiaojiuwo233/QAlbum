@@ -2,5 +2,5 @@ package com.xjw.qalbum.ui.common
 
 import androidx.compose.runtime.staticCompositionLocalOf
 
-/** 演示模式开着（见 DemoMode）：界面上要换掉的文件名、路径等据此显示虚构的 */
+/** 演示模式是否开启，开启时显示虚构的文件名与路径 */
 val LocalDemoMode = staticCompositionLocalOf { false }

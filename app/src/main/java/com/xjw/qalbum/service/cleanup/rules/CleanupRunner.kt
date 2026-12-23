@@ -29,20 +29,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-/**
- * 批量处理用户选中的图片：移入回收站每批 [PAGE] 张，直接压缩一次一张。跑在 App 级作用域并登记为后台任务
- * （通知栏显示进度，离开页面、切到后台都不中断）；一次跑一个，后来的排队。
- */
+/** 批量处理选中的图片，在应用范围里执行并登记为后台任务，离开页面也继续。一次一个，后来的排队 */
 class CleanupRunner(
     private val quarantine: QuarantineManager,
     private val compressor: OriginalCompressor,
     private val tasks: BackgroundTasks,
     private val appScope: CoroutineScope,
-    /** 执行期间暂停清理页的统计重算，数据库先给清理用 */
+    /** 执行期间暂停统计 */
     private val statsCache: StatsCache? = null,
     private val analytics: Analytics? = null,
 ) {
-    /** 正在跑的任务；[ruleId] 是从哪条规则的预览页发起的（别处发起为 null） */
+    /** 正在执行的任务；[ruleId] 是发起的规则，其他入口为 null */
     data class Running(val ruleId: String?, val title: String, val action: RuleAction, val done: Int, val total: Int)
 
     private val _running = MutableStateFlow<Running?>(null)
@@ -50,7 +47,7 @@ class CleanupRunner(
 
     private val _results = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
-    /** 执行结果文案（页面用 Toast 展示） */
+    /** 执行结果 */
     val results: SharedFlow<String> = _results.asSharedFlow()
 
     private val queue = Mutex()
@@ -58,7 +55,7 @@ class CleanupRunner(
     @Volatile
     private var current: Job? = null
 
-    /** 移入回收站；[linkedVersions] 为真时同一张图的其他版本一起（整张图），否则只处理选中的这个文件 */
+    /** 移入回收站；[linkedVersions] 为真时连同其他版本 */
     fun trash(ids: Collection<Long>, title: String, linkedVersions: Boolean, ruleId: String? = null) {
         val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
         enqueue(ruleId, "清理：$title", RuleAction.TRASH, ids.toList(), { totals, result, ms ->
@@ -66,7 +63,7 @@ class CleanupRunner(
         }) { page, _ -> trashStep(page, options, title) }
     }
 
-    /** 直接压缩并替换（不对比）；[from] direct（关了压缩对比）/ rest（对比页应用后其余的），统计用 */
+    /** 直接压缩并替换；[from] 供统计用：direct 没开对比，rest 是对比后的其余图片 */
     fun compress(ids: Collection<Long>, quality: Int, maxSide: Int, ruleId: String? = null, from: String = "direct") {
         enqueue(ruleId, "压缩原图", RuleAction.COMPRESS, ids.toList(), { totals, result, ms ->
             analytics?.compressed(from, ids.size, totals.done, totals.failed, totals.skipped, totals.saved, ms, quality, maxSide, null, result)
@@ -81,10 +78,7 @@ class CleanupRunner(
         return Step(done = result.selectedProcessed, skipped = result.skipped, failed = result.partial, bytes = result.bytes)
     }
 
-    /**
-     * 定时清理用：排在前面的任务之后，把 [ids] 移入回收站，做完才返回移入的张数（结果不弹提示，由调用方汇总）。
-     * 没有文件访问时返回 0。
-     */
+    /** 定时清理用：排在前面的任务之后执行，返回移入的张数 */
     suspend fun trashNow(ids: List<Long>, title: String, linkedVersions: Boolean): Int {
         if (ids.isEmpty()) return 0
         val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
@@ -98,15 +92,15 @@ class CleanupRunner(
         }
     }
 
-    /** 停止正在跑的任务（排队的照常进行） */
+    /** 停止当前任务，排队的照常进行 */
     fun cancel() {
         current?.cancel()
     }
 
-    /** 一批的结果：[done] 处理了的张数，[saved] 压缩省下的，[bytes] 移入回收站的文件大小 */
+    /** 一批的结果 */
     private class Step(val done: Int, val saved: Long = 0, val skipped: Int = 0, val failed: Int = 0, val bytes: Long = 0)
 
-    /** 整个任务累计（统计用） */
+    /** 整个任务的累计 */
     private class Totals {
         var done = 0
         var saved = 0L
@@ -128,7 +122,6 @@ class CleanupRunner(
         title: String,
         action: RuleAction,
         ids: List<Long>,
-        /** 结束时（结果 ok / cancelled / no_access / failed 与耗时） */
         finished: (Totals, String, Long) -> Unit,
         process: suspend (page: List<Long>, progress: (Int) -> Unit) -> Step,
     ) {
@@ -148,7 +141,7 @@ class CleanupRunner(
         }
     }
 
-    /** 执行一个任务，返回成功处理的张数；[announce] 为假时不发结果文案 */
+    /** 执行一个任务，返回处理的张数；[announce] 为假时不提示结果 */
     private suspend fun run(
         ruleId: String?,
         title: String,
@@ -173,14 +166,14 @@ class CleanupRunner(
         try {
             for (page in ids.chunked(if (action == RuleAction.COMPRESS) 1 else PAGE)) {
                 currentCoroutineContext().ensureActive()
-                // 没有文件访问（未授权、Shizuku 中途断开）：停下说明原因，不把整批记成「未处理」
+                // 没有文件访问就停下，不把整批记成「未处理」
                 quarantine.fileAccessError()?.let { error ->
                     if (announce) _results.tryEmit(if (processed == 0) error else resultText(action, done, processed, saved, stopped = true) + "；$error")
                     result = "no_access"
                     return@track done
                 }
                 val base = processed
-                // 停止时做完手上这批（压缩是一张）：已经处理的都算进结果
+                // 停止时先做完手上这批，已处理的都算进结果
                 val step = withContext(NonCancellable) { process(page) { n -> report(base + n) } }
                 done += step.done
                 saved += step.saved

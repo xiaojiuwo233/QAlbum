@@ -15,20 +15,19 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
- * 匿名统计与崩溃日志（release 接 Firebase，debug 只写日志，见 [AnalyticsBackend]）。
+ * 匿名统计与崩溃日志。
  *
- * - 同意当前版本的用户协议之前什么都不收集；
- * - 「匿名统计」开着才记功能事件（AnalyticsEvents.kt）、页面与设置修改，并设几项用户属性；
- * - 「自动上传崩溃日志」开着才上传崩溃与错误（先经 [CrashSanitizer] 脱敏）。
+ * - 同意当前版本的用户协议之前不收集任何内容；
+ * - 功能事件与设置修改受「匿名统计」控制，崩溃与错误受「自动上传崩溃日志」控制，上传前脱敏；
+ * - 只记次数、耗时、大小与固定的选项值，不含图片、路径、聊天内容、QQ 号与联系人。
  *
- * 参数只有次数、耗时、大小和固定的选项值；图片、路径、文件名、聊天内容、QQ 号、群和联系人不上传。
- * 设置还没读出来时先把事件攒着（最多 [MAX_PENDING] 条），读出来后按开关决定发不发。
+ * 设置读出来之前先暂存事件，最多 [MAX_PENDING] 条。
  */
 class Analytics(
     private val backend: AnalyticsBackend,
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
-    /** 用户属性 library_size 用（图库张数分档） */
+    /** 用来统计图库规模 */
     private val images: ImageDao? = null,
 ) {
     private val lock = Any()
@@ -38,7 +37,7 @@ class Analytics(
     private var lastScreen: String? = null
     private var lastAccess: String? = null
 
-    /** 关于页的两个开关（启动时就开始读，打开关于页时已经是实际的值） */
+    /** 「关于」里的两个开关，启动时就开始读取 */
     val usageEnabled: StateFlow<Boolean> = settings.usageAnalytics.stateIn(scope, SharingStarted.Eagerly, true)
     val crashEnabled: StateFlow<Boolean> = settings.crashReports.stateIn(scope, SharingStarted.Eagerly, true)
 
@@ -50,7 +49,6 @@ class Analytics(
         scope.launch { settings.setCrashReports(enabled) }
     }
 
-    /** App 启动时调一次 */
     fun start() {
         scope.launch {
             combine(settings.agreementVersion, settings.usageAnalytics, settings.crashReports) { version, usage, crash ->
@@ -71,7 +69,7 @@ class Analytics(
         refreshLibrarySize()
     }
 
-    /** 重新数一下图库张数（启动时、每次扫描后） */
+    /** 启动时与每次扫描后调用 */
     fun refreshLibrarySize() {
         val dao = images ?: return
         scope.launch { runCatching { dao.countActiveTimeline(stacked = false) }.onSuccess(::librarySize) }
@@ -90,7 +88,7 @@ class Analytics(
             if (!new.usage) lastScreen = null
         }
         backend.apply(new)
-        // 关着时把用户属性清掉（Firebase 会一直留着上次设的，跟在自动事件上）
+        // 关闭后清掉用户属性，否则 Firebase 会一直沿用
         if (!new.usage) USER_PROPERTIES.forEach { backend.setUserProperty(it, null) }
         else if (old?.usage != true) props.forEach { (name, value) -> backend.setUserProperty(name, value) }
         if (new.crash && old?.crash != true) props.forEach { (name, value) -> backend.setCrashKey(name, value) }
@@ -98,7 +96,7 @@ class Analytics(
         flush.forEach { (name, params) -> backend.log(name, params) }
     }
 
-    /** 记一个事件；值为 null 的参数不带 */
+    /** 值为 null 的参数不带 */
     fun event(name: String, vararg params: Pair<String, Any?>) {
         val values = LinkedHashMap<String, Any>()
         for ((key, value) in params) {
@@ -122,7 +120,7 @@ class Analytics(
         backend.log(name, values)
     }
 
-    /** 打开了一个页面（连续同一页只记一次） */
+    /** 连续打开同一页只记一次 */
     fun screen(name: String) {
         synchronized(lock) {
             if (name == lastScreen) return
@@ -131,7 +129,7 @@ class Analytics(
         event("screen_view", "screen_name" to name)
     }
 
-    /** 用户属性（只有 [USER_PROPERTIES] 里的这几项），也作为崩溃报告的键值 */
+    /** 只有 [USER_PROPERTIES] 里的几项，也附在崩溃报告上 */
     fun userProperty(name: String, value: String) {
         val current: AnalyticsState?
         synchronized(lock) {
@@ -143,7 +141,7 @@ class Analytics(
         if (current?.crash == true) backend.setCrashKey(name, value)
     }
 
-    /** 文件访问检测的结果：变了才记一次（[result] 见 SettingsViewModel） */
+    /** 结果变了才记 */
     fun accessChecked(mode: String, result: String) {
         userProperty("access_ok", if (result == "ok") "yes" else "no")
         synchronized(lock) {
@@ -154,16 +152,15 @@ class Analytics(
         event("access_check", "mode" to mode, "result" to result)
     }
 
-    /** 图库里的图片数（分档） */
     fun librarySize(count: Int) = userProperty("library_size", countBucket(count))
 
-    /** 非致命错误（开着「自动上传崩溃日志」时） */
+    /** 非致命错误 */
     fun recordError(error: Throwable, message: String?) {
         if (synchronized(lock) { state }?.crash != true) return
         backend.recordError(CrashSanitizer.sanitize(error), message?.let(CrashSanitizer::sanitizeMessage))
     }
 
-    /** 带异常的 error 日志作为非致命错误上传（只取消息第一行，Timber 会把栈接在后面） */
+    /** 带异常的 error 日志作为非致命错误上传；Timber 会把堆栈接在后面，只取第一行 */
     fun errorTree(): Timber.Tree = object : Timber.Tree() {
         override fun isLoggable(tag: String?, priority: Int) = priority >= Log.ERROR
 

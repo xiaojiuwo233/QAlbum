@@ -18,12 +18,7 @@ import org.koin.core.component.inject
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 
-/**
- * 自动扫描 Worker：每 [INTERVAL_HOURS] 小时增量扫描一次新图片（设置 → 扫描 →「自动扫描」可关）。
- *
- * 经 [ScanController] 跑，打开着 App 时概览和扫描页能看到进度；结果记在设置里，扫描页显示「上次自动扫描」。
- * 系统常在打开 App 时才补跑到期的任务，所以看起来像「一打开就扫描」。
- */
+/** 每 [INTERVAL_HOURS] 小时增量扫描一次。系统常在打开应用时才补上到期的任务，看起来像一打开就扫描 */
 class IncrementalScanWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -35,11 +30,11 @@ class IncrementalScanWorker(
     override suspend fun doWork(): Result {
         if (!settings.autoScan.first()) return Result.success()
         return try {
-            // 已有扫描在跑（用户手动点的）就不再扫
+            // 已有扫描时不再扫描
             val last = scans.runAutomatic() ?: return Result.success()
             Timber.i("IncrementalScanWorker finished with progress=$last")
             settings.setAutoScanLast("${formatDateTime(System.currentTimeMillis())} · ${summary(last)}")
-            // 没授权、没有读取权限这类要用户处理的失败，退避重试也一样失败，等下一轮
+            // 需要用户处理的失败不重试，等下一次
             if (last is ScanProgress.Failed && !last.needsUser) Result.retry() else Result.success()
         } catch (ce: CancellationException) {
             throw ce
@@ -61,10 +56,7 @@ class IncrementalScanWorker(
 
         private const val INTERVAL_HOURS = 6L
 
-        /**
-         * 打开「自动扫描」就排一个每 [INTERVAL_HOURS] 小时的任务（已有则保持），关掉就撤掉。
-         * KEEP 策略：重复调用幂等；WorkManager 会在满足约束时顺带补上「排上后不久跑一次」的首次执行。
-         */
+        /** 开启时排程，关闭时取消，可重复调用 */
         fun schedule(context: Context, enabled: Boolean) {
             val work = WorkManager.getInstance(context)
             if (!enabled) {

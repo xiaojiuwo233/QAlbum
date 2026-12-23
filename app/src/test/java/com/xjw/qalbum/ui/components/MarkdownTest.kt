@@ -8,7 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 更新说明与用户协议用的 Markdown：块级与行内格式，以及协议全文能正确解析 */
+/** 更新说明与用户协议的 Markdown 解析 */
 class MarkdownTest {
     @Test
     fun `块级元素：标题、段落、列表、引用、分隔线、代码块`() {

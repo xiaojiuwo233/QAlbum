@@ -2,11 +2,11 @@ package com.xjw.qalbum.qq
 
 import java.io.File
 
-/** QQ 在这台设备上的数据目录：由设置里的图片缓存目录（chatpic）推出外部目录与所属用户 */
+/** QQ 的数据目录，由设置里的图片目录推出 */
 data class QqStorageRoots(val userId: Int, val internal: String, val external: String) {
     val mobileQq: String get() = "$external/Tencent/MobileQQ"
 
-    /** 聊天里的视频（QQ NT 的 InitSessionMobilePathConfig.videoPath） */
+    /** 聊天里的视频 */
     val shortVideo: String get() = "$mobileQq/shortvideo"
 
     /** 收到的文件 */
@@ -30,21 +30,17 @@ data class QqStorageRoots(val userId: Int, val internal: String, val external: S
 }
 
 /**
- * QQ「清理缓存」会清空的目录（9.3.60 QQStorageNewUiFragment.clearCache，据反编译）。按服务器开关 clean_up_thorough 分两种：
- * - 打开时（CleanUpThoroughManager）：固定清空内部的 cache/、code_cache/ 与外部的 cache/（filescan.d.l()，也是系统「清除缓存」
- *   的那一组），其余按服务器下发的名单删，离线复刻不了；
- * - 关闭时（默认值，StorageCacheManager）：各业务登记的固定目录，清空目录里的内容、保留目录本身。
- * 这里收两边的固定目录；按账号拼出的数据库 / 配置文件、靠 QQ 内部接口清的、公共存储里的（Android 11 起 QQ 自己也写不了）
- * 和已经在上面三个目录里面的不收。
+ * QQ 自己的「清理缓存」会清空的固定目录（据 QQ 9.3.60 反编译）。
+ * 不含按账号拼出的文件、要靠 QQ 内部接口清理的，以及公共存储里的
  */
 object QqCacheTargets {
     const val PACKAGE = "com.tencent.mobileqq"
 
     enum class Area { INTERNAL, EXTERNAL }
 
-    /** 一个要清空的目录：[relative] 相对 QQ 的内部数据目录或外部 Android/data 目录，[owner] 是 QQ 里登记它的业务 */
+    /** [relative] 相对 QQ 的内部目录或外部 Android/data 目录，[owner] 是登记它的业务 */
     data class Target(val area: Area, val relative: String, val owner: String, val system: Boolean = false) {
-        /** 登记的是单个文件（QQ 空间的 ix.jpg），其余都是目录 */
+        /** 登记的是单个文件，其余都是目录 */
         val file: Boolean get() = relative == "ix.jpg"
     }
 
@@ -55,7 +51,7 @@ object QqCacheTargets {
         Target(Area.EXTERNAL, "cache", "外部缓存", system = true),
     )
 
-    /** QQ 旧版清理（StorageCacheManager 的各个 CacheTool）登记的固定目录 */
+    /** QQ 旧版清理登记的固定目录 */
     val legacy: List<Target> = listOf(
         inner("头像与好友", "files/head", "files/pddata/prd/ef_flutter_res_v5"),
         outer("头像与好友", "Tencent/MobileQQ/head", "Tencent/MobileQQ/avgame/res"),
@@ -112,21 +108,18 @@ object QqCacheTargets {
     private fun inner(owner: String, vararg relative: String) = relative.map { Target(Area.INTERNAL, it, owner) }
     private fun outer(owner: String, vararg relative: String) = relative.map { Target(Area.EXTERNAL, it, owner) }
 
-    // 内部目录只认 CE 存储（/data/user/0 在主用户下是 /data/data 的符号链接）
+    // /data/user/0 是 /data/data 的符号链接
     private val INTERNAL_PATH = Regex("^(?:/data/user/\\d+|/data/data)/com\\.tencent\\.mobileqq/(.+)$")
     private val EXTERNAL_PATH = Regex("^(?:/storage/emulated/\\d+|/data/media/\\d+)/Android/data/com\\.tencent\\.mobileqq/(.+)$")
 
-    /**
-     * 特权进程清空前的核对：解析符号链接后的真实路径落在某个登记的目录上（或里面）才放行，返回真实路径，否则 null。
-     * QQ 的缓存目录要是被换成指向别处的链接，真实路径就不在 QQ 的目录里，不会被清。
-     */
+    /** 核对 [path] 的真实路径在登记的目录里，返回真实路径，否则为 null；目录被换成指向别处的链接时不会清空 */
     fun clearablePath(path: String): String? {
         if (!path.startsWith('/') || path.split('/').any { it == ".." || it == "." }) return null
         val real = runCatching { File(path).canonicalPath }.getOrNull() ?: return null
         return real.takeIf { isTarget(it) }
     }
 
-    /** [path]（真实路径）是不是登记的目录或在它里面 */
+    /** [path] 是登记的目录或在它里面 */
     fun isTarget(path: String): Boolean {
         val (area, relative) = INTERNAL_PATH.matchEntire(path)?.let { Area.INTERNAL to it.groupValues[1] }
             ?: EXTERNAL_PATH.matchEntire(path)?.let { Area.EXTERNAL to it.groupValues[1] }

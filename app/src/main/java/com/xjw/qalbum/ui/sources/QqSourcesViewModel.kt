@@ -25,14 +25,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** 来源首页的三个分类页签 */
 enum class SourceTab(val label: String, val kind: Int, val chatType: Int) {
     GROUPS("群聊", kind = 0, chatType = 2),
     PRIVATE("私聊", kind = 0, chatType = 1),
     SENDERS("发送人", kind = 1, chatType = -1),
 }
 
-/** 浏览页的目标：某个会话 / 某个发送人 / 全部已关联图片 */
 enum class SourceKind(val arg: String) {
     CONVERSATION("conversation"),
     SENDER("sender"),
@@ -50,10 +48,7 @@ data class SourceBrowseTarget(val kind: SourceKind, val key: String) {
     }
 }
 
-/**
- * QQ 来源首页：读取 / 刷新来源索引，按群聊、私聊、发送人列出分类及其占用空间。
- * 读取要 Root；Shizuku 模式下只能浏览以前读过的来源。
- */
+/** QQ 来源首页。读取要 Root，Shizuku 方式下只能浏览以前读过的 */
 class QqSourcesViewModel(
     val repository: QqSourceRepository,
     private val settings: SettingsRepository,
@@ -64,7 +59,6 @@ class QqSourcesViewModel(
         repository.startFacetCache()
     }
 
-    /** 能读取 / 刷新来源（Root 模式） */
     val canRead: StateFlow<Boolean> = chatFeatures.canRead
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -77,11 +71,10 @@ class QqSourcesViewModel(
     val summary: StateFlow<QqSourceSummary?> = repository.dao.observeSummary().calmDuringBulkWrites()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** null = 仍在读取（不能当成「还没有导入」显示） */
+    /** null 表示正在读取，不能当成没有读取过 */
     val accounts: StateFlow<List<QqSourceAccountEntity>?> = repository.dao.observeAccounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 每个页签的分类数（页签标签上显示） */
     val tabCounts: StateFlow<Map<SourceTab, Int>> = repository.dao.observeFacetKindCounts().calmDuringBulkWrites()
         .map { rows -> SourceTab.entries.associateWith { tab -> rows.countFor(tab) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
@@ -93,7 +86,7 @@ class QqSourcesViewModel(
             .distinctUntilChanged()
             .flatMapLatest { (t, q, o, d) ->
                 if (d) {
-                    // 演示模式：名称换成虚构的，搜索、按名称排序也按假名
+                    // 演示模式按假名搜索与排序
                     repository.dao.observeFacets(t.kind, t.chatType, "", o.ordinal)
                         .map { DemoNames.facetList(it, q, byName = o == SourceFacetOrder.NAME) }
                 } else {
@@ -107,7 +100,7 @@ class QqSourcesViewModel(
     val report = repository.report
     val sourcesComplete = repository.sourcesComplete
 
-    /** QQ 正写着数据库、没读成：问要不要强制停止 QQ 再读 */
+    /** QQ 正在写数据库、没读成，询问是否强制停止 */
     val forceStopOffer = repository.forceStopOffer
 
     fun selectTab(next: SourceTab) {
@@ -120,7 +113,6 @@ class QqSourcesViewModel(
         viewModelScope.launch { settings.setQqSourceFacetOrder(next) }
     }
 
-    /** 自动归档名单（以后的新图也自动归档的群 / 人） */
     val autoArchive: StateFlow<List<QqAutoArchiveEntity>> = combine(repository.dao.observeAutoArchive(), demo.known) { list, on ->
         if (on) list.map { it.copy(label = DemoNames.autoArchiveLabel(it)) } else list
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -129,7 +121,6 @@ class QqSourcesViewModel(
         viewModelScope.launch { repository.dao.removeAutoArchive(entry.conversationKey, entry.senderKey) }
     }
 
-    /** 每天在充电时自动读取新消息 */
     val autoRefresh: StateFlow<Boolean> = settings.qqAutoRefresh
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -137,12 +128,12 @@ class QqSourcesViewModel(
         viewModelScope.launch { settings.setQqAutoRefresh(enabled) }
     }
 
-    /** 读取新消息（超过一周的会从头读） */
+    /** 距上次超过一周时从头读 */
     fun refresh() {
         repository.refresh()
     }
 
-    /** 从头完整读取一次（发现 QQ 里删掉的消息） */
+    /** 从头读取，发现 QQ 里删掉的消息 */
     fun refreshFull() {
         repository.refresh(full = true)
     }

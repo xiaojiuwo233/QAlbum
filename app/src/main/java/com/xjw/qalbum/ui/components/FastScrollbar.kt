@@ -63,17 +63,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * 快速滚动条的目录：按显示顺序列出各分组（每天 / 每个大小档）的数量、拖动时气泡里的文字、
- * 轨道上的刻度（年份 / 月份 / 大小档，与上一组相同时为 null），以及该组在列表里的标题键（落点对齐用）。
- */
+/** 快速滚动条的目录：各分组的数量、气泡文字、轨道上的刻度（与上一组相同时为 null）与标题键 */
 @Immutable
 data class ScrollDirectory(val entries: List<Entry>) {
     data class Entry(val count: Int, val label: String, val mark: String?, val key: String? = null)
 
     val total: Int = entries.sumOf { it.count }
 
-    /** 每组在全部内容里的起点比例 */
+    /** 各组在全部内容里的起点比例 */
     private val starts: FloatArray = run {
         var before = 0
         FloatArray(entries.size) { index ->
@@ -81,7 +78,7 @@ data class ScrollDirectory(val entries: List<Entry>) {
         }
     }
 
-    /** 比例位置所在的分组下标（没有分组时为 -1） */
+    /** 比例所在的分组，没有时为 -1 */
     fun entryAt(fraction: Float): Int {
         if (entries.isEmpty()) return -1
         var low = 0
@@ -93,33 +90,28 @@ data class ScrollDirectory(val entries: List<Entry>) {
         return low
     }
 
-    /** 分组的起点比例 */
     fun startOf(entry: Int): Float = starts.getOrElse(entry) { 0f }
 
     fun labelAt(fraction: Float): String? = entries.getOrNull(entryAt(fraction))?.label
 
-    /** 轨道刻度：(起点比例, 文字) */
+    /** 轨道刻度：起点比例与文字 */
     val marks: List<Pair<Float, String>> = entries.indices.mapNotNull { index -> entries[index].mark?.let { starts[index] to it } }
 }
 
-/**
- * 拖动增益：手指移动越慢，位置变化越精细（慢拖可以逐天挪动），快速一划才按满比例跨越。
- * [speed] 为平滑后的手指速度（dp/ms）。
- */
+/** 拖得越慢移动越精细，快速划动时按满比例；[speed] 是手指速度（dp/ms） */
 internal fun scrubGain(speed: Float): Float {
     val t = ((speed - SLOW_SPEED) / (FAST_SPEED - SLOW_SPEED)).coerceIn(0f, 1f)
     return MIN_GAIN + (1f - MIN_GAIN) * t
 }
 
 /**
- * Google 相册式的快速滚动条：滚动时右侧出现把手，停下 1.5 秒后收起；按住把手上下拖动定位，
- * 旁边气泡显示所在的那一天（按大小排序时为大小档），轨道旁列出年份等刻度。
+ * 快速滚动条：滚动时出现，拖动把手定位，气泡显示所在的日期或大小。
  *
- * - 慢拖精细、快划跨越（见 [scrubGain]），落点吸附到分组（某一天）的开头，换组时轻震；
- * - 跳转限频，拖得再快也按节奏加载；快速翻动期间 [onScrubbingChange] 通知调用方暂停加载图片，停下再加载；
- * - 松手后等目标分组的标题加载出来（[headerIndex]），对齐到标题。
+ * - 落点对齐到分组的开头，换组时轻震；
+ * - 跳转限频，快速翻动期间用 [onScrubbingChange] 通知暂停加载图片；
+ * - 松手后等目标分组的标题（[headerIndex]）加载出来再对齐。
  *
- * 位置按项目序号估算（标题也算一项）；[directory] 为 null 时只有把手、按比例定位。
+ * 位置按项目序号估算；[directory] 为 null 时只按比例定位。
  */
 @Composable
 fun FastScrollbar(
@@ -142,7 +134,7 @@ fun FastScrollbar(
     var trackHeight by remember { mutableFloatStateOf(0f) }
     val thumbHeight = with(density) { THUMB_HEIGHT.toPx() }
 
-    // 内容够长（约三屏以上）才出现
+    // 内容超过约三屏才显示
     val worthIt by remember {
         derivedStateOf {
             val info = gridState.layoutInfo
@@ -161,7 +153,7 @@ fun FastScrollbar(
         }
     }
 
-    // 滚动位置 → 比例：首个可见项序号 + 首行已滚过的部分（换算成项数）
+    // 首个可见项的序号，加上首行已滚过的部分
     val scrollFraction by remember {
         derivedStateOf {
             val info = gridState.layoutInfo
@@ -177,7 +169,7 @@ fun FastScrollbar(
     fun fraction() = if (dragging) dragFraction else scrollFraction
     fun thumbOffset() = (fraction() * (trackHeight - thumbHeight).coerceAtLeast(0f)).roundToInt()
 
-    /** 比例 → 列表位置：有目录时吸附到所在分组的开头 */
+    /** 比例对应的列表位置，有目录时对齐到分组开头 */
     fun targetIndex(value: Float): Int {
         val info = gridState.layoutInfo
         val snapped = currentDirectory?.let { it.startOf(it.entryAt(value)) } ?: value
@@ -185,7 +177,7 @@ fun FastScrollbar(
         return (snapped * (info.totalItemsCount - info.visibleItemsInfo.size).coerceAtLeast(0)).roundToInt().coerceIn(0, last)
     }
 
-    // 限频跳转：拖动中最多每 JUMP_INTERVAL_MS 跳一次，总是跳到最新目标；跳过之后一小会儿算「快速翻动」
+    // 拖动中限制跳转频率，总是跳到最新的目标
     val jumps = remember { JumpThrottle() }
     fun markScrubbing() {
         currentOnScrubbing(true)
@@ -213,7 +205,7 @@ fun FastScrollbar(
         }
     }
 
-    /** 松手：跳到最终位置，等该组标题加载出来后对齐到标题 */
+    /** 跳到最终位置，等标题加载出来后对齐 */
     fun settle(value: Float) {
         val directoryNow = currentDirectory
         val key = directoryNow?.entries?.getOrNull(directoryNow.entryAt(value))?.key
@@ -242,7 +234,7 @@ fun FastScrollbar(
             .padding(contentPadding)
             .onSizeChanged { trackHeight = it.height.toFloat() },
     ) {
-        // 拖动时：轨道旁的刻度，挨得太近的跳过
+        // 挨得太近的刻度跳过
         AnimatedVisibility(visible = dragging && marks.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxSize()) {
                 val travel = (trackHeight - thumbHeight).coerceAtLeast(0f)
@@ -253,7 +245,7 @@ fun FastScrollbar(
                     val y = start * travel + thumbHeight / 2
                     if (y - lastY < minGap) return@forEach
                     lastY = y
-                    // 叠在图片上也要看得清：浅色胶囊衬底
+                    // 叠在图片上时用浅色底衬托
                     Text(
                         text,
                         style = MaterialTheme.typography.labelMedium,
@@ -276,7 +268,7 @@ fun FastScrollbar(
             modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(0, thumbOffset()) },
         ) {
             Box {
-                // 拖动时：把手左侧的气泡（有刻度时让开刻度那一列）
+                // 把手左侧的气泡，有刻度时让开
                 AnimatedVisibility(
                     visible = label != null,
                     enter = scaleIn(transformOrigin = TransformOrigin(1f, 0.5f)) + fadeIn(),
@@ -327,7 +319,7 @@ fun FastScrollbar(
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 down.consume()
-                                // 按下即进入拖动（不等滑过触摸阈值），气泡立刻出现
+                                // 按下即开始拖动，不等超过触摸阈值
                                 dragFraction = scrollFraction
                                 dragging = true
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -340,7 +332,7 @@ fun FastScrollbar(
                                         change.consume()
                                         val elapsed = (change.uptimeMillis - lastTime).coerceAtLeast(1L)
                                         lastTime = change.uptimeMillis
-                                        // 手指速度（dp/ms）做平滑，避免单个事件的抖动忽快忽慢
+                                        // 平滑手指速度，避免忽快忽慢
                                         speed = speed * 0.6f + abs(moved) / density.density / elapsed * 0.4f
                                         val range = (trackHeight - thumbHeight).coerceAtLeast(1f)
                                         dragFraction = (dragFraction + moved * scrubGain(speed) / range).coerceIn(0f, 1f)
@@ -351,7 +343,7 @@ fun FastScrollbar(
                                         }
                                         val entry = directoryNow.entryAt(dragFraction)
                                         if (entry != previousEntry && entry >= 0) {
-                                            // 越过年 / 月刻度总是轻震；慢拖逐组挪动时每组也震一下
+                                            // 经过刻度时轻震，慢拖时每组也震
                                             if (directoryNow.entries[entry].mark != null || speed < SLOW_SPEED * 3) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                             }
@@ -375,7 +367,7 @@ fun FastScrollbar(
     }
 }
 
-/** 跳转节流的状态：只被手势与跳转协程读写，不参与组合 */
+/** 跳转限频的状态，不参与组合 */
 private class JumpThrottle {
     var pending: Int? = null
     var job: Job? = null
@@ -388,20 +380,20 @@ private val THUMB_HEIGHT = 52.dp
 private val MARK_GAP = 26.dp
 private const val HIDE_DELAY_MS = 1_500L
 
-/** 跳转最短间隔：每次跳转都会让分页在新位置重新加载，拖得快时按这个节奏来 */
+/** 每次跳转都会重新加载，不能太频繁 */
 private const val JUMP_INTERVAL_MS = 90L
 
-/** 最后一次跳转后这么久没再跳，算是停下来了，可以加载图片 */
+/** 这么久没再跳转就算停下，可以加载图片 */
 private const val SETTLE_MS = 180L
 
-/** 松手后等目标标题加载出来的最长时间 */
+/** 松手后等待标题加载的最长时间 */
 private const val ALIGN_TIMEOUT_MS = 1_500L
 
-/** 低于这个手指速度（dp/ms）按最精细的比例移动 */
+/** 低于这个速度按最精细的比例移动 */
 private const val SLOW_SPEED = 0.08f
 
-/** 高于这个手指速度按满比例移动 */
+/** 高于这个速度按满比例移动 */
 private const val FAST_SPEED = 1.6f
 
-/** 最精细时的比例：约 0.05 时，20 万张图的库慢拖十几 dp 挪一天 */
+/** 最精细时的比例 */
 private const val MIN_GAIN = 0.05f

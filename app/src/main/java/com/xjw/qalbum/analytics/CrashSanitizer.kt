@@ -4,14 +4,14 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * 上传前给错误脱敏：异常消息里的文件路径、content:// 地址、QQ 的 uid、长十六进制串和长数字（QQ 号、群号）换成占位符，
- * 栈帧照旧。消息都不用改的原样返回；要改的按原类型重建一份，重建不了的包一层，原类型名写进消息。
+ * 上传前脱敏：异常消息里的路径、content 地址、uid、长哈希与长数字换成占位符，堆栈不变。
+ * 按原类型重建异常，重建不了的用 [SanitizedException] 代替
  */
 object CrashSanitizer {
 
     private val rules = listOf(
         Regex("""(?:content|file)://\S+""") to "<uri>",
-        // 两段以上的绝对路径（/storage/…、/data/user/0/…）
+        // 两级以上的绝对路径
         Regex("""(?<![\w.])/(?:[^\s:'"(),;]+/)+[^\s:'"(),;]*""") to "<path>",
         Regex("""u_[A-Za-z0-9_-]{6,}""") to "<uid>",
         Regex("""\b[0-9a-fA-F]{16,}\b""") to "<hex>",
@@ -30,7 +30,7 @@ object CrashSanitizer {
         return error.cause?.let { needsWork(it, seen) } == true || error.suppressed.any { needsWork(it, seen) }
     }
 
-    /** [done]：已重建的（值为 null 的正在重建，原因链绕回来时用占位的代替） */
+    /** [done] 是已重建的，值为 null 的正在重建，用来处理循环的原因链 */
     private fun rebuild(error: Throwable, done: IdentityHashMap<Throwable, Throwable?>): Throwable {
         if (done.containsKey(error)) return done[error] ?: SanitizedException(error.javaClass.name, null)
         done[error] = null
@@ -43,7 +43,7 @@ object CrashSanitizer {
         return copy
     }
 
-    /** 用原类型的 (String) 构造方法重建；接不上 cause 时放弃 */
+    /** 用原类型的 (String) 构造方法重建 */
     private fun sameType(error: Throwable, message: String?, cause: Throwable?): Throwable? = runCatching {
         val copy = error.javaClass.getConstructor(String::class.java).newInstance(message) as Throwable
         if (cause != null) copy.initCause(cause)
@@ -51,5 +51,5 @@ object CrashSanitizer {
     }.getOrNull()
 }
 
-/** 重建不了原类型时代替它（消息开头是原类型名） */
+/** 消息开头是原类型名 */
 class SanitizedException(message: String, cause: Throwable?) : Exception(message, cause)

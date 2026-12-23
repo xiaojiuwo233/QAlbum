@@ -22,24 +22,19 @@ import timber.log.Timber
 import java.io.Closeable
 import java.io.File
 
-/**
- * 一张图的分块来源：按需解出一块（[decode]）。看图放大到整图看不清时用，见 ZoomableImage。用完 [close]。
- */
+/** 一张图的分块来源，用完 [close] */
 interface ImageTileSource : Closeable {
-    /** 原始像素的宽高（没按方向转正） */
+    /** 没有按方向转正的宽高 */
     val rawSize: IntSize
 
-    /** 文件里记的 EXIF 方向；整图解码套用了它时分块也要套用 */
+    /** EXIF 方向，分块要与整图一致 */
     val exifOrientation: Int
 
-    /**
-     * 解出转正后图上的 [rect]（按 [orientation] 转正），每 [sample] 个原图像素取一个。
-     * 已经关掉、或解码失败时返回 null。
-     */
+    /** 解出转正后的 [rect]，每 [sample] 个像素取一个；已关闭或失败时为 null */
     fun decode(rect: IntRect, sample: Int, orientation: Int): Bitmap?
 }
 
-/** 从文件分块解码（解码串行进行，同一个解码器不能并发解） */
+/** 从文件分块解码，同一个解码器不能并发使用 */
 private class RegionTileSource(
     private val decoder: BitmapRegionDecoder,
     private val file: ParcelFileDescriptor,
@@ -73,7 +68,7 @@ private class RegionTileSource(
     }
 
     private companion object {
-        /** 把原始像素转正的变换（与 [TileMath.toRaw] 对应） */
+        /** 把原始像素转正的变换，与 [TileMath.toRaw] 对应 */
         fun orientationMatrix(orientation: Int): Matrix? = when (orientation) {
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { setScale(-1f, 1f) }
             ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { setRotate(180f) }
@@ -87,17 +82,13 @@ private class RegionTileSource(
     }
 }
 
-/**
- * 给看图页打开某张图的分块解码器：经特权进程拿 fd，拿不到时读磁盘缓存里的那份；回收站里 App 自己的文件直接读。
- * 动图、GIF 和解不了分块的格式返回 null（只显示整图）。
- */
+/** 打开分块解码器，动图与不支持的格式为 null */
 class ImageTileSources internal constructor(
     private val imageLoader: ImageLoader,
     private val fastPath: FdFastPath,
     private val demo: DemoMode,
 ) {
     suspend fun open(model: Any?): ImageTileSource? = withContext(Dispatchers.IO) {
-        // 演示模式：示意图按原图尺寸分块画出来，放大看也清楚
         if (demo.current()) return@withContext demoSource(model)
         try {
             val file = when (model) {
@@ -128,7 +119,7 @@ class ImageTileSources internal constructor(
         else -> null
     }
 
-    /** 磁盘缓存里的那份：打开后就算缓存被清掉，已经打开的文件照样能读 */
+    /** 打开后即使缓存被清掉也能继续读 */
     private fun cachedCopy(key: String): ParcelFileDescriptor? {
         val snapshot = imageLoader.diskCache?.openSnapshot(key) ?: return null
         return snapshot.use { ParcelFileDescriptor.open(it.data.toFile(), ParcelFileDescriptor.MODE_READ_ONLY) }
@@ -145,7 +136,7 @@ class ImageTileSources internal constructor(
                 return null
             }
             Os.lseek(fd, 0, OsConstants.SEEK_SET)
-            // Coil 整图解码时这几种格式会按 EXIF 转正（其余不转），分块跟它一致
+            // 只有这几种格式整图解码时会按 EXIF 转正，分块保持一致
             val orientation = if (mime in EXIF_MIMES) {
                 runCatching { ExifInterface(fd).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
                     .getOrDefault(ExifInterface.ORIENTATION_NORMAL).also { Os.lseek(fd, 0, OsConstants.SEEK_SET) }
@@ -171,10 +162,10 @@ class ImageTileSources internal constructor(
     }
 }
 
-/** 看图页用来打开分块解码器（没有提供时只显示整图，如界面测试） */
+/** 没有提供时只显示整图 */
 val LocalImageTileSources = staticCompositionLocalOf<ImageTileSources?> { null }
 
-/** 演示模式的示意图（[DemoImages]）按原图尺寸 [rawSize] 画出其中一块 */
+/** 按原图尺寸画出示意图的一块 */
 private class DemoTileSource(private val seed: Long, override val rawSize: IntSize) : ImageTileSource {
     override val exifOrientation: Int = ExifInterface.ORIENTATION_NORMAL
 

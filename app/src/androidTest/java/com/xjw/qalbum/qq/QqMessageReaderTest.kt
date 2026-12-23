@@ -17,10 +17,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
 
-/**
- * 消息表有坏页（QQ 库本来就坏的页）时：从索引取行号绕过去，按行号顺序读完其余的消息，水位推进到最后一条；
- * 没有可用索引时退回从末尾读，并报告没读完整。用不加密的库造 SQLite 层面的坏页（加密库的校验失败另当别论）。
- */
+/** 消息表有坏页时从索引绕过去，按行号顺序读完；没有索引时从末尾读，并报告没读完整 */
 @RunWith(AndroidJUnit4::class)
 class QqMessageReaderTest {
     private val file = File(appContext.cacheDir, "reader-test-${UUID.randomUUID()}.db")
@@ -54,7 +51,7 @@ class QqMessageReaderTest {
             assertEquals(read.sorted(), read)
             assertEquals(600L, read.last())
 
-            // 从水位往后只读新消息
+            // 只读之后的新消息
             db.execSQL(INSERT, arrayOf(601L, content(601), ByteArray(0)))
             val next = mutableListOf<Long>()
             val more = QqMessageReader(db).forEachBatch("group_msg_table", db.columns("group_msg_table"), startAfter = stats.maxRowid) { records, _ ->
@@ -89,14 +86,14 @@ class QqMessageReaderTest {
                 "\"40033\" INTEGER, \"40050\" INTEGER, \"40090\" TEXT, \"40093\" TEXT, \"40011\" INTEGER, \"40800\" BLOB, \"40900\" BLOB, \"40999\" BLOB)",
         )
         db.beginTransaction()
-        // 每条带 1 KB 填充：消息表占一两百页，坏一页只丢几条
+        // 每条带 1 KB 填充，坏一页只丢几条
         for (id in 1L..rows) db.execSQL(INSERT, arrayOf(id, content(id.toInt()), ByteArray(1000) { (id + it).toByte() }))
         db.setTransactionSuccessful()
         db.endTransaction()
         if (indexed) db.execSQL("CREATE INDEX msg_time ON group_msg_table(\"40050\")")
     }
 
-    /** 把中间一个消息表叶子页的格子数改成不可能的值（SQLite 读到这页就报库损坏），返回这页原来的格子数 */
+    /** 损坏消息表中间的一页，返回这页原来的行数 */
     private fun damageMiddleTableLeaf(): Int = RandomAccessFile(file, "rw").use { raf ->
         val header = ByteArray(100).also { raf.readFully(it) }
         val pageSize = ((header[16].toInt() and 0xFF) shl 8 or (header[17].toInt() and 0xFF)).let { if (it == 1) 65536 else it }

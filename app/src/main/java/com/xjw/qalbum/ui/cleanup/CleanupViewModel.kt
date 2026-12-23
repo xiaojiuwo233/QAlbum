@@ -41,10 +41,7 @@ import java.time.Year
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * 跨 ViewModel 实例共享的操作状态。回收站批量操作跑在 App 级作用域（比页面长寿），busy / 进度 / 提示
- * 必须在页面重建之间保持一致；进度对话框与提示由清理页根部统一显示（见 CleanupScreen）。
- */
+/** 回收站批量操作的状态，页面重建后仍要保留，由清理页根部显示 */
 internal object CleanupOpState {
     private val busyCount = AtomicInteger(0)
 
@@ -61,7 +58,7 @@ internal object CleanupOpState {
     }
 }
 
-/** 存储概览：按版本分的占用（缩略图单独统计） */
+/** 各版本的占用 */
 data class StorageOverview(
     val originals: ImageDao.SourceBreakdownRow?,
     val previews: ImageDao.SourceBreakdownRow?,
@@ -71,21 +68,17 @@ data class StorageOverview(
     val totalBytes: Long get() = (originals?.bytes ?: 0) + (previews?.bytes ?: 0) + (others?.bytes ?: 0) + thumbs.bytes
 }
 
-/** 清理页上的一条规则：当前参数与命中统计（统计还没出来时为 null） */
+/** 清理页上的一条规则；[stats] 为 null 时正在统计 */
 data class RuleCard(val rule: CleanupRule, val option: Int, val stats: RuleStats?)
 
-/** 聊天来源的状态：读取过没有，最近一次完整读取的开始时间（0 = 没有过，「聊天记录已删除」要用） */
+/** 是否读取过来源，以及最近一次完整读取的时间（0 为没有过） */
 data class SourcesState(val read: Boolean = false, val completeReadAt: Long = 0)
 
-/** 按时间清理的一个月 */
 data class MonthBucket(val year: Int, val month: Int, val count: Int, val bytes: Long, val from: Long, val until: Long) {
     val label: String get() = "$year 年 $month 月"
 }
 
-/**
- * 清理页（规则列表、存储概览）与按时间清理共用。规则的预览与执行见 [RulePreviewViewModel]、[CleanupRunner]，
- * 回收站页见 [RecycleBinViewModel]。
- */
+/** 清理页与按时间清理共用 */
 class CleanupViewModel(
     private val db: AppDatabase,
     private val runner: CleanupRunner,
@@ -99,7 +92,7 @@ class CleanupViewModel(
     private val ruleDao = db.cleanupRuleDao()
     private val imageDao = db.imageDao()
 
-    // ---- 概览（统计都经 StatsCache：切换页面不重算，图片变了才重算） ----
+    // ---- 概览 ----
 
     val storage: StateFlow<StorageOverview?> = combine(
         statsCache.observe("source-breakdown") { imageDao.sourceBreakdown() },
@@ -119,7 +112,7 @@ class CleanupViewModel(
         .flatMapLatest { statuses -> statsCache.observe("archive-count:$statuses") { imageDao.archiveCount(statuses) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    /** 显示「按聊天」一组（Shizuku 模式下没读过来源时不显示） */
+    /** 是否显示「按聊天」一组 */
     val chatAvailable: StateFlow<Boolean> = chatFeatures.available
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -128,7 +121,7 @@ class CleanupViewModel(
     val rules: StateFlow<List<RuleCard>> = combine(CleanupRule.listed.map(::cardFlow)) { it.toList() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupRule.listed.map { RuleCard(it, it.defaultOption, null) })
 
-    /** 按聊天的规则（群聊旧图、聊天记录已删除）：没读取过来源时命中为 0 */
+    /** 没读取过来源时都是 0 */
     val chatRules: StateFlow<List<RuleCard>> = combine(CleanupRule.chat.map(::cardFlow)) { it.toList() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupRule.chat.map { RuleCard(it, it.defaultOption, null) })
 
@@ -148,7 +141,7 @@ class CleanupViewModel(
                 statsCache.observe(key) { ruleDao.stats(RuleSql.stats(part, rule.scope)) }
                     .onEach { lastStats[rule.id, option] = it }
                     .map<RuleStats, RuleCard> { RuleCard(rule, option, it) }
-                    // 这次打开还没算过：先显示上次的，从没算过的显示「统计中」
+                    // 这次打开还没算过时先显示上次的，从没算过为「统计中」
                     .onStart { if (!statsCache.has(key)) emit(RuleCard(rule, option, lastStats[rule.id, option])) }
             }
 
@@ -156,19 +149,19 @@ class CleanupViewModel(
 
     fun cancelRunning() = runner.cancel()
 
-    /** 原图压缩规则的预计节省按当前质量估算 */
+    /** 估算节省用 */
     val compressQuality: StateFlow<Int> = settings.compressQuality
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsRepository.DEFAULT_COMPRESS_QUALITY)
 
     // ---- 按时间清理 ----
 
-    /** 每个月的整张图张数与大小（新到旧）；按天汇总后在这里合成月份 */
+    /** 由每天的数据合成月份，新的在前 */
     val months: StateFlow<List<MonthBucket>?> =
         statsCache.observe("days:" + SqlPart(CleanupRule.PICTURE)) { ruleDao.days(RuleSql.days(SqlPart(CleanupRule.PICTURE), RuleScope.PICTURE)) }
             .map { rows ->
                 val zone = ZoneId.systemDefault()
                 rows.filter { it.bucketKey > 1000 }.groupBy { row ->
-                    // date_bucket = year * 1000 + dayOfYear（本地时区）
+                    // date_bucket = 年 × 1000 + 当年第几天
                     val year = (row.bucketKey / 1000).toInt()
                     val day = (row.bucketKey % 1000).toInt().coerceIn(1, Year.of(year).length())
                     year to LocalDate.ofYearDay(year, day).monthValue
@@ -190,21 +183,20 @@ class CleanupViewModel(
     val quarantineStats: StateFlow<CleanupDao.QuarantineStatsRow> = db.cleanupDao().observeQuarantineStats().calmDuringBulkWrites()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupDao.QuarantineStatsRow(0, 0))
 
-    /** 原图备份张数与占用 */
     val backupStats: StateFlow<CleanupDao.QuarantineStatsRow> = db.originalBackupDao().observeStats().calmDuringBulkWrites()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupDao.QuarantineStatsRow(0, 0))
 
-    /** 视频页上次扫到的视频个数与占用（不包含收到的文件时只算聊天视频） */
+    /** 不包含收到的文件时只算聊天视频 */
     val videoStats: StateFlow<CleanupDao.QuarantineStatsRow> = combine(db.videoDao().observeSources(), settings.videoIncludeFiles) { rows, include ->
         rows.filter { include || it.source == com.xjw.qalbum.data.db.entity.VideoEntity.SOURCE_CHAT }
     }
         .map { rows -> CleanupDao.QuarantineStatsRow(rows.sumOf { it.count }, rows.sumOf { it.bytes }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupDao.QuarantineStatsRow(0, 0))
 
-    /** 回收站批量操作的进度；为 null 表示当前没有在跑 */
+    /** 没有进行中的操作时为 null */
     val purgeProgress: StateFlow<PurgeProgress?> = CleanupOpState.purgeProgress.asStateFlow()
 
-    /** 操作结果 / 失败提示（Toast 展示后调 [consumeMessage] 清空）；进程级共享，重建不丢 */
+    /** 操作结果，显示后调用 [consumeMessage] */
     val message: StateFlow<String?> = CleanupOpState.message.asStateFlow()
 
     fun consumeMessage() {
@@ -212,13 +204,9 @@ class CleanupViewModel(
     }
 }
 
-/** 批量操作进度：已处理 / 总数 */
 data class PurgeProgress(val done: Int, val total: Int, val label: String = "正在清理…")
 
-/**
- * 回收站等页面的文件操作：跑在 App 级作用域，离开页面也不中断；期间算 busy，磁盘将满时 Room 写入等异常
- * 兜住转成可见提示，而不是穿透 launch 杀进程。演示模式（[demo]）下不执行，返回 false。
- */
+/** 在应用范围里执行，离开页面也继续；异常转成提示。演示模式下不执行并返回 false */
 internal fun CoroutineScope.launchCleanupOp(label: String, demo: DemoMode, block: suspend CoroutineScope.() -> Unit): Boolean {
     if (demo.blocks()) return false
     launchCleanupOp(label, block)
@@ -239,13 +227,11 @@ private fun CoroutineScope.launchCleanupOp(label: String, block: suspend Corouti
     }
 }
 
-/**
- * 聚合观察流节流：清理进行中每批提交都会让统计重查，这里每 [periodMs] 至多下发一次（首个值立即下发）。
- */
+/** 每 [periodMs] 最多更新一次，首个值立即发出 */
 internal fun <T> Flow<T>.throttle(periodMs: Long = 1_500L): Flow<T> = transform { value ->
     emit(value)
     delay(periodMs)
 }
 
-/** 规则命中统计的缓存键：清理页的规则卡片与规则页的标题共用（同一条件只算一次） */
+/** 规则统计的缓存键，清理页与规则页共用 */
 internal fun ruleStatsKey(part: SqlPart, scope: RuleScope): String = "rule-stats:$scope:$part"

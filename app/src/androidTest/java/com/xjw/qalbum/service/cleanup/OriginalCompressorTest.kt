@@ -42,10 +42,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.random.Random
 
-/**
- * 原图压缩：原地替换、备份与还原、压缩记录、跳过被改过 / 不划算的图、启动对账；先对比再替换的流程
- * （只应用勾选的、撤销、换质量重压、大批量取样张、不能压缩的说明原因）。文件操作在本进程内执行。
- */
+/** 原图压缩：替换、备份、还原、启动对账，以及先对比再替换 */
 @RunWith(AndroidJUnit4::class)
 class OriginalCompressorTest {
     @get:Rule val database = TestDatabase()
@@ -107,7 +104,7 @@ class OriginalCompressorTest {
         assertEquals(listOf(before.size.toLong(), 2048L, 1536L, 2L), listOf(restored.size, restored.width.toLong(), restored.height.toLong(), restored.optimized.toLong()))
     }
 
-    /** QQ 清掉了压缩后的文件（连同空目录），扫描把它标为不在了：备份照样能放回去 */
+    /** 压缩后的文件与目录都已不在时，仍能把备份放回去 */
     @Test
     fun theOriginalComesBackAfterQqRemovedTheCompressedFile() = runBlocking {
         val (file, id) = original(2048, 1536)
@@ -315,7 +312,7 @@ class OriginalCompressorTest {
         val (changed, changedId) = original(2048, 1536)
         changed.appendBytes(ByteArray(16))
         val changedBytes = changed.readBytes()
-        // 本来就压得很狠的小图：按 80% 重新编码反而变大
+        // 本来就压缩得很厉害的小图，重新编码反而变大
         val (small, smallId) = original(800, 600, quality = 50)
         val smallBytes = small.readBytes()
 
@@ -330,12 +327,12 @@ class OriginalCompressorTest {
 
     @Test
     fun reconcileFinishesReplacedFilesAndDropsUnreplacedOnes() = runBlocking {
-        // 替换已发生（文件已是压缩后的大小）但没来得及写回：补写
+        // 已替换但没写回数据库的，补写
         val (done, doneId) = original(800, 600)
         val doneBackup = File(root, "backup-done").apply { writeBytes(ByteArray(10)) }
         insertPending(doneId, done, doneBackup, originalSize = done.length() + 5_000, compressedSize = done.length())
         db.exec("UPDATE images SET size = size + 5000 WHERE id = $doneId")
-        // 替换没发生（文件还是原图）：丢掉日志与备份
+        // 没替换成的，丢掉日志与备份
         val (untouched, untouchedId) = original(800, 600)
         val strayBackup = File(root, "backup-stray").apply { writeBytes(ByteArray(10)) }
         insertPending(untouchedId, untouched, strayBackup, originalSize = untouched.length(), compressedSize = 123)
@@ -470,7 +467,7 @@ class OriginalCompressorTest {
         appContext, db, GlobalContext.get().get(), GlobalContext.get().get(), settings, bindOverride = { BoundFileOps(files) {} },
     )
 
-    /** 先对比再替换的流程（不保留原图） */
+    /** 不保留原图的压缩流程 */
     private suspend fun coordinator(files: IFileOps = InProcessFileOps()): CompressionCoordinator {
         settings.setCompressKeepOriginal(false)
         val koin = GlobalContext.get()
@@ -486,7 +483,7 @@ class OriginalCompressorTest {
     private suspend fun CompressionCoordinator.awaitReview(predicate: (Session.Review) -> Boolean = { true }): Session.Review =
         withTimeout(60_000) { session.first { it is Session.Review && predicate(it) } as Session.Review }
 
-    /** 写一张噪点原图并入库（大小、修改时间与磁盘一致，宽高按显示方向） */
+    /** 写一张噪点原图并入库 */
     private suspend fun original(
         width: Int, height: Int, quality: Int = 100,
         format: Bitmap.CompressFormat = Bitmap.CompressFormat.JPEG, alpha: Int = 0xFF,

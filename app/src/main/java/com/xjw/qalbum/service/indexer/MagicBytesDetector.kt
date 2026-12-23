@@ -1,14 +1,6 @@
 package com.xjw.qalbum.service.indexer
 
-
-/**
- * 通过文件头 magic bytes 识别图片类型
- *
- * QQ chatpic 中的文件名是 `Cache_{hash}`，**没有扩展名**，
- * 只能通过文件头字节判断是否为图片以及具体格式。
- *
- * 性能：仅读取前 32 字节，每张图开销 < 1ms。
- */
+/** 按文件头识别图片格式；QQ 的缓存文件没有扩展名 */
 object MagicBytesDetector {
 
     /** 认格式最少要读的字节数 */
@@ -18,47 +10,41 @@ object MagicBytesDetector {
         JPEG("image/jpeg", false),
         PNG("image/png", false),
         GIF("image/gif", true),
-        WEBP("image/webp", false),     // 静态 WebP；动画 WebP 通过 VP8X chunk 区分
+        WEBP("image/webp", false),     // 动画 WebP 另由 VP8X 块区分
         WEBP_ANIM("image/webp", true),
         HEIC("image/heic", false),
         HEIF("image/heif", false),
-        AVIF("image/avif", false),      // 系统解码需 API 31+，低版本设备解码失败不代表文件损坏
-        AVIF_ANIM("image/avif", true),  // avis brand：AVIF 图像序列（动图）
+        AVIF("image/avif", false),      // Android 12 起才能解码，低版本上解码失败不代表文件损坏
+        AVIF_ANIM("image/avif", true),  // AVIF 图像序列
         BMP("image/bmp", false),
     }
 
-    /** 对字节数组做识别 */
     fun detect(bytes: ByteArray, length: Int = bytes.size): ImageType? {
         if (length < 4) return null
 
-        // JPEG: FF D8 FF
         if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
             return ImageType.JPEG
         }
 
-        // PNG: 89 50 4E 47 0D 0A 1A 0A
         if (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
             bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
         ) {
             return ImageType.PNG
         }
 
-        // GIF: 47 49 46 38 (GIF8)
         if (bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() &&
             bytes[2] == 0x46.toByte() && bytes[3] == 0x38.toByte()
         ) {
             return ImageType.GIF
         }
 
-        // WebP: "RIFF" .... "WEBP"
         if (length >= 12 &&
             bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
             bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
             bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
             bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
         ) {
-            // 进一步区分静态 / 动画：若紧跟 VP8X chunk 且 flag 含 animation bit 则为动画
-            // VP8X 在 offset 12 起：'V','P','8','X'，后面 8 字节中 flag 第一字节 bit 1 = 0x02 表示动画
+            // VP8X 块的标志位 0x02 表示动画
             if (length >= 21 &&
                 bytes[12] == 'V'.code.toByte() && bytes[13] == 'P'.code.toByte() &&
                 bytes[14] == '8'.code.toByte() && bytes[15] == 'X'.code.toByte()
@@ -69,12 +55,11 @@ object MagicBytesDetector {
             return ImageType.WEBP
         }
 
-        // BMP: 42 4D
         if (bytes[0] == 0x42.toByte() && bytes[1] == 0x4D.toByte()) {
             return ImageType.BMP
         }
 
-        // HEIC / HEIF: offset 4 起 "ftypheic"/"ftypheix"/"ftypmif1" 等
+        // 偏移 4 起为 "ftyp" 与品牌
         if (length >= 12 &&
             bytes[4] == 'f'.code.toByte() && bytes[5] == 't'.code.toByte() &&
             bytes[6] == 'y'.code.toByte() && bytes[7] == 'p'.code.toByte()
@@ -84,9 +69,7 @@ object MagicBytesDetector {
                 "heic", "heix", "hevc", "hevx" -> ImageType.HEIC
                 "avif" -> ImageType.AVIF
                 "avis" -> ImageType.AVIF_ANIM
-                // mif1/msf1 是通用壳 brand（旧版 libheif 编码的 AVIF 也用它）：
-                // 兼容 brand 列表含 avif 时按 AVIF 归类，避免误判 HEIF 后在
-                // 不支持 AVIF 解码的设备上走「损坏」判定链
+                // 这几个是通用品牌，兼容品牌里有 avif 的按 AVIF 处理
                 "mif1", "msf1", "heim", "heis", "hevm", "hevs" ->
                     if (hasCompatibleBrand(bytes, length, "avif")) ImageType.AVIF else ImageType.HEIF
                 else -> null
@@ -96,7 +79,7 @@ object MagicBytesDetector {
         return null
     }
 
-    /** ftyp box 的兼容 brand 列表：offset 16 起每 4 字节一项，止于 box 尾（bytes[0..3] 为 box 大小）或已读长度 */
+    /** 兼容品牌列表从偏移 16 起，每 4 字节一项 */
     private fun hasCompatibleBrand(bytes: ByteArray, length: Int, brand: String): Boolean {
         val boxSize = ((bytes[0].toInt() and 0xFF) shl 24) or
             ((bytes[1].toInt() and 0xFF) shl 16) or

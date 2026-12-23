@@ -3,28 +3,22 @@ package com.xjw.qalbum.service.indexer
 import com.xjw.qalbum.data.db.dao.ImageDao.ScanRow
 import com.xjw.qalbum.domain.model.FileInfo
 
-/**
- * 单目录内的文件级 diff（纯函数，可单测）：
- * 磁盘文件列表 vs 该目录的 DB 行 → 新增 / 变化 / 复活 / 消失 / 未变。
- */
+/** 一个目录里的文件与库里的行比对，分成新增、变化、复活、消失、未变 */
 object FileClassifier {
 
     data class Result(
-        /** 库里没有的文件 → 识别 + insert */
         val newFiles: List<FileInfo>,
-        /** size/mtime 变了 → 重新识别 + update（updateFromScanByPath 会清掉压缩标记） */
+        /** 大小或修改时间变了的 */
         val changedFiles: List<FileInfo>,
-        /** 文件以相同 size/mtime 重新出现且行是 missing → 仅恢复（缩略图恢复为 thumbnail_trash，其余为 active） */
+        /** 以相同大小与时间重新出现的，只恢复状态 */
         val reviveIds: List<Long>,
-        /** 行是 active（含 QQ 缩略图 thumbnail_trash、归档的 archived）但磁盘上已不存在 → 标记 missing */
+        /** 库里有、磁盘上已不存在的 */
         val missingIds: List<Long>,
-        /** 未变化的 (文件, 行) 配对 —— 深度校验时用来复核 mime */
+        /** 没变化的，深度校验时核对格式 */
         val unchangedPairs: List<Pair<FileInfo, ScanRow>>,
     )
 
-    /**
-     * @param collectUnchanged 是否收集未变化配对（仅深度校验需要，避免常规扫描白攒列表）
-     */
+    /** [collectUnchanged]：深度校验时才需要未变化的 */
     fun classify(
         fsFiles: List<FileInfo>,
         dbRows: List<ScanRow>,
@@ -38,23 +32,21 @@ object FileClassifier {
 
         val seenPaths = HashSet<String>(fsFiles.size * 2)
         for (f in fsFiles) {
-            if (!seenPaths.add(f.path)) continue // 翻页竞态可能产生重复项，去重
+            if (!seenPaths.add(f.path)) continue // 可能有重复项
             val row = rowByPath[f.path]
             when {
                 row == null -> newFiles.add(f)
-                // 文件操作日志进行中时真实 path 用作互斥锁，扫描不可改写或重复插入。
+                // 正在移动的图，路径由文件操作占着，不能改写或重复插入
                 row.status == STATUS_QUARANTINE_PENDING || row.status == STATUS_RESTORE_PENDING -> Unit
                 row.size != f.size || row.mtime != f.lastModified -> changedFiles.add(f)
                 else -> {
-                    // 同内容回归的 missing 行只需恢复
                     if (row.status == STATUS_MISSING) reviveIds.add(row.id)
                     unchangedPairs?.add(f to row)
                 }
             }
         }
 
-        // 行存在但文件没了 → missing。只动 active、QQ 缩略图与归档的图（被 QQ 自己清掉后不应继续计入来源统计）；
-        // pending 状态由文件操作日志处理；删掉的和在回收站里的行路径已换成内部地址，不在这里。
+        // 只标记图库、缩略图与归档的图；正在移动的由文件操作日志处理
         val missingIds = dbRows.asSequence()
             .filter { (it.status == STATUS_ACTIVE || it.status == STATUS_THUMBNAIL || it.status == STATUS_ARCHIVED) && it.path !in seenPaths }
             .map { it.id }

@@ -32,7 +32,7 @@ import com.xjw.qalbum.ui.components.ShapeIcon
 import com.xjw.qalbum.ui.components.WavyProgress
 import org.koin.androidx.compose.koinViewModel
 
-/** 存储空间：数据库大小与精简（离开页面也继续），图片缓存与运行日志的大小和清除 */
+/** 存储空间 */
 @Composable
 fun StorageSettingsScreen(
     onBack: () -> Unit,
@@ -120,5 +120,5 @@ fun StorageSettingsScreen(
     }
 }
 
-/** 能省下这么多才值得精简 */
+/** 能省下这么多才提供精简 */
 private const val MIN_SLIM_BYTES = 32L * 1024 * 1024

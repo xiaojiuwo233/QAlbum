@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 只合并进 release：Firebase 统计与崩溃日志的隐私设置 -->
+<!-- 只用于 release：Firebase 的隐私设置 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 不收集广告标识，也不读应用商店的安装来源（Firebase Analytics 默认会申请这几个权限） -->
+    <!-- 去掉 Firebase 默认申请的广告标识与安装来源权限 -->
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
     <uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE" tools:node="remove" />
 
     <application>
-        <!-- 同意用户协议之前什么都不收集，之后由应用按「关于」里的开关打开 -->
+        <!-- 默认不收集，同意用户协议后由应用按开关打开 -->
         <meta-data
             android:name="firebase_analytics_collection_enabled"
             android:value="false" />
         <meta-data
             android:name="firebase_crashlytics_collection_enabled"
             android:value="false" />
-        <!-- 不收集广告 ID 与 SSAID，不用于广告；页面由应用自己记（只记页面名），不自动记 Activity -->
+        <!-- 不收集广告 ID 与 SSAID；页面由应用自己记录 -->
         <meta-data
             android:name="google_analytics_adid_collection_enabled"
             android:value="false" />

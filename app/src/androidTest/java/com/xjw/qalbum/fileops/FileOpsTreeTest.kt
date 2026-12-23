@@ -22,7 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** 特权进程里给 QQ 缓存页与视频页用的目录操作（在测试进程里直接跑同一份 [FileOpsImpl]） */
+/** 特权进程的目录操作，在测试进程里执行 */
 @RunWith(AndroidJUnit4::class)
 class FileOpsTreeTest {
     private val root = File(appContext.filesDir, "fileops-tree-test")
@@ -61,7 +61,7 @@ class FileOpsTreeTest {
             Os.chmod(denied.path, mode)
             try {
                 assertEquals(OsConstants.EACCES, runCatching { transport.listSubdirs(denied.path) }.exceptionOrNull().let { (it as DirectoryReadException).errno })
-                // 列文件不抛异常：一个目录读不了，同一批里的别的照常
+                // 一个目录读不了，同一批里的其他目录照常
                 val (first, second) = transport.listFiles(listOf(denied.path, readable.path))
                 assertEquals(denied.path to null, first.dir to first.files)
                 assertEquals(listOf(3L), second.files!!.map { it.size })
@@ -102,7 +102,7 @@ class FileOpsTreeTest {
         val outside = write("outside/big", 1000)
         Os.symlink(outside.parent!!, File(root, "cache/link").path)
         val stats = FileOpsImpl.pathStats(arrayOf("${root.path}/cache", "${root.path}/missing", "${root.path}/cache/a"))
-        // 符号链接本身算一项（大小是链接内容的长度），不进去数
+        // 符号链接算一项，不进入它指向的目录
         val link = Os.lstat("${root.path}/cache/link").st_size
         assertArrayEquals(longArrayOf(FileOpsImpl.PATH_PRESENT, 4, 60 + link, FileOpsImpl.PATH_MISSING, 0, 0, FileOpsImpl.PATH_PRESENT, 1, 10), stats)
     }
@@ -124,7 +124,7 @@ class FileOpsTreeTest {
         val outside = write("outside/keep", 7)
         Os.symlink(outside.parent!!, File(root, "cache/sub/link").path)
         val result = FileOpsImpl.clearContentsUnchecked("${root.path}/cache")
-        // 两个文件 + 链接本身（大小是链接内容的长度）
+        // 两个文件加链接本身
         assertEquals(3L, result[0])
         assertEquals(0L, result[2])
         assertTrue(result[1] > 30L)

@@ -44,11 +44,7 @@ import java.nio.ByteOrder
 import java.util.UUID
 import kotlin.random.Random
 
-/**
- * 读取聊天来源的全过程：按 QQ 的加密参数造一份 nt_msg.db 只读副本，跑 [QqSourceImporter]，再核对
- * 读取时间（完整读取 / 删消息后重读 / 增量读取）、图片属性、按聊天的两条规则、按时间清理与自动归档；
- * 以及从带 QQ 文件头、开着 WAL 的原文件复制副本（[QqSnapshotCopier]，Android 9 起走 sendfile）。
- */
+/** 读取聊天来源的全过程：从复制加密的 QQ 数据库，到关联、统计、按聊天的规则与自动归档 */
 @RunWith(AndroidJUnit4::class)
 class QqSourceImporterTest {
     @get:Rule val database = TestDatabase()
@@ -95,7 +91,7 @@ class QqSourceImporterTest {
         message("group_msg_table", 2, "u_bob", 1001, old, element(shared, picType = 1000))
         message("c2c_msg_table", 3, "u_carol", 0, old, element(shared, picType = 1000), peer = "u_carol")
         message("group_msg_table", 4, "u_alice", 1001, recent, element(gif, picType = 2000))
-        // 纯文字消息：读取时在 SQL 里就被筛掉，不影响结果，但水位照样推进
+        // 纯文字消息被跳过，读取位置照样前进
         message("group_msg_table", 6, "u_bob", 1001, recent, protobuf { out ->
             out.writeUInt64(45001, 99)
             out.writeInt32(45002, 1)
@@ -123,7 +119,7 @@ class QqSourceImporterTest {
 
         // QQ 里删掉 Alice 那条消息，再完整读取一次：那张图成了「聊天记录已删除」
         messages { it.execSQL("DELETE FROM group_msg_table WHERE \"40001\" = 1") }
-        // 像旧版本读到的那样没有图片属性：解析规则更新后从头读，再读到的消息补上，没再读到的不动
+        // 没有图片属性的旧来源，解析规则更新后从头读时补上
         db.exec("UPDATE qq_origins SET pic_type = 0, pic_sub_type = 7, sent_original = 0")
         val second = now - day
         assertEquals(3, import(second, reparse = true).pictures)
@@ -155,7 +151,7 @@ class QqSourceImporterTest {
             db.execSQL("CREATE TABLE padding (b BLOB)")
             repeat(12) { db.execSQL("INSERT INTO padding VALUES (?)", arrayOf(Random(it).nextBytes(1024 * 1024))) }
         }
-        // QQ 那边：带 1024 字节的 QQ_NT 文件头，开着 WAL，刚收到的消息还在 WAL 里没回写
+        // 带 1024 字节 QQ 文件头的原文件，刚收到的消息还在 WAL 里
         val qq = File(directory.parentFile, "qq-${UUID.randomUUID()}").apply { mkdirs() }
         messages { db ->
             db.rawQuery("PRAGMA journal_mode = WAL", emptyArray()).use { it.moveToFirst() }
@@ -193,14 +189,14 @@ class QqSourceImporterTest {
         val dao = db.qqSourceDao()
         assertFalse(dao.cacheDirty())
 
-        // 新消息：Alice 改了昵称又发了一张以前的图，新群 1002 里 Dave 发了新图，Bob 发了一张读取时还没下载的图
+        // 新消息：Alice 改了昵称，新群里有新发送人，还有一张没下载的图
         message("group_msg_table", 4, "u_alice", 1001, now, element(later, picType = 1000), nickname = "Alice 新昵称")
         message("group_msg_table", 5, "u_dave", 1002, now, element(fresh, picType = 1001))
         message("group_msg_table", 6, "u_bob", 1002, now, element(scanned, picType = 1000))
         val baseline = dao.readBaseline()
         val second = import(now, startAfter = first.marks, link = false)
         assertEquals(setOf(1 to opaqueKey(account.key, "sender", "u_alice")), second.renamed)
-        // 改名标的脏在导入时撤掉了：其间扫描入库的图照常由触发器计入
+        // 改名不会让统计标脏
         assertFalse(dao.cacheDirty())
         images(scanned, now)
         dao.linkAfter(baseline)
@@ -215,7 +211,7 @@ class QqSourceImporterTest {
         assertEquals(sourceStats(), incremental)
     }
 
-    /** 几个账号从头读的日子错开：完整读取的时间取最早的那次，已经退出的账号不算 */
+    /** 几个账号从头读的时间不同时取最早的，已退出的账号不算 */
     @Test
     fun completeReadTimeFollowsTheOldestFullRead() = runBlocking {
         val dao = db.qqSourceDao()
@@ -232,7 +228,7 @@ class QqSourceImporterTest {
 
     @Test
     fun picturesAreLinkedByFamilyAndKnownMessagesOnlyRefreshTheirReadTime() = runBlocking {
-        // 一张图两个 MD5（45406 与 45424 不同）：两个家族的缓存都关联到这条消息；规范路径一条也不存
+        // 一张图有两个 MD5，两个家族的缓存都关联到这条消息
         val photo = picture(1)
         val other = picture(2)
         val photoRaw = images(photo, now - day)
@@ -247,7 +243,7 @@ class QqSourceImporterTest {
         assertEquals(5, db.int("SELECT COUNT(*) FROM image_qq_origins"))
         assertTrue(listOf(photoRaw, otherRaw, odd).all { db.int("SELECT COUNT(*) FROM image_qq_origins WHERE image_id = $it") == 1 })
 
-        // 已有的消息只更新读取时间，不再补登记：删掉另记的家族后从头再读，它还是不在；解析规则更新后从头读时补上
+        // 以前读过的消息不再补登记，解析规则更新后才补上
         db.exec("DELETE FROM qq_origin_families")
         val again = import(now)
         assertEquals(0, db.int("SELECT COUNT(*) FROM qq_origin_families"))
@@ -283,13 +279,13 @@ class QqSourceImporterTest {
     @Test
     fun previewsOfSelfSentPicturesFollowTheirOriginal() = runBlocking {
         val sent = now - 30 * day
-        // 自己发的图：消息里记的是原图的 MD5；预览按它自己内容的 MD5 命名，按 MD5 关联不上
+        // 自己发的图：预览按它自己内容的 MD5 命名，关联不上
         val photo = picture(1)
         val raw = image(QqCachePaths.relativePaths(hex(photo))[1], "chatraw", sent, 1000, 750)
         val previewBytes = ByteArray(4096) { (it * 7).toByte() }
         val previewPath = QqCachePaths.relativePaths(md5Of(previewBytes))[0]
         val preview = image(previewPath, "chatimg", sent + 300, 720, 540)
-        // 同一时刻收到的别人的图（原图和 QQ 显示用的预览），和一张文件名与内容对不上的 chatimg：都不能被当成预览
+        // 同时收到的别人的图，以及文件名与内容对不上的，都不能当成预览
         val received = picture(2)
         image(QqCachePaths.relativePaths(hex(received))[1], "chatraw", sent + 100, 1000, 750)
         image(QqCachePaths.relativePaths(hex(received))[0], "chatimg", sent + 200, 720, 540)
@@ -300,13 +296,13 @@ class QqSourceImporterTest {
         val read = now - day
         import(read)
 
-        // 这张图按消息 MD5 命名的预览图（QQ 显示用的）：不算，也不用读
+        // 按消息 MD5 命名的预览图，不用核对
         val shown = image(QqCachePaths.relativePaths(hex(photo))[0], "chatimg", sent + 400, 720, 540)
         val contents = mapOf("$root/$previewPath" to previewBytes, "$root/$strangerPath" to ByteArray(4096) { 1 })
         val opened = mutableListOf<String>()
         val linker = QqSentPreviewLinker(db) { path -> opened += path; contents[path]?.inputStream() }
         assertEquals(1, linker.link(listOf(opaqueKey(account.key, "sender", account.uid))))
-        // 只读没关联任何消息的：关联得上消息的 chatimg（QQ 显示用的）不用读
+        // 只核对没关联任何消息的
         assertEquals(setOf("$root/$previewPath", "$root/$strangerPath"), opened.toSet())
         assertEquals(1, db.int("SELECT COUNT(*) FROM image_qq_origins WHERE image_id = $preview"))
         assertEquals(0, db.int("SELECT COUNT(*) FROM image_qq_origins WHERE image_id = $stranger"))
@@ -314,7 +310,7 @@ class QqSourceImporterTest {
             db.int("SELECT COUNT(*) FROM image_qq_origins l JOIN image_qq_origins r ON r.origin_id = l.origin_id WHERE l.image_id = $preview AND r.image_id = $raw"),
             1,
         )
-        // 图库里并进原图那一家（不再多出一张），「发送图片缓存」只列它
+        // 并进原图那一家
         assertEquals(db.long("SELECT variant_group FROM images WHERE id = $raw"), db.long("SELECT variant_group FROM images WHERE id = $preview"))
         assertEquals(1, db.int("SELECT variant_hidden FROM images WHERE id = $preview"))
         assertEquals(setOf(preview), ids(CleanupRule.SentPreviews, 0))
@@ -328,7 +324,7 @@ class QqSourceImporterTest {
         opened.clear()
         assertEquals(0, linker.link(listOf(opaqueKey(account.key, "sender", account.uid))))
         assertTrue(opened.isEmpty())
-        // 预览被重新入库（家族键按路径重算）后，扫描结束时并回原图那一家
+        // 预览重新入库后，扫描结束时并回原图那一家
         db.exec("UPDATE images SET variant_group = ${QqCachePaths.familyKey("$root/$previewPath")} WHERE id = $preview")
         QqSentPreviewLinker.mergeFamilies(db)
         assertEquals(db.long("SELECT variant_group FROM images WHERE id = $raw"), db.long("SELECT variant_group FROM images WHERE id = $preview"))
@@ -355,7 +351,7 @@ class QqSourceImporterTest {
         ).use(block)
     }
 
-    /** QQ 数据库前 1024 字节：「QQ_NT DB」+ 长度 + protobuf（2 = random，4 = HMAC 算法） */
+    /** QQ 数据库开头 1024 字节：「QQ_NT DB」、长度与参数 */
     private fun qqFileHeader(): ByteArray {
         val payload = protobuf { out ->
             out.writeString(2, header.random)
@@ -368,7 +364,7 @@ class QqSourceImporterTest {
         return bytes
     }
 
-    /** 把 [dir] 里的文件当成 QQ 的数据库（QQ 没在运行），像 Root 侧那样传回只读的文件描述符 */
+    /** 把 [dir] 里的文件当成 QQ 的数据库，QQ 没有在运行 */
     private fun qqFiles(dir: File) = object : QqSnapshotCopier.Source {
         override suspend fun states() = dir.listFiles().orEmpty().associate { file ->
             val stat = Os.stat(file.path)
@@ -382,7 +378,7 @@ class QqSourceImporterTest {
         override suspend fun unpin(handle: Int) = Unit
     }
 
-    /** 读取一次；[link] 时像读取结束那样把来源与已入库的图片关联起来 */
+    /** [link] 为真时随后关联已入库的图片 */
     private suspend fun import(readStart: Long, startAfter: Map<String, Long> = emptyMap(), link: Boolean = true, reparse: Boolean = false): QqImportResult =
         importWith(readStart, startAfter, reparse).also { if (link) db.qqSourceDao().reconcileLinks() }
 
@@ -404,7 +400,7 @@ class QqSourceImporterTest {
         }
     }
 
-    /** 来源统计的全部结果（分类按键、搜索文本按词比较，与分类 id 的分配顺序无关） */
+    /** 来源统计的全部结果，与分类 id 的分配顺序无关 */
     private fun sourceStats(): String {
         val keys = mutableMapOf<Long, String>()
         val facets = db.query("SELECT id, kind, `key`, name, search_text, chat_type, image_count, image_bytes, thumb_count, thumb_bytes, latest_time FROM qq_source_facets", emptyArray()).use { c ->
@@ -444,7 +440,7 @@ class QqSourceImporterTest {
         if (original) out.writeInt32(QqPictureCodec.ORIGINAL_FIELD, 1)
     }
 
-    /** 这张图的预览图与原图入库，返回原图（整张图的代表）的 id */
+    /** 预览图与原图入库，返回原图的 id */
     private suspend fun images(md5: ByteArray, mtime: Long): Long {
         val (img, raw) = QqCachePaths.relativePaths(hex(md5)).map { "$root/$it" }
         val ids = listOf(raw to 2_000_000L, img to 200_000L).map { (path, size) ->

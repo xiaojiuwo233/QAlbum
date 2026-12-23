@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** 主题配色：默认配色、四种风格、深浅色、纯黑背景，以及外观设置里的色相滑条 */
+/** 主题配色 */
 @SuppressLint("RestrictedApi")
 class SeedColorSchemeTest {
 

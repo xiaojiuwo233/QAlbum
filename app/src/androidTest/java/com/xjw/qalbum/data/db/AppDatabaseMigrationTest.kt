@@ -22,7 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 数据库升级：每个版本都有迁移，各次迁移保留用户数据、补齐新列与触发器，结果与 Room 的表结构一致 */
+/** 数据库升级：每个版本都能升到当前版本，保留数据，结果与新建的库一致 */
 @RunWith(AndroidJUnit4::class)
 class AppDatabaseMigrationTest {
 
@@ -63,7 +63,7 @@ class AppDatabaseMigrationTest {
                 assertEquals(2L, scalarLong(db, "SELECT COUNT(*) FROM images WHERE path IN ('$raw', '$img') AND size = 100 AND mtime = 1000 AND status = 'active'"))
                 assertEquals(2L, scalarLong(db, "SELECT COUNT(*) FROM image_qq_origins l JOIN images i ON i.id = l.image_id"))
                 assertEquals(3L, scalarLong(db, "SELECT COUNT(DISTINCT group_id) FROM quarantine"))
-                // 触发器与新建的库一样；之后入库的图照常并进家族、关联消息，编号接着往后
+                // 触发器与新建的库一样，之后入库的图照常并进家族、关联消息
                 assertEquals(freshTriggers(), triggers(db))
                 val thumb = familyPaths("0123456789abcdef0123456789abcdef")[2]
                 db.execSQL("""INSERT INTO images(path, source_type, size, variant_group, variant_bytes, mtime, first_seen, last_seen, mime, width, height,
@@ -77,13 +77,13 @@ class AppDatabaseMigrationTest {
         }
     }
 
-    /** 图库翻页与统计只读索引：索引里少一列，就要把每张图从表里取一遍 */
+    /** 翻页与统计只读索引，索引里少一列就要逐张查表 */
     private fun checkPlans(db: SupportSQLiteDatabase) {
         for (key in listOf("mtime", "variant_bytes")) {
             val plan = plan(db, "SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY $key DESC, id DESC")
             assertTrue(plan, "COVERING INDEX index_images_variant_hidden_status_$key" in plan && "TEMP B-TREE" !in plan)
         }
-        // 规则的查询不走翻页的索引：要看索引里没有的信息，按时间顺序逐张回表更慢
+        // 规则的查询不走翻页的索引，否则要按时间顺序逐张查表
         val rule = plan(db, "SELECT i.* FROM images i WHERE ${CleanupRule.PICTURE} ORDER BY i.mtime DESC, i.id DESC")
         assertFalse(rule, "index_images_variant_hidden" in rule)
 
@@ -124,7 +124,7 @@ class AppDatabaseMigrationTest {
                 buildList { while (c.moveToNext()) add(c.getString(0)) }
             }
             assertFalse(indexes.toString(), "index_qq_origins_family" in indexes)
-            // 按家族键看图片类型、会话类型、消息时间只读索引，不回表
+            // 按家族键判断规则只读索引
             val plan = plan(
                 db,
                 "SELECT 1 FROM qq_origins o WHERE o.family = 42 AND (o.pic_type = 2000 OR o.pic_sub_type = 1 OR o.chat_type <> 2 OR o.message_time >= 5)",
@@ -141,7 +141,7 @@ class AppDatabaseMigrationTest {
             VALUES('$id', 'a', 'g', '群', 2, 's', '人', '', 1000, 'm', 5, 2000, 1, 0, $family)""",
     )
 
-    /** 旧版本里引用图片表的触发器（Room 的表结构文件里没有触发器） */
+    /** 旧版本里引用图片表的触发器 */
     private fun oldTriggers(db: SupportSQLiteDatabase) {
         db.execSQL("CREATE TRIGGER image_plain_bytes_insert AFTER INSERT ON images WHEN NEW.variant_bytes IS NOT NEW.size " +
             "BEGIN UPDATE images SET variant_bytes = NEW.size WHERE id = NEW.id; END")
@@ -158,7 +158,7 @@ class AppDatabaseMigrationTest {
             triggers(openHelper.writableDatabase).also { close() }
         }
 
-    /** 按路径算出家族键的一行图片（v31 及以前的表） */
+    /** v31 及以前的一行图片 */
     private fun image(db: SupportSQLiteDatabase, id: Long, path: String) {
         val family = QqCachePaths.familyKey(path)?.toString() ?: "NULL"
         db.execSQL(

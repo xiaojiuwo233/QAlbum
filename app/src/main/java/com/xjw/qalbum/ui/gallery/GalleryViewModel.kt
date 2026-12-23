@@ -48,15 +48,7 @@ import java.util.Date
 import java.util.Locale
 import com.xjw.qalbum.service.work.BackgroundTasks
 
-/**
- * 时间线页 ViewModel
- *
- * Paging 3 流通过 [cachedIn] 缓存在 viewModelScope 中，
- * 这样配置变更（横竖屏）时不会重新发起查询。
- *
- * 图库偏好（列数 / 排序 / 大图阈值）持久化在 [SettingsRepository]；
- * 排序变化时用 [flatMapLatest] 切换到对应排序的 PagingSource，并按排序插入日期 / 大小分类标题。
- */
+/** 图库与归档页 */
 class GalleryViewModel(
     db: AppDatabase,
     private val imageRepository: ImageRepository,
@@ -69,8 +61,6 @@ class GalleryViewModel(
     chatFeatures: ChatFeatures,
     private val demo: DemoMode,
 ) : ViewModel() {
-
-    // ---- 图库偏好 ----
 
     val galleryColumns: StateFlow<Int> = settings.galleryColumns
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsRepository.DEFAULT_GALLERY_COLUMNS)
@@ -93,27 +83,21 @@ class GalleryViewModel(
         viewModelScope.launch { settings.setGalleryLargeThresholdBytes(bytes) }
     }
 
-    /** 合并同一张 QQ 图片的原图 / 预览图 / 缩略图：只显示最大的那张，左下角标出版本数（开关在设置里） */
     val stackVariants: StateFlow<Boolean> = settings.galleryStackVariants
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    /** 顶栏的「按聊天来源浏览」（Shizuku 模式下没读过来源时不显示） */
     val chatAvailable: StateFlow<Boolean> = chatFeatures.available
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    /** 快速滚动条（开关在设置里） */
     val fastScroll: StateFlow<Boolean> = settings.fastScrollEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     // ---- 时间线 ----
 
-    /** 批量删除期间关上：网格保持原样，删完统一刷新一次（不逐批重排、不跳位置） */
+    /** 批量删除期间关闭，结束后统一刷新 */
     private val refreshGate = RefreshGate()
 
-    // 分桶计数固化为热流缓存：withDateHeaders/withSizeHeaders 每个 PagingData generation
-    // 都要读一次计数，若每次冷订阅 Room Flow，扫描 / 清理期间的高频失效会让 200 万行聚合
-    // 反复重跑并拖住新 generation 的下发；stateIn 后 generation 读的是最新缓存值（首次
-    // 之后即时返回），刷新频率由仓库层 throttleLatest 统一约束。按是否合并显示各备一份。
+    // 分组计数缓存成热流：扫描与清理时网格频繁重建，每次都重算会拖慢显示。按是否合并各一份
     private val timelineDateBucketCounts: Map<Boolean, StateFlow<Map<Long, Int>?>> =
         listOf(false, true).associateWith { stacked ->
             imageRepository.observeTimelineDateBucketCounts(stacked)
@@ -127,11 +111,9 @@ class GalleryViewModel(
         }
 
     private val sortAndStack = combine(settings.gallerySort, settings.galleryStackVariants) { sort, stacked -> sort to stacked }
-        // DataStore 任意 key 写入都会重发；等值重发若不去重会经 flatMapLatest
-        // 重建 Pager（滚动位置回顶 + 全量重载），改列数/阈值等无关设置都会触发
+        // 其他设置写入也会重发，不去重会重建 Pager 并回到顶部
         .distinctUntilChanged()
 
-    /** 归档页排列顺序 */
     val archiveSort: StateFlow<SourceSort> = settings.archiveSort
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SourceSort.DATE_DESC)
 
@@ -139,14 +121,14 @@ class GalleryViewModel(
         viewModelScope.launch { settings.setArchiveSort(sort) }
     }
 
-    /** 归档页的查询条件：状态随「归档的图片也在图库中显示」变化（见 ArchiveManager.statusesOf） */
+    /** 归档图的状态随显示设置变化（见 ArchiveManager.statusesOf） */
     private val archiveQuery = combine(archive.pageStatuses, settings.archiveSort) { statuses, sort -> statuses to sort }.distinctUntilChanged()
 
     val timeline: Flow<PagingData<GalleryTimelineItem>> =
         sortAndStack
             .flatMapLatest { (sort, stacked) ->
                 when (sort) {
-                    // 合并显示时按整组合计排序，分组也按它（与排序一致，标题才不会重复出现）
+                    // 与排序一致，否则标题会重复
                     GallerySort.SIZE_DESC -> imageRepository
                         .timelinePager(sort, stacked, refreshGate)
                         .withSizeHeaders(timelineSizeBucketCounts.getValue(stacked), if (stacked) StackedSize else FileSize)
@@ -157,7 +139,6 @@ class GalleryViewModel(
                 }
             }.cachedIn(viewModelScope)
 
-    /** 快速滚动条的目录：按当前排序的日期 / 大小分组 */
     val timelineDirectory: StateFlow<ScrollDirectory?> =
         sortAndStack
             .flatMapLatest { (sort, stacked) ->
@@ -169,7 +150,7 @@ class GalleryViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 点分组标题全选：这一组（某天 / 某个大小区间）的全部图片，合并显示时只取代表图 */
+    /** 合并显示时只取代表图 */
     suspend fun sectionIds(section: TimelineSection): List<Long> {
         val stacked = settings.galleryStackVariants.first()
         return when (section) {
@@ -182,7 +163,6 @@ class GalleryViewModel(
 
     private val archiveGrid = IndexedGrid(db, refreshGate)
 
-    /** 归档页：按日期排列时按天分组，按大小排列时按大小区间分组 */
     val archiveTimeline: Flow<PagingData<GalleryTimelineItem>> =
         archiveQuery
             .flatMapLatest { (statuses, sort) ->
@@ -196,22 +176,15 @@ class GalleryViewModel(
 
     suspend fun archiveSectionIds(section: TimelineSection): List<Long> = archiveGrid.sectionIds(section)
 
-    /** 归档的图片也在图库中显示（关闭时只在归档页出现） */
     val archiveVisible: StateFlow<Boolean> = settings.archiveVisible
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    /** 导出子目录列表（保存弹窗用） */
     val exportSubdirs: StateFlow<List<String>> = settings.exportSubdirs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 保存弹窗新建子目录（落盘走 App 级 appScope） */
     fun createSubdir(name: String) = settings.addExportSubdir(name)
 
-    /**
-     * 多选「保存」：导出到 Pictures/QAlbum[/子目录]；[alsoTrash] 为真则**仅对导出成功的图**
-     * 移入回收站——导出失败的原图绝不进回收站（否则到期自动清理会把从未保存成功的图永久删掉）。
-     * 回调返回成功/失败张数，供 UI 分别告知。
-     */
+    /** 保存到相册；[alsoTrash] 为真时，只把保存成功的移入回收站 */
     fun saveImages(
         ids: Set<Long>, subdir: String?, alsoTrash: Boolean, includeArchived: Boolean = false,
         onDone: (saved: Int, failed: Int) -> Unit = { _, _ -> },
@@ -220,7 +193,7 @@ class GalleryViewModel(
         appScope.launch {
             val savedIds = imageFileManager.exportAll(ids, subdir, from = if (includeArchived) "archive" else "gallery", thenTrash = alsoTrash)
             if (alsoTrash && savedIds.isNotEmpty()) {
-                // 不合并显示时每格只是一个文件：没存下来的其他版本留着（归档页总是一张图一格）
+                // 不合并显示时只处理选中的文件
                 val whole = includeArchived || settings.galleryStackVariants.first()
                 refreshGate.hold {
                     quarantineManager.quarantineBatch(
@@ -233,7 +206,6 @@ class GalleryViewModel(
         }
     }
 
-    /** 归档（连同同一张图的其他版本）；回调处理的张数 */
     fun archiveImages(ids: Set<Long>, onDone: (Int) -> Unit = {}) {
         if (demo.blocks()) return
         viewModelScope.launch { onDone(archive.archive(ids, from = "gallery")) }
@@ -244,11 +216,9 @@ class GalleryViewModel(
         viewModelScope.launch { onDone(archive.unarchive(ids, from = "archive")) }
     }
 
-    // 批量「文件系统 + DB」不可逆操作跑在 App 级 appScope：分钟级批量若挂在 viewModelScope，
-    // 用户确认后返回上一页（压栈路由弹出）会把协程连同 QuarantineManager 的滚动推进一起取消，
-    // 留下「文件已移动但 DB 未写」的孤儿块；appScope 随进程存活，完成后回主线程通知 UI。
+    // 批量操作在应用范围里执行：中途取消会留下已移动但没写库的文件
 
-    /** 批量删除的进度（删除期间网格保持不动，靠它告诉用户还在进行） */
+    /** 批量删除的进度 */
     private val _deleteProgress = MutableStateFlow<PurgeProgress?>(null)
     val deleteProgress: StateFlow<PurgeProgress?> = _deleteProgress.asStateFlow()
 
@@ -272,10 +242,10 @@ class GalleryViewModel(
         }
     }
 
-    /** 统计用：图库还是归档页里删的（归档页删除才带 includeArchived） */
+    /** 统计用的入口名 */
     private fun deleteSource(options: PictureDeleteOptions) = if (options.includeArchived) "archive" else "gallery"
 
-    /** 批量操作：页面上显示进度对话框，同时登记为后台任务（通知栏进度，切到后台不中断） */
+    /** 显示进度并登记为后台任务 */
     private suspend fun <T> withDeleteProgress(label: String, block: suspend (onProgress: (Int, Int) -> Unit) -> T): T =
         tasks.track(label.removePrefix("正在").removeSuffix("…"), cancellable = false) { handle ->
             try {
@@ -292,22 +262,18 @@ class GalleryViewModel(
 }
 
 sealed class GalleryTimelineItem {
-    /** 分类标题：[key] 唯一且稳定（供 Paging/LazyGrid 复用判定），[label] 为展示文案，[section] 为它覆盖的范围 */
+    /** 分组标题，[key] 唯一且稳定 */
     data class Header(val key: String, val label: String, val section: TimelineSection) : GalleryTimelineItem()
 
-    /** [tag] 由建列表的页面附带（如回收站里这组图的信息），网格本身不读它 */
+    /** [tag] 由页面附带，网格不读取 */
     data class Photo(val image: ImageEntity, val tag: Any? = null) : GalleryTimelineItem()
 }
 
-/** 按大小分组时取哪个大小：文件自身，或合并显示时的整组合计 */
+/** 分组用的大小：文件自身，或整组合计 */
 internal val FileSize: (ImageEntity) -> Long = { it.size }
 internal val StackedSize: (ImageEntity) -> Long = { it.variantBytes }
 
-/**
- * 参数接受可空 map 流：调用方可传 stateIn(初值 null) 固化的热流，首个 generation 等到
- * 首次查询结果后，后续 generation 即时拿缓存值，不再逐 generation 冷跑全表聚合。
- * （Flow 协变，直接传非空 map 流也兼容。）
- */
+/** [counts] 为 null 时等到有值再插入标题 */
 internal fun Flow<PagingData<ImageEntity>>.withDateHeaders(
     bucketCounts: Flow<Map<Long, Int>?>,
 ): Flow<PagingData<GalleryTimelineItem>> =
@@ -319,7 +285,7 @@ internal fun Flow<PagingData<ImageEntity>>.withSizeHeaders(
 ): Flow<PagingData<GalleryTimelineItem>> =
     flowMap { data -> data.pagingMap { GalleryTimelineItem.Photo(it) } }.withSizeBuckets(bucketCounts) { sizeOf(it.image) }
 
-/** 按 [timeOf] 所在的本地日期插入分组标题（带当天张数，[note] 可在后面附一句，如回收站的到期天数） */
+/** 按 [timeOf] 所在的日期插入标题，[note] 附在后面 */
 internal fun Flow<PagingData<GalleryTimelineItem.Photo>>.withDayHeaders(
     bucketCounts: Flow<Map<Long, Int>?>,
     note: (GalleryTimelineItem.Photo) -> String? = { null },
@@ -327,7 +293,7 @@ internal fun Flow<PagingData<GalleryTimelineItem.Photo>>.withDayHeaders(
 ): Flow<PagingData<GalleryTimelineItem>> =
     flowMap { pagingData: PagingData<GalleryTimelineItem.Photo> ->
         val counts = HeaderCounts(bucketCounts)
-        // 相邻的图多在同一天：记住上一组，不必每张都换算一次日期
+        // 相邻的图多在同一天，记住上一组
         var group: Pair<Long, TimelineSection.Day>? = null
         pagingData.insertSeparators<GalleryTimelineItem.Photo, GalleryTimelineItem> { before, after ->
             if (after == null) return@insertSeparators null
@@ -337,14 +303,14 @@ internal fun Flow<PagingData<GalleryTimelineItem.Photo>>.withDayHeaders(
             val label = headerLabel(dayLabel(time), counts.get()[key])
             GalleryTimelineItem.Header(
                 key = "d-$key",
-                // 全角括号自带留白，后面的「·」不再空格
+                // 全角括号自带留白
                 label = label + note(after)?.let { if (label.endsWith("）")) "· $it" else " · $it" }.orEmpty(),
                 section = day,
             )
         }
     }
 
-/** 按 [sizeOf] 的大小区间插入分组标题（分组见 [buckets]，默认与 [sizeBucketId] 同一套） */
+/** 按 [sizeOf] 的大小插入标题，分组规则见 [buckets] */
 internal fun Flow<PagingData<GalleryTimelineItem.Photo>>.withSizeBuckets(
     bucketCounts: Flow<Map<Long, Int>?>,
     buckets: SizeBucketing = ImageSizeBuckets,
@@ -360,7 +326,7 @@ internal fun Flow<PagingData<GalleryTimelineItem.Photo>>.withSizeBuckets(
         }
     }
 
-/** 按大小分组的规则：图片用 [ImageSizeBuckets]；视频大多在 10 MB 以上，另有一套（见视频页） */
+/** 大小分组的规则，视频另有一套 */
 internal interface SizeBucketing {
     fun bucketOf(size: Long): Long
     fun labelOf(bucket: Long): String
@@ -373,10 +339,7 @@ internal object ImageSizeBuckets : SizeBucketing {
     override fun sectionOf(bucket: Long): TimelineSection.Size = sizeBucketSection(bucket)
 }
 
-/**
- * 一代分页数据的分组计数：插第一个标题时才取。批量操作期间网格关着闸门（见 RefreshGate），新一代要等闸门打开、
- * 数据真正加载时才插标题，这时再取计数，标题上的张数才与网格一致。
- */
+/** 分组计数，插入第一个标题时才取，与当时的网格一致 */
 private class HeaderCounts(private val source: Flow<Map<Long, Int>?>) {
     private var counts: Map<Long, Int>? = null
 
@@ -405,10 +368,7 @@ private fun sameDay(a: Calendar, b: Calendar): Boolean =
     a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
         a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
 
-/**
- * 快速滚动条的日期目录：按显示顺序列出每天的数量，气泡显示具体日期，落点对齐到当天的标题；
- * 刻度跨年时标年份，只有一年时标月份。[counts] 的键与 date_bucket 相同（year*1000 + dayOfYear）。
- */
+/** 日期目录。刻度跨年时为年份，只有一年时为月份；[counts] 的键同 date_bucket */
 internal fun dateDirectory(counts: Map<Long, Int>, ascending: Boolean): ScrollDirectory {
     val keys = counts.keys.sorted().let { if (ascending) it else it.reversed() }
     val severalYears = keys.map { it / 1000 }.distinct().size > 1
@@ -429,7 +389,7 @@ internal fun dateDirectory(counts: Map<Long, Int>, ascending: Boolean): ScrollDi
     return ScrollDirectory(entries)
 }
 
-/** 快速滚动条的大小目录：按显示顺序（默认大到小），MB 级的组和「1 MB 以下」作为刻度 */
+/** 大小目录，MB 级的组作为刻度 */
 internal fun sizeDirectory(counts: Map<Long, Int>, ascending: Boolean = false, buckets: SizeBucketing = ImageSizeBuckets): ScrollDirectory {
     var belowMegabyte = false
     val entries = counts.keys.sortedBy { buckets.sectionOf(it).low }.let { if (ascending) it else it.reversed() }.map { bucket ->
@@ -451,7 +411,7 @@ private const val BYTES_10KB = 10L * 1024L
 internal fun sizeBucketLabel(size: Long): String = when {
     size >= 10 * BYTES_MB -> "10 MB 以上"
     size >= BYTES_MB -> "${size / BYTES_MB} MB"
-    size >= BYTES_100KB -> "${(size / BYTES_100KB) * 100} KB"   // 100 KB ~ 1000 KB
-    size >= BYTES_10KB -> "${(size / BYTES_10KB) * 10} KB"      // 10 KB ~ 90 KB
+    size >= BYTES_100KB -> "${(size / BYTES_100KB) * 100} KB"
+    size >= BYTES_10KB -> "${(size / BYTES_10KB) * 10} KB"
     else -> "10 KB 以下"
 }

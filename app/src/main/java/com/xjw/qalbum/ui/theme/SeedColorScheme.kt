@@ -15,10 +15,7 @@ import com.google.android.material.color.utilities.SchemeTonalSpot
 import com.google.android.material.color.utilities.SchemeVibrant
 import com.xjw.qalbum.domain.model.PaletteStyle
 
-/**
- * 由一个主题色生成整套 Material 配色（用 Material Components 自带的 Material Color Utilities，与系统壁纸取色同一套算法）。
- * 品牌蓝 #1565C0 + [PaletteStyle.VIBRANT] 就是 QAlbum 原来的默认配色。
- */
+/** 由一个主题色生成整套配色，与系统壁纸取色用同一套算法 */
 @SuppressLint("RestrictedApi")
 fun seedColorScheme(seed: Int, style: PaletteStyle, dark: Boolean): ColorScheme {
     val source = Hct.fromInt(seed)
@@ -71,7 +68,7 @@ fun seedColorScheme(seed: Int, style: PaletteStyle, dark: Boolean): ColorScheme 
     )
 }
 
-/** 深色模式的纯黑背景：背景与最低层容器换成黑色，卡片等容器保持原来的深灰，层次还在 */
+/** 背景换成纯黑，卡片等容器保持深灰 */
 fun ColorScheme.withPureBlack(): ColorScheme = copy(
     background = Color.Black,
     surface = Color.Black,

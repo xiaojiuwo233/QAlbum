@@ -21,7 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 网格的有序清单与按它分页：顺序、分组、各种翻页位置、数据变化后失效 */
+/** 网格的有序清单与分页：顺序、分组、翻页位置与失效 */
 @RunWith(AndroidJUnit4::class)
 class GridPagingTest {
     @get:Rule val database = TestDatabase()
@@ -30,7 +30,7 @@ class GridPagingTest {
 
     @Test
     fun indexKeepsOrderAndGroupsEvenPastOneCursorWindow() = runBlocking {
-        // 超过一个默认游标窗口（约六万行）；大小从大到小，每千张一档
+        // 超过默认的游标窗口（约六万行）
         db.exec("CREATE TABLE many(id INTEGER PRIMARY KEY, time INTEGER, bytes INTEGER)")
         db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000) INSERT INTO many SELECT i, i, (i / 1000) * 1024 FROM n")
         val query = gridQuery("many", emptyList(), SourceSort.SIZE_DESC, id = "id", time = "time", bytes = "bytes")

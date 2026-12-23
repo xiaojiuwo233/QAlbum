@@ -33,12 +33,9 @@ import com.xjw.qalbum.ui.common.formatBytes
 import org.koin.compose.koinInject
 
 /**
- * 删除图片的确认：默认「移入回收站」（可恢复），另有「永久删除」（错误色）。
- *
- * 只在用得上时才出现选项：所选图片还有其他版本（原图 / 预览图 / 缩略图）时显示「连同其他版本」，
- * 其中有其他聊天也在用的图片时显示「包括共用的 N 张」；已归档的一行带过。
- * 这些都只查库（[QuarantineManager.deleteFacts]），实际删除时再逐组核对文件。
- * [includeArchived]：归档页里删除，归档不再挡住（删除后归档标记保留，从回收站恢复会回到归档）。
+ * 删除图片的确认：默认移入回收站，也可永久删除。
+ * 有其他版本、或其他聊天也在用时才显示相应选项，数字来自 [QuarantineManager.deleteFacts]。[includeArchived]：
+ * 归档页里归档的图也可删除
  */
 @Composable
 fun DeleteImagesDialog(

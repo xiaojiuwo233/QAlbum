@@ -96,11 +96,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
-/**
- * 日志：按级别筛选、搜索，新日志自动跟到底部（往上翻看时不打扰，右下角「最新」回到底部并继续跟）。
- * 点一条展开全文，长按复制；右上角导出给别人看，菜单里开关详细日志、清空。从设置首页的入口「长大」打开。
- * 没开详细日志时，uid、QQ 号等已经去掉（见 LogRedactor），导出的日志可以直接附在反馈里。
- */
+/** 日志页：筛选、搜索与导出，新日志自动滚到底部 */
 @Composable
 fun LogScreen(
     onBack: () -> Unit,
@@ -116,10 +112,10 @@ fun LogScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmDetailed by remember { mutableStateOf(false) }
-    // 详细日志开着时导出、保存先确认：要做的那一种
+    // 详细日志开着时，导出前先确认
     var confirmExport by remember { mutableStateOf<LogExport?>(null) }
     val listState = rememberLazyListState()
-    // 列表从底部（最新）开始，「回到顶部才展开」等于永远展不开：往下拉就展开、往上推就收起
+    // 列表从底部开始，不能等回到顶部才展开标题栏
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     fun notify(text: String) {
         scope.launch {
@@ -142,7 +138,7 @@ fun LogScreen(
         if (detailed) confirmExport = target else export(target)
     }
 
-    // 跟随最新：打开时在底部；往上翻停下后不再跟，翻回底部或点「最新」再跟
+    // 在底部时跟随最新的日志，往上翻后停止
     var follow by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
@@ -159,7 +155,7 @@ fun LogScreen(
             .settingsContainer(settingsSharedKey(SettingsCategory.LOGS.route), sharedScope, animatedScope)
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            // 标题栏与搜索、级别是一整块：收起时一起换成容器色，搜索框不会像贴在标题栏下面
+            // 标题栏、搜索与级别一起换底色
             val collapsed = FastOutLinearInEasing.transform(scrollBehavior.state.collapsedFraction)
             val colors = MaterialTheme.colorScheme
             Column(Modifier.background(lerp(colors.surface, colors.surfaceContainer, collapsed))) {
@@ -183,7 +179,7 @@ fun LogScreen(
                                 Icon(Icons.Outlined.MoreVert, contentDescription = "更多")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                // 有的 App 收到分享后读不到文件，存到下载里再从那边发
+                                // 有的应用读不到分享的文件，可以存到下载
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                     DropdownMenuItem(
                                         text = { Text("保存到下载") },
@@ -314,7 +310,7 @@ fun LogScreen(
     }
 }
 
-/** 搜索框 + 级别（选中的级别及以上，连接式按钮组，一排放得下不用横滑） */
+/** 搜索框与级别 */
 @Composable
 private fun LogFilters(ui: LogUiState, fieldColor: Color, onLevel: (LogLevel) -> Unit, onQuery: (String) -> Unit) {
     Column(
@@ -333,10 +329,7 @@ private fun LogFilters(ui: LogUiState, fieldColor: Color, onLevel: (LogLevel) ->
     }
 }
 
-/**
- * 一条日志：左边是级别色块，上面一行是标签与时间，下面是正文（等宽字体，长的先收起，点开看全文）。
- * 错误与崩溃整条用错误色底，一眼能找到。
- */
+/** 一条日志，较长的先收起；错误与崩溃用错误色底 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LogEntryRow(entry: LogEntry, onCopy: () -> Unit) {
@@ -389,7 +382,6 @@ private fun LogEntryRow(entry: LogEntry, onCopy: () -> Unit) {
     }
 }
 
-/** 收起时正文最多几行 */
 private const val COLLAPSED_LINES = 4
 
 @Composable
@@ -404,7 +396,7 @@ private fun levelColors(level: LogLevel): Pair<Color, Color> {
     }
 }
 
-/** 级别筛选：选中即「这一级及以上」 */
+/** 选中即显示这一级及以上 */
 private val LEVEL_FILTERS: List<Pair<String, LogLevel>> = listOf(
     "全部" to LogLevel.V,
     "调试" to LogLevel.D,
@@ -418,13 +410,9 @@ private fun copyToClipboard(context: Context, text: String) {
     clipboard.setPrimaryClip(ClipData.newPlainText("QAlbum 日志", text))
 }
 
-/** 导出日志的去处：分享给别的 App、存到「下载」 */
 private enum class LogExport { SHARE, DOWNLOADS }
 
-/**
- * 分享导出的日志。随启动给的临时读权限跟着接收的那个界面走：有的 App（QQ、微信等）先转给自己别的界面或进程再读，
- * 那时权限已经没了，显示找不到文件。所以再直接授权给每个能接收的 App（不随界面失效，日志文件一天后删掉）。
- */
+/** 分享日志。临时读取权限只跟着接收的界面，有的应用会转给自己的其他界面再读，所以直接授权给每个能接收的应用 */
 internal fun shareLogChooser(context: Context, uri: Uri): Intent {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"

@@ -18,7 +18,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 导出日志：分享的是可读的独立文件并带读权限；也能存到「下载/QAlbum」（Android 10 起） */
+/** 导出日志：可以分享，也能存到下载 */
 @RunWith(AndroidJUnit4::class)
 class LogSharingTest {
     @Test
@@ -52,7 +52,7 @@ class LogSharingTest {
                 @Suppress("DEPRECATION")
                 val stream = send.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
                 assertEquals(uri, stream)
-                // 能接收的 App 都直接拿到了读权限（不随接收的界面结束而失效）
+                // 能接收的应用都有读权限
                 val receivers = appContext.packageManager.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
                 assertTrue(receivers.isNotEmpty())
                 receivers.forEach { info ->

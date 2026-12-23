@@ -2,17 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 联网：检查更新（读 GitHub Releases 的版本信息）；release 还有匿名统计与崩溃日志（Firebase，「关于」里可关） -->
+    <!-- 检查更新；release 还有匿名统计与崩溃日志 -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 前台服务：扫描、读取聊天来源、清理等长任务切到后台时保持运行 -->
+    <!-- 后台任务的前台服务 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!-- 通知权限（Android 13+） -->
+    <!-- 通知权限（Android 13 起） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- 「导出到系统相册」：API 26-28 经 MediaStore insert 写公共目录需要写存储权限；
-         API 29+ 写自有新媒体无需任何存储/媒体权限，故限定 maxSdkVersion=28 -->
+    <!-- Android 9 及以下导出到相册需要 -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -20,8 +19,7 @@
     <!-- Shizuku 通信权限 -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
-    <!-- 能看到的其他 App（Android 11+）：Shizuku 是否已安装；分享日志时能接收的 App（把读权限直接授给它们，
-         见 LogScreen 的 shareLogChooser）。QQ/TIM 路径只作为文件系统字符串使用，不依赖包可见性 -->
+    <!-- Android 11 起要声明能看到的应用：Shizuku，以及能接收日志的应用（见 shareLogChooser） -->
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
         <intent>
@@ -55,7 +53,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Shizuku Provider —— 必须声明，否则 Shizuku API 无法初始化 -->
+        <!-- Shizuku API 必需 -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -75,19 +73,17 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- 后台长任务（扫描、读取聊天来源、清理、压缩）的前台服务：通知栏显示进度，切后台不降速 -->
         <service
             android:name=".service.work.TaskForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- WorkManager 自定义 Initializer：由 Koin 注入 WorkerFactory -->
+        <!-- WorkManager 由 Koin 初始化，去掉默认的 -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             android:exported="false"
             tools:node="merge">
-            <!-- 由 Koin koin-androidx-workmanager 在 App.onCreate 中初始化 -->
             <meta-data
                 android:name="androidx.work.WorkManagerInitializer"
                 android:value="androidx.startup"

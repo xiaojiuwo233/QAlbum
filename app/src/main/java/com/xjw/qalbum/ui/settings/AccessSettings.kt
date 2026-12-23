@@ -40,11 +40,7 @@ import com.xjw.qalbum.ui.components.SegmentedSwitchItem
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 
-/**
- * 文件访问：选 Shizuku 或 Root，下面只显示所选方式的状态与下一步（安装、启动、授权），以及能不能读到图片目录。
- * 进来和从别的应用（Shizuku、Root 管理器）回来时自动重新检测。选了 Root 时最下面可以开启高级功能
- * （读取并解密 QQ 数据库，见 ChatFeatures；只能在这里开），第一次开要看满 10 秒风险提示。
- */
+/** 文件访问：选择方式并显示状态与下一步，从其他应用回来时重新检测。Root 方式下可以开启高级功能 */
 @Composable
 fun AccessSettingsScreen(
     onBack: () -> Unit,
@@ -107,7 +103,7 @@ fun AccessSettingsScreen(
             if (mode == AccessMode.SHIZUKU) "手机重启后要在 Shizuku 里重新启动服务。"
             else "在 Root 管理器（Magisk、KernelSU 等）里允许 QAlbum。",
         )
-        // 只能在 Root 下开；切到 Shizuku 后开着的也留着开关，好关掉
+        // 只能在 Root 下开启；切到 Shizuku 后仍显示，以便关闭
         if (mode == AccessMode.ROOT || advanced) {
             SegmentedGroup(header = "高级功能") {
                 item("advanced") { position ->
@@ -153,7 +149,7 @@ private val ADVANCED_RISK = """
     - 本功能仅供学习与研究使用，**因使用本功能产生的一切后果由您自行承担。**
 """.trimIndent()
 
-/** 风险提示至少要看这么久才能开启 */
+/** 风险提示至少要看这么久 */
 private const val ADVANCED_WAIT_SECONDS = 10
 
 @Composable
@@ -175,7 +171,7 @@ private fun AdvancedRiskDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
         },
         confirmButton = {
             Button(onClick = onConfirm, enabled = remaining == 0, shapes = ButtonDefaults.shapes()) {
-                // 两种文字叠在一起占同样的宽度：倒数结束时按钮不变宽，「取消」不会挪到它原来的位置下面
+                // 两种文字占同样的宽度，倒数结束时按钮不移动
                 Box(contentAlignment = Alignment.Center) {
                     Text("我已了解风险，开启", modifier = Modifier.alpha(if (remaining > 0) 0f else 1f))
                     if (remaining > 0) Text("请阅读（$remaining 秒）")
@@ -186,7 +182,7 @@ private fun AdvancedRiskDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     )
 }
 
-/** 所选访问方式的状态行（设置页与首次引导共用） */
+/** 访问方式的状态，设置页与首次引导共用 */
 internal fun SegmentedGroupScope.accessStatusItems(
     state: AccessState?,
     path: String,

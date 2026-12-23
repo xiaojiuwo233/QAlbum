@@ -35,7 +35,7 @@ import com.xjw.qalbum.ui.components.MarkdownText
 import com.xjw.qalbum.ui.components.ShapeIcon
 import org.koin.compose.koinInject
 
-/** 有新版本时弹窗（打开 App 自动检查、「关于」里手动检查都走这里） */
+/** 有新版本时的弹窗 */
 @Composable
 fun UpdateDialogHost() {
     val updates = koinInject<AppUpdates>()
@@ -54,7 +54,7 @@ fun UpdateDialogHost() {
     }
 }
 
-/** 新版本：版本号、更新说明（Markdown，长了可以滚），去下载打开发布页 */
+/** 版本号与更新说明，下载时打开发布页 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun UpdateDialog(release: AppRelease, onDismiss: () -> Unit, onDownload: () -> Unit, onOpenUrl: (String) -> Unit) {

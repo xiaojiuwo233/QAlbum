@@ -26,12 +26,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
-// 设备测试共用的数据与工具（单元测试另有一份，见 test 下的同名文件）
+// 设备测试共用的数据与工具，单元测试另有一份
 
-/** QQ 默认的图片缓存目录（只进数据库、不读写文件的路径用它） */
+/** QQ 默认的图片缓存目录 */
 const val CHATPIC = SettingsRepository.DEFAULT_CHATPIC_PATH
 
-/** 测试来源都记在这个账号下 */
+/** 测试来源使用的账号 */
 const val ACCOUNT = "account"
 
 val appContext: Context get() = ApplicationProvider.getApplicationContext()
@@ -42,7 +42,7 @@ fun md5(n: Int): String = "%032x".format(n)
 /** 一张图在 chatimg、chatraw、chatthumb、chatthumb（_hd）下的缓存路径 */
 fun familyPaths(md5: String, root: String = CHATPIC): List<String> = QqCachePaths.relativePaths(md5).map { "$root/$it" }
 
-/** 一行图片记录：家族键按路径推出，缩略图默认是 thumbnail_trash，首次与最近见到的时间同修改时间 */
+/** 一行图片记录，家族键按路径推出，时间都同 [mtime] */
 fun imageRow(
     path: String,
     sourceType: String,
@@ -62,7 +62,7 @@ fun imageRow(
     isArchived = archived, optimized = optimized,
 )
 
-/** 一条聊天来源（消息）：[sender] 在会话 [conversation] 里发的 [md5] 那张图，按家族键关联 */
+/** 一条聊天来源：[sender] 在 [conversation] 里发的 [md5] 那张图 */
 fun qqOrigin(
     id: String,
     md5: String,
@@ -75,10 +75,10 @@ fun qqOrigin(
     memberName: String = "",
 ) = QqOriginEntity(id, ACCOUNT, conversation, conversationName, chatType, sender, senderName, memberName, time, md5, family = QqCachePaths.md5Family(md5))
 
-/** 把全部来源与图片重新关联一遍（正式代码只关联新增的） */
+/** 把全部来源与图片重新关联一遍 */
 suspend fun QqSourceDao.reconcileLinks() = linkAfter(QqReadBaseline.START)
 
-/** 写入来源（账号不存在时先建） */
+/** 写入来源，账号不存在时先建 */
 suspend fun AppDatabase.addOrigins(vararg origins: QqOriginEntity) {
     qqSourceDao().putAccount(QqSourceAccountEntity(ACCOUNT, "账号", 1_000, 0))
     qqSourceDao().insertOrigins(origins.toList())
@@ -91,7 +91,7 @@ fun AppDatabase.long(sql: String, vararg args: Any): Long = query(sql, args).use
 
 fun AppDatabase.int(sql: String, vararg args: Any): Int = long(sql, *args).toInt()
 
-/** 网格清单（见 gridQuery）的 id，按显示顺序 */
+/** 网格清单的 id，按显示顺序 */
 suspend fun AppDatabase.gridIds(query: SupportSQLiteQuery): List<Long> =
     gridIndex(query) { 0L to TimelineSection.Size(0, Long.MAX_VALUE) }.ids.asList()
 
@@ -100,7 +100,7 @@ fun AppDatabase.longs(sql: String, vararg args: Any): List<Long> = query(sql, ar
     buildList { while (c.moveToNext()) add(c.getLong(0)) }
 }
 
-/** 每个测试一个空数据库（与正式库同样的表和触发器），测完关掉；给了 [name] 时建在磁盘上，测完删掉 */
+/** 每个测试一个空数据库，给了 [name] 时建在磁盘上，测完删除 */
 class TestDatabase(private val name: String? = null) : ExternalResource() {
     lateinit var db: AppDatabase
         private set
@@ -121,9 +121,9 @@ class TestDatabase(private val name: String? = null) : ExternalResource() {
     }
 }
 
-/** 测试用的设置：DataStore 存在临时文件里，测完删掉 */
+/** 测试用的设置，存在临时文件里，测完删除 */
 class TestSettings : ExternalResource() {
-    /** DataStore 所在的协程范围，测完取消；测试里需要「应用级」范围的也用它 */
+    /** 应用范围的协程也用它，测完取消 */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val file = File(appContext.cacheDir, "settings-${UUID.randomUUID()}.preferences_pb")
     val repository = SettingsRepository(appContext, scope, PreferenceDataStoreFactory.create(scope = scope) { file })
@@ -140,7 +140,6 @@ fun solidJpeg(width: Int, height: Int): ByteArray {
     return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray().also { bitmap.recycle() }
 }
 
-/** protobuf 编码（造 QQ 消息内容用） */
 fun protobuf(block: (CodedOutputStream) -> Unit): ByteArray {
     val bytes = ByteArrayOutputStream()
     val out = CodedOutputStream.newInstance(bytes)

@@ -8,7 +8,7 @@ import org.junit.Test
 import java.security.MessageDigest
 import kotlin.random.Random
 
-/** QQ 缓存文件名：由 MD5 推出各目录的文件名与家族键，别名、Temp 转码图归入同一家族，不规范的命名不合并 */
+/** QQ 缓存文件名与家族键 */
 class QqCachePathsTest {
     private val root = CHATPIC
 
@@ -50,7 +50,7 @@ class QqCachePathsTest {
         val picture = QqPictureElement("1", linkedSetOf(first, second, first.uppercase()), linkedSetOf(standard, odd, "/sdcard/DCIM/a.jpg", "$root/../x"))
         val families = QqCachePaths.families(picture)
         assertEquals(listOf(QqCachePaths.md5Family(first), QqCachePaths.md5Family(second)), families)
-        // 规范路径由家族键推出，目录外的、带 .. 的不收
+        // 由家族键能推出的、目录外的都不收
         assertEquals(listOf(odd), QqCachePaths.extraPaths(root, picture, families))
     }
 
@@ -166,7 +166,7 @@ class QqCachePathsTest {
             .forEach { assertEquals(it, reference(it), QqCachePaths.familyKey(it)) }
     }
 
-    /** 改写前基于切分与正则的实现，作为对照 */
+    /** 用切分与正则的实现，作为对照 */
     private fun reference(path: String): Long? {
         val parts = path.split('/')
         if (parts.size < 2) return null
@@ -187,7 +187,7 @@ class QqCachePathsTest {
         return value xor shift
     }
 
-    /** 各目录相对 chatimg 的差值，从全零 MD5 的已知文件名反推 */
+    /** 各目录相对 chatimg 的差值 */
     private val deltas: Map<String, Long> = QqCachePaths.relativePaths("0".repeat(32)).filterNot { it.endsWith("_hd") }.associate { path ->
         val (folder, _, name) = path.split('/')
         folder to name.removePrefix("Cache_").toLong(16)

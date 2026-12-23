@@ -6,10 +6,7 @@ import com.xjw.qalbum.domain.model.SourceSort
 
 /** 归档页的查询 */
 object ArchiveSql {
-    /**
-     * 归档的图，每张只取一个版本（优先非缩略图、再取最大的），只有缩略图的图也能看到。
-     * [statuses]：不在图库显示归档时为 archived，照常显示时为 active / thumbnail_trash（见 ArchiveManager.statusesOf）。
-     */
+    /** 归档的图，每张只取一个版本，优先取最大的非缩略图。[statuses] 见 ArchiveManager.statusesOf */
     fun index(statuses: List<String>, sort: SourceSort): SupportSQLiteQuery {
         val states = statuses.joinToString(",") { "?" }
         return gridQuery(

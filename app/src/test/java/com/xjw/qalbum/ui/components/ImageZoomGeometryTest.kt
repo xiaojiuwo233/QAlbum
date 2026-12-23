@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 看图缩放：拖动范围、双指焦点、长图判断与铺满宽度、拖到边缘交给翻页、算出 NaN 的一帧不分块 */
+/** 看图缩放的计算 */
 class ImageZoomGeometryTest {
     private val portraitViewport = Size(400f, 800f)
 
@@ -39,7 +39,7 @@ class ImageZoomGeometryTest {
         assertFalse(ImageZoomGeometry.isLong(phone, Size(1080f, 3000f)))
         assertFalse(ImageZoomGeometry.isLong(phone, Size(1080f, 2400f)))
         assertFalse(ImageZoomGeometry.isLong(phone, Size(4000f, 3000f)))
-        // 横屏（平板）也至少要高宽比 3
+        // 横屏时高宽比也至少为 3
         assertFalse(ImageZoomGeometry.isLong(Size(2400f, 1600f), Size(1000f, 2500f)))
         assertTrue(ImageZoomGeometry.isLong(Size(2400f, 1600f), Size(1000f, 3200f)))
     }
@@ -59,10 +59,10 @@ class ImageZoomGeometryTest {
     fun `拖到边缘后横滑交给翻页`() {
         val long = Size(1080f, 12960f)
         val fill = ImageZoomGeometry.fillWidthScale(phone, long)
-        // 长图宽度占满时左右拖不动：横滑翻页
+        // 长图宽度占满时，横滑翻页
         assertFalse(ImageZoomGeometry.canPanX(Offset.Zero, fill, phone, long, 50f))
         assertFalse(ImageZoomGeometry.canPanX(Offset.Zero, fill, phone, long, -50f))
-        // 普通图放大后：拖到右边缘再往右就交给翻页，往左还能拖
+        // 拖到右边缘后继续向右就翻页，向左还能拖
         val photo = Size(4000f, 3000f)
         val maxX = ImageZoomGeometry.maxPan(2.5f, phone, photo).x
         assertTrue(maxX > 0f)
@@ -74,7 +74,7 @@ class ImageZoomGeometryTest {
     fun `算出 NaN 的一帧不分块`() {
         val input = TileInput(phone, Size(1080f, 810f), scale = 3f, offset = Offset(10f, 20f), base = Size(540f, 405f))
         assertTrue(input.isFinite)
-        // 1.0.0 的崩溃：双指缩放的中心点是 Unspecified（NaN），位移跟着成了 NaN，分块取整时抛异常
+        // 双指缩放的中心点可能是 NaN，这一帧不分块
         assertFalse(input.copy(offset = Offset.Unspecified).isFinite)
         assertFalse(input.copy(scale = Float.POSITIVE_INFINITY).isFinite)
         assertFalse(input.copy(node = Size.Unspecified).isFinite)

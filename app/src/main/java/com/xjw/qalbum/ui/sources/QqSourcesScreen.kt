@@ -97,10 +97,7 @@ import com.xjw.qalbum.ui.components.WavyProgress
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
-/**
- * QQ 来源首页：读取聊天记录的只读副本后，按群聊 / 私聊 / 发送人列出图片分类，
- * 每类显示图片数、最近时间与占用空间（附占比条）。点分类进入浏览页再细分筛选与清理。
- */
+/** QQ 来源首页：读取聊天来源，按群聊、私聊与发送人列出图片 */
 @Composable
 fun QqSourcesScreen(
     onBack: () -> Unit,
@@ -133,7 +130,7 @@ fun QqSourcesScreen(
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
         viewModel.acknowledgeMessage()
-        // 在页面作用域里显示：清空消息会重启本副作用，直接 show 会被立刻取消
+        // 清空消息会重启这个副作用，所以在页面范围里显示
         scope.launch { snackbar.showSnackbar(text) }
     }
 
@@ -144,7 +141,7 @@ fun QqSourcesScreen(
                 title = { Text("聊天来源") },
                 navigationIcon = { BackButton(onBack) },
                 actions = {
-                    // 读取要 Root：Shizuku 模式下只留浏览和名单
+                    // 读取要 Root，Shizuku 方式下只能浏览
                     if (canRead) {
                         IconButton(
                             onClick = viewModel::refresh,
@@ -276,7 +273,7 @@ fun QqSourcesScreen(
         )
     }
 
-    // 读取失败后紧接着整理统计时等它整理完再问
+    // 等统计整理完再询问
     if (forceStopOffer != null && progress == null) {
         ConfirmDialog(
             title = "强制停止 QQ？",
@@ -288,7 +285,7 @@ fun QqSourcesScreen(
     }
 }
 
-/** 自动归档名单：这些群 / 人以后的新图在读取来源和扫描后自动归档；移出名单不影响已经归档的图 */
+/** 自动归档名单，移出后已归档的不变 */
 @Composable
 private fun AutoArchiveDialog(entries: List<QqAutoArchiveEntity>, onRemove: (QqAutoArchiveEntity) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
@@ -494,7 +491,7 @@ private fun SummaryCard(
     }
 }
 
-/** 页签（连接式按钮组）+ 搜索 + 排序 */
+/** 分类、搜索与排序 */
 @Composable
 private fun FacetControls(
     tab: SourceTab,

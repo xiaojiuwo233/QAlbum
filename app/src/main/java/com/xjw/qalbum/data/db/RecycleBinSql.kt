@@ -5,10 +5,7 @@ import androidx.sqlite.db.SupportSQLiteQuery
 import com.xjw.qalbum.data.paging.gridQuery
 import com.xjw.qalbum.domain.model.SourceSort
 
-/**
- * 回收站页的查询。移入回收站的图按组（一次删除的同一张图的各版本）一格，由组里最大的文件代表；压缩前的原图每张一格。
- * 日期按移入回收站（压缩）的时间，大小按整组合计（原图备份的大小）。清单里的 id 都是图片 id。
- */
+/** 回收站页的查询。一次删除的同一张图的各版本为一组，由最大的文件代表；压缩前的原图每张一格。清单里的 id 是图片 id */
 object RecycleBinSql {
 
     private const val COLUMNS = """i.*, q.original_path AS q_origin, q.group_id AS q_group, q.reason AS q_reason,
@@ -18,14 +15,14 @@ object RecycleBinSql {
 
     // ---- 移入回收站的图 ----
 
-    /** 有序清单；[reasons] 为 null 时不按删除原因筛选。只有一个 max() 聚合时，SQLite 的裸列取自最大的那一行 */
+    /** [reasons] 为 null 时不筛选。只有一个 max() 时，SQLite 的其他列取自最大的那一行 */
     fun trashIndex(sort: SourceSort, reasons: List<String>?): SupportSQLiteQuery = gridQuery(
         """(SELECT id, image_id, quarantined_at, SUM(size) AS bytes, MAX(size) FROM quarantine WHERE state = 'ready'""" +
             reasons?.let { " AND reason IN (${it.joinToString(",") { "?" }})" }.orEmpty() + " GROUP BY group_id)",
         reasons.orEmpty(), sort, id = "image_id", time = "quarantined_at", bytes = "bytes", tie = "id",
     )
 
-    /** 一页的格子：[imageIds] 是各组的代表图 */
+    /** [imageIds] 是各组的代表图 */
     fun trashUnits(imageIds: List<Long>): SupportSQLiteQuery = query(
         """SELECT $COLUMNS, u.files AS q_files, u.bytes AS q_bytes FROM quarantine q
             JOIN images i ON i.id = q.image_id
@@ -35,7 +32,7 @@ object RecycleBinSql {
         emptyList(),
     )
 
-    /** 一组里的各个版本（看图时切换），大的在前 */
+    /** 一组里的各个版本，大的在前 */
     fun trashMembers(groupId: String): SupportSQLiteQuery = query(
         "SELECT $COLUMNS, 1 AS q_files, q.size AS q_bytes FROM quarantine q CROSS JOIN images i ON i.id = q.image_id " +
             "WHERE q.group_id = ? AND q.state = 'ready' ORDER BY q.size DESC, q.id",

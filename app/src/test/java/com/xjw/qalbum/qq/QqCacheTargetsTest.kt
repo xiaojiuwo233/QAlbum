@@ -7,10 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * QQ 缓存页：清空前的核对只放行 QQ 清理缓存登记的目录，数据库、配置、聊天图片与视频碰不到；
- * 特权进程返回的目录内容与状态能正确解析。
- */
+/** 只允许清空 QQ 自己会清理的目录 */
 class QqCacheTargetsTest {
 
     private val internal = "/data/user/0/com.tencent.mobileqq"

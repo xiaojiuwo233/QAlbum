@@ -20,11 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-/**
- * 「QQ 缓存」页：列出 QQ 清理缓存时会清空的目录（各自的文件数与大小，可展开看占用最大的几项、复制路径），
- * 勾选后清空。内部目录（cache/、code_cache/ 等）要 Root，只在 Root 模式下列出。
- * 清空跑在 App 级作用域，进度与结果由清理页根部显示。
- */
+/** 「QQ 缓存」页，清空在应用范围里执行，进度由清理页根部显示 */
 class QqCacheViewModel(
     private val cleaner: QqCacheCleaner,
     private val tasks: BackgroundTasks,
@@ -34,15 +30,15 @@ class QqCacheViewModel(
 
     data class Ui(
         val loading: Boolean = true,
-        /** 文件访问没就绪（没连 Root / Shizuku） */
+        /** 文件访问没就绪 */
         val unavailable: Boolean = false,
-        /** QQ 清理缓存时整个清空的三个目录（不管有没有） */
+        /** QQ 清理缓存时整个清空的三个目录 */
         val system: List<QqCacheCleaner.Entry> = emptyList(),
-        /** QQ 旧版清理登记的目录里，这台设备上有内容的（大的在前） */
+        /** QQ 旧版清理登记的目录里有内容的，大的在前 */
         val legacy: List<QqCacheCleaner.Entry> = emptyList(),
         val selected: Set<String> = emptySet(),
         val expanded: Set<String> = emptySet(),
-        /** 展开的目录里占用最大的几项（还在读为 null） */
+        /** 展开的目录里占用最大的几项，读取中为 null */
         val children: Map<String, List<QqCacheCleaner.Child>?> = emptyMap(),
     ) {
         val entries: List<QqCacheCleaner.Entry> get() = system + legacy
@@ -54,7 +50,7 @@ class QqCacheViewModel(
 
     val busy: StateFlow<Boolean> = CleanupOpState.busy.asStateFlow()
 
-    /** 用户动过勾选后，重新统计不再自动全选 */
+    /** 用户改过勾选后，重新统计不再自动全选 */
     private var touched = false
     private var loadJob: Job? = null
 
@@ -106,13 +102,11 @@ class QqCacheViewModel(
         _ui.update { it.copy(selected = if (path in it.selected) it.selected - path else it.selected + path) }
     }
 
-    /** 整组勾选 / 取消 */
     fun setGroup(paths: Collection<String>, checked: Boolean) {
         touched = true
         _ui.update { it.copy(selected = if (checked) it.selected + paths else it.selected - paths.toSet()) }
     }
 
-    /** 展开看占用最大的几项（再点收起） */
     fun toggleExpanded(path: String) {
         val open = path !in _ui.value.expanded
         _ui.update { it.copy(expanded = if (open) it.expanded + path else it.expanded - path) }
@@ -127,7 +121,6 @@ class QqCacheViewModel(
         }
     }
 
-    /** 清空选中的目录 */
     fun clear(paths: List<String>) {
         if (paths.isEmpty()) return
         val label = "清理 QQ 缓存"

@@ -4,7 +4,7 @@ import com.google.protobuf.CodedInputStream
 import com.google.protobuf.InvalidProtocolBufferException
 import com.google.protobuf.WireFormat
 
-/** QAlbum 的转发分类：跨群聊、私聊及账号使用同一个会话键，发送人仍按账号独立归类。 */
+/** 转发的聊天记录归为一个会话，不分群聊、私聊与账号；发送人仍按账号区分 */
 object QqForwardSource {
     const val CHAT_TYPE = 3
     const val KEY = "qalbum:qq:forwarded-records"
@@ -14,10 +14,7 @@ object QqForwardSource {
 internal data class QqForwardPicture(val identity: String, val picture: QqPictureElement)
 internal data class QqForwardPictures(val pictures: List<QqForwardPicture>, val incomplete: Boolean = false)
 
-/**
- * 40900 = 缓存子消息集合。只解析消息定位、图片段与更深一层的子记录，忽略正文和内层人物。
- * 所有子记录共享输入数组，以免多层嵌套反复复制大 BLOB；身份始终由外层消息的导入器提供。
- */
+/** 解析合并转发（40900）里各层的图片，忽略正文与内层人物，发送人由外层消息提供。子记录共用输入数组，不逐层复制 */
 internal object QqForwardPictureCodec {
     const val MAX_CACHE_BYTES = 8 * 1024 * 1024
     private const val MAX_DEPTH = 16
@@ -79,7 +76,7 @@ internal object QqForwardPictureCodec {
                         else -> if (!input.skipField(tag)) break
                     }
                 }
-                // 使用内层消息 ID 定位图片，永远不使用内层发送者构建来源。
+                // 内层消息 id 只用来区分图片
                 val path = ancestors + messageId.ifBlank { "node:$index" }
                 for (element in elements) {
                     if (pictures.size >= MAX_PICTURES) { incomplete = true; break }

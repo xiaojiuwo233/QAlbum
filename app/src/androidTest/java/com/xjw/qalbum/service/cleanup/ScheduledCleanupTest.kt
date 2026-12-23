@@ -17,7 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 定时清理：只跑设置里选的规则、用规则当前的参数，没有文件访问就跳过，结果记进设置 */
+/** 定时清理：只执行选中的规则，没有文件访问时跳过，并记下结果 */
 @RunWith(AndroidJUnit4::class)
 class ScheduledCleanupTest {
     @get:Rule val database = TestDatabase()
@@ -84,7 +84,6 @@ class ScheduledCleanupTest {
         assertTrue(settings.scheduledCleanupLast.first()!!.endsWith("没执行：文件访问未授权"))
     }
 
-    /** 一张新图的各版本路径：chatimg、chatraw、chatthumb、chatthumb _hd */
     private fun family(): List<String> = familyPaths(md5(++families))
 
     private suspend fun insert(path: String, sourceType: String, status: String, size: Long, age: Int): Long =

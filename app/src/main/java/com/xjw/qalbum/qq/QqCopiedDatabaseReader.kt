@@ -12,7 +12,7 @@ import net.zetetic.database.NoopTarget
 import net.zetetic.database.DatabaseErrorHandler
 import timber.log.Timber
 
-/** 构造器只接受内部快照类型，防止把 QQ 原库路径误传给 SQLCipher。 */
+/** 打开 QQ 数据库的私有副本。只接受 [QqDatabaseSnapshot]，不会误开 QQ 的原库 */
 internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqAccount) : AutoCloseable {
     private val opened = mutableMapOf<String, SQLiteDatabase>()
     private val snapshotDirectory = snapshot.directory.canonicalFile
@@ -47,10 +47,9 @@ internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqA
             }
         }
         val db = try {
-            // 默认错误处理器会删除损坏库。副本仍可能含可读记录，交给批次读取器处理，
-            // 所有副本统一在 snapshot.close() 清理；绝不触及 QQ 原库。
+            // 默认的错误处理会删除损坏的库；副本里仍可能有能读的记录，由读取器处理
             val errorHandler = DatabaseErrorHandler { _, error ->
-                // 异常消息可能带副本路径与 SQL：开了详细日志才记完整的
+                // 消息可能带路径与 SQL，开了详细日志才完整记录
                 if (AppLog.detailed) Timber.w(error, "QQ copied database read error: database=%s", name)
                 else Timber.w("QQ copied database read error: database=%s type=%s", name, error.javaClass.simpleName)
             }
@@ -79,7 +78,7 @@ internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqA
     companion object {
         @Synchronized private fun loadLibrary() {
             System.loadLibrary("sqlcipher")
-            // SQLCipher 默认会记录路径/SQL；来源读取不把账号或消息信息写入日志。
+            // SQLCipher 默认会记录路径与 SQL，关掉
             Logger.setTarget(NoopTarget())
         }
     }

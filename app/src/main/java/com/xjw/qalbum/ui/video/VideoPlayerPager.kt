@@ -95,11 +95,7 @@ import com.xjw.qalbum.ui.components.ViewerIconButton
 import com.xjw.qalbum.ui.components.ViewerTopBar
 import kotlinx.coroutines.delay
 
-/**
- * 全屏看视频：左右滑动切换，当前页自动播放（MediaPlayer 读特权进程传来的 fd，画面画在 TextureView 上），
- * 单击显隐浮层、双击暂停 / 继续；底部进度条可拖动。顶部「关闭 + 时间 + 详情」，底部「保存 / 删除」。
- * [videos] 是打开时的快照，删掉一个后调用方传入新列表即可。
- */
+/** 全屏播放视频：左右切换，当前页自动播放，单击切换浮层，双击暂停。[videos] 是打开时的快照，删除后传入新列表 */
 @Composable
 internal fun VideoPlayerPager(
     videos: List<VideoEntity>,
@@ -137,7 +133,7 @@ internal fun VideoPlayerPager(
                 val video = videos[page]
                 VideoPage(
                     video = video,
-                    // 停稳在这一页才开始播；拖动途中当前页照常播放
+                    // 停稳后才开始播放
                     active = page == pagerState.settledPage,
                     chromeVisible = chromeVisible,
                     poster = posterOf(video),
@@ -225,7 +221,7 @@ internal fun VideoPlayerPager(
     }
 }
 
-/** 一页视频：当前页创建播放器并自动播放，其余页只显示封面 */
+/** 当前页创建播放器，其余页只显示封面 */
 @Composable
 private fun VideoPage(
     video: VideoEntity,
@@ -237,7 +233,6 @@ private fun VideoPage(
 ) {
     val context = LocalContext.current
     val state = remember(video.id) { PlayerState(context, video) }
-    // 演示模式只显示封面（示意图），不播放
     val demo = LocalDemoMode.current
     if (active && !demo) {
         DisposableEffect(state) {
@@ -256,7 +251,7 @@ private fun VideoPage(
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_PAUSE -> state.pause()
-                    // 切回来时画面可能被系统丢掉了（只剩黑底）：暂停着就在原处重画一帧
+                    // 切回应用时画面可能已丢失，暂停时重画一帧
                     Lifecycle.Event.ON_RESUME -> state.redraw()
                     else -> Unit
                 }
@@ -287,7 +282,7 @@ private fun VideoPage(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            // 第一帧出来前先显示封面
+            // 第一帧出来前显示封面
             if (!active || !state.rendering) {
                 AsyncImage(model = poster, contentDescription = video.filename, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
@@ -330,7 +325,7 @@ private fun VideoPage(
     }
 }
 
-/** 进度条：已播放时长、可拖动的进度、总时长；放在底部操作栏之上 */
+/** 进度条 */
 @Composable
 private fun ProgressBar(state: PlayerState) {
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -365,7 +360,6 @@ private fun ProgressBar(state: PlayerState) {
     }
 }
 
-/** 详情：文件名、路径（可复制）、大小、时长、尺寸、修改时间、来源 */
 @Composable
 private fun VideoDetailsCard(video: VideoEntity) {
     val context = LocalContext.current
@@ -415,7 +409,7 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
-/** 复制路径（HyperOS 复制后系统不提示，这里总是提示一下） */
+/** 复制路径。部分系统复制后不提示，所以总是提示 */
 internal fun copyPath(context: Context, path: String) {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("路径", path))
     Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
@@ -423,10 +417,7 @@ internal fun copyPath(context: Context, path: String) {
 
 private fun formatClock(ms: Long): String = formatDuration(ms.coerceAtLeast(0)) ?: "0:00"
 
-/**
- * 一个视频的播放状态。MediaPlayer 在主线程创建（回调也回到主线程），数据源是只读 fd（setDataSource 返回后即可关闭）；
- * 画面在 TextureView 的 Surface 准备好时接上。播放时申请音频焦点，被别的应用抢走时暂停。
- */
+/** 一个视频的播放状态。MediaPlayer 在主线程创建，数据源是只读描述符；播放时申请音频焦点，被抢走时暂停 */
 @Stable
 private class PlayerState(private val context: Context, video: VideoEntity) {
     private var player: MediaPlayer? = null
@@ -545,7 +536,6 @@ private class PlayerState(private val context: Context, video: VideoEntity) {
         completed = false
     }
 
-    /** 暂停时在当前位置重新解一帧 */
     fun redraw() {
         val mp = player ?: return
         if (prepared && !playing) mp.seekTo(position, MediaPlayer.SEEK_CLOSEST)

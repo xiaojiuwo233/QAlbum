@@ -30,11 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * 图片家族（同一张图的原图 / 预览图 / 缩略图）：触发器维护代表图、版本数与合计大小；
- * 合并显示时的时间线计数、按整组合计的排序与分组、点标题全选的范围、删除确认用的家族大小；
- * 带后缀的别名并进家族并保留聊天来源。
- */
+/** 图片家族：触发器维护代表图、版本数与合计大小，以及合并显示时的计数、排序与分组 */
 @RunWith(AndroidJUnit4::class)
 class PictureFamilyTest {
     @get:Rule val database = TestDatabase()
@@ -111,7 +107,7 @@ class PictureFamilyTest {
         assertEquals(listOf(rawId, otherId), db.gridIds(QqScopeSql.index(all, QqContent.IMAGES, SourceSort.SIZE_DESC, stacked = true)))
     }
 
-    /** 图库翻页：各种排序、合并与否，一页页取下来的顺序和总数都与一次查出来的一样，同一时刻、同样大小的图不重不漏 */
+    /** 各种排序翻页取到的顺序与总数，都与一次查出来的一样 */
     @Test
     fun galleryPagesFollowTheSort() = runBlocking {
         val rows = (1..9).flatMap { n ->
@@ -162,7 +158,7 @@ class PictureFamilyTest {
         val forwarded = sources.facetId(0, "forwarded")!!
         assertEquals(listOf(jpgId), db.gridIds(QqScopeSql.index(QqScopeIds(group, sender), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = true)))
         assertEquals(listOf(jpgId), db.gridIds(QqScopeSql.index(QqScopeIds(conversationId = forwarded), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = true)))
-        // 别名所在的家族出现在两个会话里：删除规划据此判断「共用」
+        // 别名所在的家族出现在两个会话里
         val range = sources.familyContextRange(listOf(QqCachePaths.familyKey(raw)!!)).single()
         assertNotEquals(range.low, range.high)
         assertEquals(setOf("Alice", "Forwarder"), sources.observeImageOrigins(jpgId).first().map { it.senderName }.toSet())
@@ -188,7 +184,7 @@ class PictureFamilyTest {
         assertEquals(summary, sources.observeSummary().first())
     }
 
-    /** 同一张图在群里和转发记录里各出现一次，返回它的各版本路径 */
+    /** 同一张图在群里与转发记录里各出现一次，返回各版本路径 */
     private suspend fun seedSources(): List<String> {
         val md5 = "dddddddddddddddddddddddddddddddd"
         db.addOrigins(

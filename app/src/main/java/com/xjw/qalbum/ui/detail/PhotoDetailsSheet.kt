@@ -58,10 +58,7 @@ import com.xjw.qalbum.ui.components.SegmentedDefaults
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 
-/**
- * 图片详情卡：标题（时间 + 文件名）+ 文件信息 + QQ 来源。
- * 图库详情页与各处预览共用，保证「查看详情」完全一致；[header] 显示在文件信息之前（如回收站里的删除信息）。
- */
+/** 图片详情，各处共用；[header] 显示在最前面 */
 @Composable
 internal fun PhotoDetailsSheet(
     image: ImageEntity,
@@ -69,7 +66,6 @@ internal fun PhotoDetailsSheet(
     header: (@Composable () -> Unit)? = null,
 ) {
     val sources = koinInject<QqSourceDao>()
-    // 演示模式下来源里的群、人换成虚构的
     val demoMode = koinInject<DemoMode>()
     val sourceFlow = remember(image.id, sources, demoMode) { demoMode.origins(sources.observeImageOrigins(image.id)) }
     val origins by sourceFlow.collectAsState(initial = emptyList())
@@ -127,12 +123,11 @@ internal fun PhotoDetailsSheet(
                 item(key = "meta") { MetadataBlock(image, demo) }
                 if (image.optimized == OriginalCompressor.COMPRESSED) {
                     item(key = "compress-header") { SectionHeader("原图压缩") }
-                    // 在回收站里的图还原不了原图（压缩后的文件不在原位置）
+                    // 在回收站里的不能还原
                     item(key = "compress") {
                         CompressionBlock(record, onRestore = { compression.restoreOriginal(image.id) }, canRestore = image.status != "quarantined")
                     }
                 }
-                // 没开高级功能、或 Shizuku 模式下没读过来源时不显示这一节
                 if (chatAvailable) {
                     item(key = "source-header") { SectionHeader("QQ 来源") }
                     if (origins.isEmpty()) {
@@ -171,7 +166,6 @@ private fun MetadataBlock(image: ImageEntity, demo: Boolean) {
     }
 }
 
-/** 压缩记录：质量、压缩前后的大小与尺寸、压缩时间、原图备份（可以还原） */
 @Composable
 private fun CompressionBlock(record: OriginalBackupEntity?, onRestore: () -> Unit, canRestore: Boolean = true) {
     SegmentedCard(SegmentPosition.Single, verticalArrangement = Arrangement.spacedBy(2.dp)) {

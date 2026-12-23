@@ -40,9 +40,7 @@ import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.sourceLabel
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 
-/**
- * 底部版本条：同一张图的原图 / 预览图 / 缩略图（类似相册的图集），点选切换显示，标出各自大小与合计。
- */
+/** 底部的版本条：切换同一张图的其他版本，并标出大小 */
 @Composable
 internal fun VariantStrip(
     variants: List<ImageEntity>,
@@ -114,7 +112,6 @@ private fun VariantThumb(image: ImageEntity, model: Any, selected: Boolean, onCl
     }
 }
 
-/** 版本名称：原图 / 预览图 / 缩略图 / 高清缩略图 */
 internal fun variantLabel(image: ImageEntity): String = when (image.sourceType) {
     "chatraw" -> "原图"
     "chatimg" -> "预览图"

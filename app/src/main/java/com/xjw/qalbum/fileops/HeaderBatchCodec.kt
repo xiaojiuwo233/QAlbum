@@ -3,11 +3,8 @@ package com.xjw.qalbum.fileops
 import java.io.ByteArrayOutputStream
 
 /**
- * [IFileOps.readHeaders] 的批量结果编解码。
- *
- * AIDL 不支持 `List<byte[]>`，这里把 N 个「可空字节数组」打包进一个 byte[]：
- * 每项 = 4 字节大端长度（-1 表示该文件不可读）+ 实际负载字节。
- * 服务端 [pack]，客户端 [unpack]，两端共用本对象保证格式一致。
+ * [IFileOps.readHeaders] 的结果格式：每项是 4 字节大端长度（-1 为读不了）加内容。AIDL 不支持 `List<byte[]>`，
+ * 所以打包成一个数组
  */
 object HeaderBatchCodec {
 
@@ -24,10 +21,7 @@ object HeaderBatchCodec {
         return out.toByteArray()
     }
 
-    /**
-     * @param count 期望的条目数（即请求的 paths 数量）
-     * @throws IllegalArgumentException 数据截断或长度非法时
-     */
+    /** [count] 是请求的文件数；内容不完整时抛 IllegalArgumentException */
     fun unpack(blob: ByteArray, count: Int): List<ByteArray?> {
         val result = ArrayList<ByteArray?>(count)
         var pos = 0

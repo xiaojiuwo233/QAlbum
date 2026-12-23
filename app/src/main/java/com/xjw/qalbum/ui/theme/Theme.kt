@@ -16,17 +16,10 @@ import androidx.core.view.WindowCompat
 import com.xjw.qalbum.domain.model.ThemeMode
 import com.xjw.qalbum.domain.model.ThemeSettings
 
-/** 系统支持跟随壁纸配色（Android 12+） */
+/** Android 12 起支持跟随壁纸配色 */
 val supportsWallpaperColors: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-/**
- * QAlbum 主题入口（Material 3 Expressive）。
- *
- * - [MaterialExpressiveTheme] + [MotionScheme.expressive]：组件与转场统一使用带回弹的 spring 规格；
- * - 标准字阶与形状阶梯（见 [AppTypography] / [AppShapes]）；
- * - 配色见「设置 → 外观」：深浅色跟随系统或固定，Android 12+ 默认跟随壁纸，也可以自选主题色和配色风格（[seedColorScheme]），
- *   深色模式可用纯黑背景。
- */
+/** 应用主题（Material 3 Expressive），配色见「设置 → 外观」 */
 @Composable
 fun QAlbumTheme(
     settings: ThemeSettings = ThemeSettings(),
@@ -46,7 +39,7 @@ fun QAlbumTheme(
     }
     val colorScheme = if (darkTheme && settings.pureBlack) base.withPureBlack() else base
 
-    // 系统栏透明由 Activity.enableEdgeToEdge() 处理，这里只同步图标明暗
+    // 同步系统栏图标的明暗
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

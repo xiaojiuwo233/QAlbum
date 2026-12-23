@@ -36,7 +36,7 @@ import com.xjw.qalbum.ui.components.SegmentedSwitchItem
 import com.xjw.qalbum.ui.components.ShapeIcon
 import org.koin.androidx.compose.koinViewModel
 
-/** 图库：合并版本、快速滚动、归档是否显示、打开图片的过渡动画、保存到相册的目录 */
+/** 图库 */
 @Composable
 fun GallerySettingsScreen(
     onBack: () -> Unit,

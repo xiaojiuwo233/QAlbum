@@ -12,10 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
-/**
- * 小写十六进制，与逐字节 `"%02x".format` 的结果相同。读取来源时每张图要算几个键和 MD5：逐字节格式化
- * 一个键就要几十微秒（每个字节建一个格式化器），几百万张图时占掉读取的一大半时间。
- */
+/** 小写十六进制；每张图要算几次，不能用逐字节格式化 */
 internal fun ByteArray.toHex(): String {
     val chars = CharArray(size * 2)
     for (index in indices) {
@@ -65,11 +62,7 @@ data class QqCipherHeader(val random: String, val hmac: String, val kdf: String)
     }
 }
 
-/**
- * 消息里的一张图：[picType] 为消息记录的图片类型（1000 JPG、1001 PNG、2000 GIF 等，0 = 没有），
- * [picSubType] 为子类型（0 普通图片，1–5、7–15 为 QQ 按表情显示的各类；没有这个字段为 -1），
- * [original] 为以「原图」发送。
- */
+/** 消息里的一张图；[picType]、[picSubType] 的含义见 QqOriginEntity，[original] 为以「原图」发送 */
 data class QqPictureElement(
     val elementId: String,
     val md5s: Set<String>,
@@ -80,27 +73,24 @@ data class QqPictureElement(
 )
 internal data class QqDecodedElements(val pictures: List<QqPictureElement>, val hasForward: Boolean)
 
-/** 只读取图片消息段和转发类型标记；正文、链接、文件、视频均不进入来源索引。 */
+/** 解析消息里的图片段与转发标记，不处理正文、链接、文件与视频 */
 object QqPictureCodec {
     const val MAX_MESSAGE_BYTES = 1024 * 1024
 
-    /** PicElement 的图片类型与「原图」标记（9.2.50 字段描述与公开解码资料一致） */
+    /** 图片类型与「原图」标记 */
     const val PIC_TYPE_FIELD = 45416
     const val ORIGINAL_FIELD = 45418
 
-    /**
-     * 图片子类型（表情等）。真机日志（5 万个图片段）里 45003 的取值只有 0 / 1 / 2 / 7 / 11 / 13，正好落在 QQ
-     * 判断表情的集合（1–5、7–15）里，且与摘要「[动画表情]」高度重合；同一段里可能出现不止一次，取非 0 的值。
-     */
+    /** 图片子类型，同一段里可能出现多次，取非 0 的值 */
     const val PIC_SUB_TYPE_FIELD = 45003
 
-    /** 图片摘要：表情为「[动画表情]」（普通图片为空），没有子类型时也据此认作表情 */
+    /** 图片摘要，表情为「[动画表情]」 */
     const val SUMMARY_FIELD = 45815
     private val STICKER_SUMMARY = "[动画表情]".toByteArray()
 
     private const val FORWARD_APP = "com.tencent.multimsg"
 
-    /** 解析规则的版本：子类型等新读出的字段要重新完整读取一次，旧来源才补得上 */
+    /** 解析规则的版本，加一后会重新完整读取一次 */
     const val PARSE_VERSION = 2
 
     internal fun decodeElements(blob: ByteArray): QqDecodedElements {
@@ -111,7 +101,7 @@ object QqPictureCodec {
         while (!input.isAtEnd) {
             val tag = input.readTag()
             if (tag == 0) break
-            // 9.2.66 实测是重复 40800 消息段；旧版资料中也有 48000，均直接包含 MsgElement。
+            // 旧版为 48000
             val field = WireFormat.getTagFieldNumber(tag)
             if ((field == 40800 || field == 48000) && WireFormat.getTagWireType(tag) == 2) {
                 val element = decodeElementInfo(input.readByteArray())
@@ -158,7 +148,7 @@ object QqPictureCodec {
                 }
                 field == 45403 && WireFormat.getTagWireType(tag) == 2 -> paths += input.readStringRequireUtf8()
                 field == 47901 && WireFormat.getTagWireType(tag) == 2 -> {
-                    // 新式合并转发可使用 Ark 卡片；只匹配 app 标识，忽略卡片中的展示正文。
+                    // 新式合并转发用卡片表示，只看应用标识
                     val metadata = input.readByteArray().toString(Charsets.UTF_8)
                     forwardApp = FORWARD_APP in metadata && try {
                         val app = (Json.parseToJsonElement(metadata) as? JsonObject)?.get("app") as? JsonPrimitive
@@ -168,7 +158,7 @@ object QqPictureCodec {
                 else -> if (!input.skipField(tag)) break
             }
         }
-        // 子类型没标表情、摘要却是「[动画表情]」的，也按表情算
+        // 没有子类型、摘要是「[动画表情]」的也算表情
         if (stickerSummary && picSubType <= 0) picSubType = 1
         val picture = if (type == 2 && md5s.isNotEmpty()) QqPictureElement(id, md5s, paths, picType, picSubType, original) else null
         return ElementInfo(type == 16 || (type == 10 && forwardApp), picture)
@@ -193,14 +183,10 @@ object QqCachePaths {
 
     private val folders = listOf("chatimg", "chatraw", "chatthumb")
 
-    /**
-     * QQ 发图时按原文件名的后缀另存的版本：发送本地图片（包括把别人的图另存后转发）时 QQ 把原文件名交给内核
-     * （MsgUtil 的 createPicElement 把 sourcePath 的文件名传进 RichMediaFilePathInfo），缓存名后面跟上原后缀，
-     * 如 `Cache_xxx.png`、`Cache_xxx.gif`。与不带后缀的同名文件是同一张图（同一个 MD5），按别名处理。
-     */
+    /** 发送本地图片时 QQ 会保留原文件的后缀，如 `Cache_xxx.png`，与不带后缀的是同一张图 */
     val ALIAS_EXTENSIONS = listOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")
 
-    /** 去掉别名后缀后的结束位置：文件名以 [ALIAS_EXTENSIONS] 之一结尾时是点的位置，否则是 [path] 的长度 */
+    /** 去掉别名后缀后的结束位置，没有时为 [path] 的长度 */
     fun aliasStemEnd(path: String): Int {
         val dot = path.lastIndexOf('.')
         if (dot <= path.lastIndexOf('/') + 1) return path.length
@@ -209,7 +195,6 @@ object QqCachePaths {
         return if (ALIAS_EXTENSIONS.any { it.length == length && path.regionMatches(dot + 1, it, 0, length, ignoreCase = true) }) dot else path.length
     }
 
-    /** 去掉别名后缀（没有时原样返回） */
     fun stripAlias(path: String): String = path.substring(0, aliasStemEnd(path))
 
     private fun crc(text: String): Long {
@@ -218,10 +203,7 @@ object QqCachePaths {
         return value
     }
 
-    /**
-     * 同一张图在各目录的文件名 CRC 只差一个与 MD5 无关的常量：CRC 对等长后缀（":" + 32 位 MD5）是线性的，
-     * CRC(A:md5) xor CRC(B:md5) = CRC(A:0…0) xor CRC(B:0…0)。以 chatimg 为基准记下各目录的差值。
-     */
+    /** 同一张图在各目录的文件名 CRC 只差一个常量：CRC 对等长的后缀是线性的。以 chatimg 为基准 */
     private val delta: Map<String, Long> = "0".repeat(32).let { zeros ->
         folders.associateWith { crc("chatimg:$zeros") xor crc("$it:$zeros") }
     }
@@ -238,11 +220,9 @@ object QqCachePaths {
     }
 
     /**
-     * 图片家族键：同一张 QQ 图片的 chatimg / chatraw / chatthumb（含 `_hd`、`.jpg` 等别名后缀）以及 Temp 转码缩略图共用一个键
-     * （即这张图在 chatimg 下的文件名 CRC），只凭路径算出，不需要读聊天数据库。
-     * 不是 `folder:MD5` 命名的文件（旧缓存迁移、导入消息等）返回 null，按独立图片处理。
-     *
-     * 回填时要对几十万条路径逐个计算，这里直接按下标解析，不切分路径、不走正则。
+     * 家族键：同一张 QQ 图片的原图、预览图、缩略图（含后缀别名与 Temp 转码图）相同，由路径算出，
+     * 等于它在 chatimg 下的文件名 CRC。
+     * 不是按 MD5 命名的文件为 null。会对几十万条路径调用，所以直接按下标解析
      */
     fun familyKey(path: String): Long? {
         val nameAt = path.lastIndexOf('/') + 1
@@ -267,12 +247,12 @@ object QqCachePaths {
         val hd = stemEnd >= 3 && path.regionMatches(stemEnd - 3, "_hd", 0, 3)
         if (hd && !thumb) return null
         val end = if (hd) stemEnd - 3 else stemEnd
-        // 分桶目录是缓存名（不含 _hd 与后缀）的末 3 位
+        // 目录名是缓存名的末 3 位
         if (bucketLength != 3 || !path.regionMatches(bucketAt, path, end - 3, 3)) return null
         val negative = path.getOrNull(nameAt + 6) == '-'
         val digitsAt = nameAt + if (negative) 7 else 6
         val digits = end - digitsAt
-        // 只认 QQ 自己会写出的规范十六进制（Long.toString(crc, 16)：小写、无前导零、无 -0）
+        // 只认 QQ 写出的十六进制：小写，没有前导零
         if (digits !in 1..16 || path[digitsAt] == '0' && (digits > 1 || negative)) return null
         var magnitude = 0L
         for (index in digitsAt until end) {
@@ -284,7 +264,7 @@ object QqCachePaths {
             }
             magnitude = (magnitude shl 4) or digit.toLong()
         }
-        // 16 位时不能越界：正数最大 7fff…，负数最小 -8000…
+        // 16 位时可能越界
         val value = when {
             !negative -> magnitude.takeIf { it >= 0 } ?: return null
             magnitude >= 0 || magnitude == Long.MIN_VALUE -> -magnitude
@@ -293,10 +273,7 @@ object QqCachePaths {
         return value xor shift
     }
 
-    /**
-     * 与 [path] 同一家族的全部候选缓存路径（同一根目录下，不保证存在；Temp 转码缩略图不在其列）。每个版本另带
-     * [extensions] 里的别名后缀：默认只带 `.jpg`（读格子小图时逐个尝试，候选越少越快），清理时传 [ALIAS_EXTENSIONS]。
-     */
+    /** 与 [path] 同一家族的全部可能路径，不保证存在；每个版本另带 [extensions] 里的后缀 */
     fun familyPaths(path: String, extensions: List<String> = listOf("jpg")): List<String> {
         val key = familyKey(path) ?: return emptyList()
         val parts = path.split('/')
@@ -310,17 +287,14 @@ object QqCachePaths {
         }
     }
 
-    /** [md5] 这张图的家族键：它在 chatimg 下的文件名 CRC（与那个文件的 [familyKey] 相同）；不是 32 位十六进制时为 null */
+    /** [md5] 的家族键，不是 32 位十六进制时为 null */
     fun md5Family(md5: String): Long? =
         if (md5.length == 32 && md5.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) crc("chatimg:" + md5.uppercase(Locale.ROOT)) else null
 
-    /** 这张图各 MD5 的家族键（去重，按 MD5 的顺序） */
+    /** 这张图各 MD5 的家族键，去重 */
     fun families(picture: QqPictureElement): List<Long> = picture.md5s.mapNotNull(::md5Family).distinct()
 
-    /**
-     * 家族 [family] 在三个缓存目录里的（分桶目录, 文件名前缀）：同一家族的文件都在这三个目录里，文件名以前缀开头
-     * （chatthumb 的前缀也是 `_hd` 的前缀，别名再跟后缀）。以前缀开头的不一定同一家族，用 [familyKey] 核对。
-     */
+    /** 家族 [family] 在三个目录里的目录与文件名前缀；以前缀开头的未必同一家族，要用 [familyKey] 核对 */
     fun familyStems(root: String, family: Long): List<Pair<String, String>> {
         val base = root.trimEnd('/')
         return folders.map { folder ->
@@ -329,10 +303,7 @@ object QqCachePaths {
         }
     }
 
-    /**
-     * 消息里记的本地路径中，推不出 [families] 里家族键的（规范命名的缓存都按家族键关联，这些另外记下）。
-     * 只关联已经配置的图片目录，不把任意聊天附件路径作为图片读取入口。
-     */
+    /** 消息里推不出 [families] 的本地路径，只要图片目录里的 */
     fun extraPaths(root: String, picture: QqPictureElement, families: Collection<Long>): List<String> {
         val base = root.trimEnd('/')
         return picture.paths.filter { path ->

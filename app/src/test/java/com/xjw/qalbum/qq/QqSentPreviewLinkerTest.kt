@@ -4,7 +4,7 @@ import com.xjw.qalbum.data.db.dao.QqPreviewCandidate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 自己发的图的预览配原图：时间紧挨着、宽高比一致的优先，一次发几张时各配各的 */
+/** 给自己发的图的预览配原图 */
 class QqSentPreviewLinkerTest {
 
     private fun candidate(preview: Long, previewTime: Long, raw: String, rawTime: Long, shape: Pair<Int, Int> = 4 to 3, rawShape: Pair<Int, Int> = 4 to 3) =
@@ -47,7 +47,7 @@ class QqSentPreviewLinkerTest {
 
     @Test
     fun `一对一配剩的预览也归到最近的原图`() {
-        // 同一次发送只写了一张原图却有两份预览：一对一只配上一份，另一份也归到这张原图
+        // 两份预览对应同一张原图
         val raws = QqSentPreviewLinker.rawsOf(
             listOf(
                 candidate(1, 1_200, "raw", 1_000),

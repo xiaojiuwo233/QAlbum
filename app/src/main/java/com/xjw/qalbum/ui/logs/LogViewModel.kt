@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 日志查看页状态。 */
 data class LogUiState(
     val entries: List<LogEntry> = emptyList(),
     val totalCount: Int = 0,
@@ -30,10 +29,10 @@ data class LogUiState(
 
 class LogViewModel(private val settings: SettingsRepository, private val appScope: CoroutineScope) : ViewModel() {
 
-    /** 详细日志：开着时日志里原样记录 uid、QQ 数据库路径等（见 AppLog.detailed） */
+    /** 开启后原样记录 uid 与 QQ 数据库路径等 */
     val detailed: StateFlow<Boolean> = settings.detailedLog.stateIn(viewModelScope, SharingStarted.Eagerly, AppLog.detailed)
 
-    /** 落盘走 App 级作用域：改完立刻返回也不会丢 */
+    /** 在应用范围里保存，返回后也不会丢 */
     fun setDetailed(enabled: Boolean) {
         appScope.launch { settings.setDetailedLog(enabled) }
     }
@@ -42,7 +41,7 @@ class LogViewModel(private val settings: SettingsRepository, private val appScop
     private val query = MutableStateFlow("")
 
     val uiState: StateFlow<LogUiState> = combine(
-        // 写入计数节流到 4Hz，避免高频日志把 UI 刷爆；onStart 立刻出一帧
+        // 限制刷新频率，并立即显示一次
         AppLog.version.sample(SAMPLE_MS).onStart { emit(AppLog.version.value) },
         minLevel,
         query,
@@ -65,7 +64,7 @@ class LogViewModel(private val settings: SettingsRepository, private val appScop
     fun setMinLevel(level: LogLevel) { minLevel.value = level }
     fun setQuery(text: String) { query.value = text }
 
-    /** 导出全部日志为可分享文件，回调拿到 content Uri（null = 失败）。 */
+    /** 导出成可分享的文件，失败时为 null */
     fun export(onResult: (Uri?) -> Unit) {
         viewModelScope.launch {
             val uri = withContext(Dispatchers.IO) { AppLog.exportShareUri() }
@@ -73,7 +72,7 @@ class LogViewModel(private val settings: SettingsRepository, private val appScop
         }
     }
 
-    /** 存到「下载/QAlbum」，回调拿到文件名（null = 失败） */
+    /** 存到「下载/QAlbum」，返回文件名，失败时为 null */
     fun saveToDownloads(onResult: (String?) -> Unit) {
         viewModelScope.launch {
             val name = withContext(Dispatchers.IO) { AppLog.exportToDownloads() }

@@ -25,13 +25,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** 补读宽高（读文件头在本进程内执行） */
+/** 补读宽高 */
 @RunWith(AndroidJUnit4::class)
 class ImageSizeBackfillTest {
     @get:Rule val database = TestDatabase()
     private val db get() = database.db
     private val root = File(appContext.getExternalFilesDir(null), "size-backfill-test")
-    /** 补读跑在这里，等它的子协程结束就是跑完了 */
+    /** 等它的子协程结束就是执行完了 */
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var files = 0
 
@@ -85,6 +85,5 @@ class ImageSizeBackfillTest {
     private suspend fun insert(file: File, width: Int, height: Int, sourceType: String = "chatraw"): Long =
         db.imageDao().insert(imageRow(file.path, sourceType, file.length(), 1_700_000_000_000L, width = width, height = height))
 
-    /** 在本进程里解析文件头 */
     private object InProcessSizes : ScanTransport by AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
 }

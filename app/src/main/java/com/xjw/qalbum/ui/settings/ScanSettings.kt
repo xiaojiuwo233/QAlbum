@@ -45,7 +45,7 @@ import com.xjw.qalbum.ui.dashboard.statusText
 import com.xjw.qalbum.ui.dashboard.toProgressFraction
 import org.koin.androidx.compose.koinViewModel
 
-/** 扫描：QQ 图片目录（点开修改）、增量 / 全量扫描（扫描中显示进度）、深度校验 */
+/** 扫描 */
 @Composable
 fun ScanSettingsScreen(
     onBack: () -> Unit,
@@ -148,7 +148,7 @@ fun ScanSettingsScreen(
     }
 }
 
-/** 修改图片目录（扫描页与首次引导共用） */
+/** 修改图片目录，扫描页与首次引导共用 */
 @Composable
 internal fun PathDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit, onReset: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(current) }

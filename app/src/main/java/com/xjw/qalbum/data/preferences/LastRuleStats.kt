@@ -3,7 +3,7 @@ package com.xjw.qalbum.data.preferences
 import android.content.Context
 import com.xjw.qalbum.data.db.dao.RuleStats
 
-/** 各清理规则上次算出的张数与大小：重开应用后先显示这个，新的算好再换掉 */
+/** 各清理规则上次算出的张数与大小，重开应用后先显示 */
 class LastRuleStats(context: Context) {
     private val saved = context.getSharedPreferences("rule_stats", Context.MODE_PRIVATE)
 

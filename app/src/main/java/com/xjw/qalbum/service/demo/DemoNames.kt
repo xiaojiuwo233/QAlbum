@@ -6,10 +6,7 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QqAutoArchiveEntity
 import com.xjw.qalbum.data.db.entity.VideoEntity
 
-/**
- * 演示模式用的虚构名称与路径：真名第一次出现时按顺序分一个没用过的假名（不重名），之后同一个群 / 人在列表、浏览页、
- * 图片详情里都是这个假名（进程内）；转发的聊天记录（chatType 3）不换。
- */
+/** 演示模式的虚构名称：真名第一次出现时分一个假名，之后各处都用它 */
 object DemoNames {
     private val GROUPS = listOf(
         "周末徒步小队", "摄影交流群", "相亲相爱一家人", "大学同学群", "读书会", "猫咪日常", "美食分享", "骑行俱乐部",
@@ -27,16 +24,15 @@ object DemoNames {
         "小陈", "阿哲", "Yuki", "朵朵", "小吴", "阿峰", "Ben", "果果", "小徐", "阿伟",
     )
 
-    /** 已分配的假名：「g:真名」「p:真名」 → 假名；[next] 每类下一个要分的序号 */
+    /** 键为「g:真名」或「p:真名」；[next] 是每类下一个序号 */
     private val assigned = HashMap<String, String>()
     private val next = HashMap<String, Int>()
 
-    /** 转发记录分类的账号名（不是真账号） */
     private const val ALL_ACCOUNTS = "全部账号"
 
     private const val QQ_PICTURES = "/storage/emulated/0/Android/data/com.tencent.mobileqq/Tencent/MobileQQ/chatpic"
 
-    /** 用完一轮后加序号（「小林 2」） */
+    /** 用完一轮后加序号 */
     @Synchronized
     private fun pick(pool: List<String>, real: String, kind: String): String = assigned.getOrPut("$kind:$real") {
         val index = next.getOrDefault(kind, 0)
@@ -51,14 +47,14 @@ object DemoNames {
     fun account(real: String): String = if (real.isBlank() || real == ALL_ACCOUNTS) real else "演示账号"
 
     fun facet(facet: QqSourceFacet): QqSourceFacet = when {
-        // 「全部来源图片」是合成的（id 0）
+        // 「全部来源图片」是合成的
         facet.id == 0L -> facet
         facet.chatType == 3 -> facet.copy(accountName = account(facet.accountName))
         facet.chatType == 2 -> facet.copy(name = group(facet.name), alias = "", accountName = account(facet.accountName))
         else -> facet.copy(name = person(facet.name), alias = "", accountName = account(facet.accountName))
     }
 
-    /** 来源首页的列表：换名后按假名搜索（[query]）、按名称排序时按假名排（转发记录照旧在前） */
+    /** 来源列表换名后按假名搜索与排序 */
     fun facetList(list: List<QqSourceFacet>, query: String, byName: Boolean): List<QqSourceFacet> {
         val mapped = list.map(::facet).filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
         return if (byName) mapped.sortedWith(compareBy({ it.chatType != 3 }, { it.name })) else mapped
@@ -75,7 +71,7 @@ object DemoNames {
         accountName = account(origin.accountName),
     )
 
-    /** 自动归档名单里的名称（「会话 · 成员」或「发送人 · 会话」） */
+    /** 自动归档名单里的名称 */
     fun autoArchiveLabel(entry: QqAutoArchiveEntity): String {
         val parts = entry.label.split(" · ")
         val conversationFirst = entry.conversationKey.isNotEmpty()
@@ -84,7 +80,7 @@ object DemoNames {
         }.joinToString(" · ")
     }
 
-    /** 详情里的文件名：QQ 缓存的命名（Cache_ + 十六进制），按图片 id 生成；保留「_hd」和扩展名 */
+    /** 按 QQ 缓存的命名生成文件名，保留「_hd」与扩展名 */
     fun filename(image: ImageEntity): String {
         val real = image.filename
         val hd = if (real.substringBefore('.').endsWith("_hd")) "_hd" else ""
@@ -92,7 +88,7 @@ object DemoNames {
         return cacheName(image.id) + hd + extension
     }
 
-    /** 详情里的路径：QQ 图片缓存的目录结构（chatimg / chatraw / chatthumb / temp），文件名见 [filename] */
+    /** 按 QQ 图片缓存的目录结构生成路径 */
     fun path(image: ImageEntity): String {
         val folder = image.sourceType.takeIf { it in FOLDERS } ?: "chatimg"
         return "$QQ_PICTURES/$folder/${cacheName(image.id).takeLast(3)}/${filename(image)}"

@@ -8,16 +8,15 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /**
- * 清除本应用的来源索引。一次级联删除全部账号会在一个事务里收集几千万行、占住写锁十几分钟，最后内存不足让整个进程崩溃；
- * 这里先清子表再清父表，每批单独提交，并在 [BulkDeletes] 的设置下删（不写零、提交时不搬页），删完再分步把空间还给系统。
- * 中途停下（或进程被杀）也不要紧：统计已经标脏、完整读取的时间已经作废，再清一次接着删，或者下次从头读。
+ * 清除来源索引。先清子表再清父表，分批提交：一次级联删除几千万行会长时间占住写锁，并耗尽内存。
+ * 中途停下后可以再清一次接着删
  */
 internal class QqSourceIndexClearer(private val db: AppDatabase) {
     suspend fun clear(onProgress: (String, Long, Long) -> Unit) = BulkDeletes.run(db) { sql ->
         db.withTransaction {
             sql.execSQL(QqSourceStatsSql.ENSURE_CACHE_ROW)
             sql.execSQL(QqSourceStatsSql.MARK_DIRTY)
-            // 关联删到一半时，「聊天记录已删除」规则会把所有图都算进去
+            // 关联只删了一半时，「聊天记录已删除」会把所有图都算进去
             sql.execSQL("UPDATE qq_source_cache SET complete_read_at = 0 WHERE id = 1")
         }
         var total = TABLES.sumOf { (table, _) ->
@@ -33,7 +32,7 @@ internal class QqSourceIndexClearer(private val db: AppDatabase) {
                 }
                 if (removed == 0) break
                 done += removed
-                // 扫描仍可入库，在来源删完之前可能补上少量关联。
+                // 期间扫描入库可能补上少量关联
                 total = maxOf(total, done)
                 onProgress(label, done, total)
             }
@@ -43,11 +42,11 @@ internal class QqSourceIndexClearer(private val db: AppDatabase) {
     }
 
     private companion object {
-        // 每批占用的内存随批大小涨（一万行约几十 MB），批太小又慢
+        // 批太大占内存，太小又慢
         const val BATCH_SIZE = 10_000
 
         val TABLES = listOf(
-            // 中途退出后下次应从头读取，不能沿用已经删除的来源对应的水位。
+            // 中途退出后要从头读取
             "qq_read_marks" to "清除读取进度",
             "qq_image_contexts" to "清除来源统计",
             "qq_source_members" to "清除来源统计",

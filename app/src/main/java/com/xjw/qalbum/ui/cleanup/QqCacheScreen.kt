@@ -76,10 +76,7 @@ import com.xjw.qalbum.ui.video.copyPath
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
 
-/**
- * QQ 缓存：QQ「清理缓存」会清空的目录，各自的文件数与大小；点开看占用最大的几项、复制路径，勾选后清空
- * （删掉目录里的内容、保留目录本身，与 QQ 一样）。内部目录只在 Root 模式下列出。
- */
+/** QQ 缓存：列出 QQ 自己会清理的目录，勾选后清空内容并保留目录。内部目录只在 Root 方式下列出 */
 @Composable
 fun QqCacheScreen(
     contentPadding: PaddingValues,
@@ -200,7 +197,6 @@ fun QqCacheScreen(
     }
 }
 
-/** 顶部概览：能清的总量、已选多少 */
 @Composable
 private fun SummaryCard(total: Long, chosenBytes: Long, chosenFiles: Long, loading: Boolean) {
     Card(
@@ -227,7 +223,7 @@ private fun SummaryCard(total: Long, chosenBytes: Long, chosenFiles: Long, loadi
     }
 }
 
-/** 一个目录：勾选、路径、所属与文件数、大小；点开看完整路径和占用最大的几项，长按复制路径 */
+/** 一个目录，点开看占用最大的几项，长按复制路径 */
 @Composable
 private fun CacheEntryRow(
     entry: QqCacheCleaner.Entry,
@@ -241,7 +237,7 @@ private fun CacheEntryRow(
 ) {
     val target = entry.target
     val area = if (target.area == QqCacheTargets.Area.INTERNAL) "内部" else "外部"
-    // 标题是目录名，内部 / 外部与上级路径放在标题上面一行（整条路径放标题会挤成两行还被截断）
+    // 标题只显示目录名，完整路径太长
     val title = target.relative.substringAfterLast('/') + if (target.file) "" else "/"
     val parent = target.relative.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }?.let { "$it/" }
     val detail = when (entry.state) {
@@ -256,7 +252,7 @@ private fun CacheEntryRow(
     Surface(shape = animatedSegmentShape(position, emphasized = expanded), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column {
             ListItem(
-                // 没有权限的目录也能长按复制路径
+                // 没有权限的目录也能长按
                 modifier = Modifier.combinedClickable(
                     onClick = { if (entry.state == QqCacheCleaner.State.PRESENT) onExpand() },
                     onLongClick = onCopy,

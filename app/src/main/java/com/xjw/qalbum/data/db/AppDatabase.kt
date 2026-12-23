@@ -31,13 +31,7 @@ import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.data.db.entity.VideoEntity
 
-/**
- * QAlbum 主数据库
- *
- * - 版本管理：每次 schema 变更递增 version，并写显式 Migration —— 真机已有几十万行数据，
- *   任何版本跳变都必须保数据，未覆盖的跳变宁可 fail-fast 抛异常也不允许静默清库。
- * - 只保存扫描得到的文件信息、归档、回收站、原图压缩记录、聊天来源与视频。
- */
+/** 主数据库。每次改表结构都要递增版本并写迁移：没有覆盖到的版本宁可报错，也不能清掉用户的数据 */
 @Database(
     entities = [
         ImageEntity::class,
@@ -75,7 +69,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         const val DB_NAME = "qalbum.db"
 
-        /** 当前数据库版本（启动时据此判断要不要显示升级进度） */
+        /** 启动时据此判断是否需要升级 */
         const val VERSION = 32
 
         /**
@@ -94,12 +88,12 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
-         * v29、v30、v31 → v32：图片表去掉能由路径算出的三列，换成翻页与统计各自合用的索引；来源表去掉没有查询用的两个索引。
-         * v30、v31 没有发布过，与 v29 只有图片表的索引不同，都在这里重建。
+         * v29、v30、v31 → v32：图片表去掉能由路径算出的三列，换成翻页与统计用的索引；来源表去掉没有查询用的两个索引。
+         * v30、v31 没有发布过，与 v29 只有图片表的索引不同
          */
         private fun rebuildImages(from: Int) = object : Migration(from, 32) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // 删掉的页不清零、先不搬动，不然要多写几倍
+                // 删掉的页先不清零、不搬动，否则要多写几倍
                 val secureDelete = db.long("PRAGMA secure_delete")
                 db.long("PRAGMA secure_delete = 0")
                 db.long("PRAGMA auto_vacuum = 2")
@@ -136,7 +130,7 @@ abstract class AppDatabase : RoomDatabase() {
                         "`variant_hidden`, `is_protected`, `date_bucket`, `size`, `variant_bytes`, `deleted_at`)",
                 )
                 createTriggers(db)
-                // 1.0 之前移入回收站的记录没有组号：各自成一组，照样能看到、恢复和到期清理
+                // 1.0 之前的回收站记录没有组号，各自成一组
                 db.execSQL("UPDATE quarantine SET group_id = 'single-' || id WHERE group_id IS NULL")
 
                 // 空页随这次提交还给系统；太多时要写很久，留给「精简数据库」
@@ -154,10 +148,8 @@ abstract class AppDatabase : RoomDatabase() {
             query("SELECT name FROM sqlite_master WHERE type = '$type' $where").use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
         /**
-         * 关联触发器：图片入库、改路径（恢复）、改家族键（发送图片缓存并进原图那一家等）时，关联到家族键相同的消息
-         * （qq_origins.family 与 qq_origin_families），以及路径记在 qq_origin_paths 里的少数消息。
-         * 移入回收站时路径改成内部路径，不用关联（关联本来就在；在回收站期间新读到的消息，恢复改回原路径时再关联）；
-         * 以前这一步对每张图都把几十条消息重新试插一遍，移入回收站时数据库写入慢十几倍。
+         * 图片入库、改路径、改家族键时，关联到同一家族或记着这条路径的消息。
+         * 移入回收站时换成的内部路径不用关联，否则每张图都要把几十条消息再试插一遍
          */
         internal fun createQqSourceLinkTriggers(db: SupportSQLiteDatabase) {
             val origins = """SELECT id FROM qq_origins WHERE family = NEW.variant_group
@@ -175,7 +167,7 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        /** Room 不负责的触发器：新建数据库时与重建图片表后建上 */
+        /** Room 不负责的触发器 */
         private fun createTriggers(db: SupportSQLiteDatabase) {
             createQqSourceLinkTriggers(db)
             QqSourceStatsSql.createTriggers(db)
@@ -188,14 +180,14 @@ abstract class AppDatabase : RoomDatabase() {
                 createTriggers(db)
             }
 
-            /** 写入都走这个连接：默认的 2 MB 缓存在成批写入时不够，改过的页要反复写出去再读回来 */
+            /** 写入都走这个连接；默认的 2 MB 缓存不够成批写入用 */
             override fun onOpen(db: SupportSQLiteDatabase) = db.execSQL("PRAGMA cache_size = -8000")
         }
 
-        /** 全部迁移，按版本顺序。公开版从 v28 起，更早的不再支持升级 */
+        /** 公开版从 v28 起，更早的不支持升级 */
         fun allMigrations(): List<Migration> = listOf(MIGRATION_28_29) + (29..31).map(::rebuildImages)
 
-        /** 每个迁移开始时报告升级到哪一版（升级弹窗里显示），具体步骤由迁移自己细报 */
+        /** 在升级弹窗里显示升到哪一版 */
         private fun reporting(migration: Migration): Migration = object : Migration(migration.startVersion, migration.endVersion) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 DatabaseUpgrade.report("升级数据库（$startVersion → $endVersion）")
@@ -211,9 +203,7 @@ abstract class AppDatabase : RoomDatabase() {
             )
                 .addMigrations(*allMigrations().map(::reporting).toTypedArray())
                 .addCallback(creationCallback)
-                // 刻意不配置任何 destructive 回退：未覆盖的版本跳变（含降级）宁可 fail-fast
-                // 抛异常，也不允许静默清掉 200w 行索引与「已清理」统计（quarantine 被清后
-                // 回收站文件会成为无法恢复的孤儿）。新增版本必须同步补显式 Migration。
+                // 不配置 destructive 回退，原因见类注释
                 .build()
         }
     }

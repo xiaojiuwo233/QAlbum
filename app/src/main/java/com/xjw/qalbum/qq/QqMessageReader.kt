@@ -14,7 +14,7 @@ internal data class QqMessageRecord(
     val forwardedPictures: List<QqForwardPicture> = emptyList(),
 )
 
-/** [maxRowid] 是检查过的最大 rowid（下次增量读取从它之后开始），一行都没读到为 0 */
+/** [maxRowid] 是检查过的最大行号，没读到为 0 */
 internal data class QqMessageReadStats(
     val inspected: Int = 0,
     val skipped: Int = 0,
@@ -23,13 +23,9 @@ internal data class QqMessageReadStats(
     val maxRowid: Long = 0,
 )
 
-/**
- * 只读副本：先枚举有限数量的 rowid，再读这些记录，避免 CursorWindow 隐式扫描整张表。
- * 表里有坏页（QQ 库本来就坏的几页）时，从索引里按行号顺序取接下来的一批绕过去，过了坏页再回到按表顺序读：
- * 记录仍按行号顺序读（顺着文件读，不在几 GB 的副本里来回跳），也不必把整张表的行号一次取出来。
- */
+/** 分批读取消息表的副本，始终按行号顺序。遇到坏页时从索引取行号绕过去，之后再回到按表读取 */
 internal class QqMessageReader(private val database: SQLiteDatabase) {
-    /** 按 rowid 顺序分批读 [table]；[startAfter] 不为空时只读之后的新消息（增量） */
+    /** [startAfter] 不为 null 时只读之后的新消息 */
     suspend fun forEachBatch(
         table: String,
         columns: Set<String>,
@@ -41,8 +37,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
         val select = fields.joinToString(",") { if (it in columns) "[$it]" else "NULL" }
         val cache = if ("40900" in columns) "[40900]" else "NULL"
         val forwardCandidate = if ("40011" in columns) "[40011] IN (8,11)" else "1"
-        // 只取含图片段（45002 = 2）、旧式转发段（16）、Ark 卡片段（10）或转发类型的消息：在 SQL 里按消息段的
-        // 字节特征过滤，纯文字消息不必经 CursorWindow 送到这边解析（45002 的 tag 为 D0 FC 15，值都是单字节）
+        // 只取可能有图片的消息：按字节特征筛选图片段（45002 = 2）、转发段（16）与卡片段（10），纯文字消息不必取出解析
         val content = "CAST([40800] AS BLOB)"
         val candidates = "(instr($content, X'D0FC1502') > 0 OR instr($content, X'D0FC1510') > 0 OR " +
             "instr($content, X'D0FC150A') > 0 OR ($forwardCandidate AND $cache IS NOT NULL))"
@@ -52,8 +47,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
         suspend fun readRows(ids: List<Long>): Batch {
             currentCoroutineContext().ensureActive()
             return try {
-                // 强制走表，避免 QQ 历史索引异常影响本来可读的图片记录；不重建任何索引。
-                // 行号是连着取的，按范围读不必逐条查找；只剩一条时按等号读，不碰后面的坏页
+                // 不用索引，避免索引损坏影响本来可读的记录。按范围读取；只剩一条时用等号，不碰后面的坏页
                 val range = if (ids.size == 1) "rowid = ?" else "rowid BETWEEN ? AND ?"
                 val sql = "SELECT $select, CASE WHEN length([40800]) <= ${QqPictureCodec.MAX_MESSAGE_BYTES} THEN [40800] ELSE NULL END, " +
                     "CASE WHEN $forwardCandidate AND length($cache) <= $INLINE_CACHE_BYTES THEN $cache ELSE NULL END, length($cache), length([40800]), rowid " +
@@ -68,7 +62,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
                             QqDecodedElements(emptyList(), false)
                         } else try { QqPictureCodec.decodeElements(cursor.getBlob(10)) }
                         catch (_: InvalidProtocolBufferException) { skipped++; QqDecodedElements(emptyList(), false) }
-                        // 11 是合并转发；旧版用元素类型 16。回复（9）中的缓存不可归给回复者。
+                        // 11 是合并转发，旧版为元素类型 16；回复（9）里的缓存不属于回复者
                         val forwarded = if (cursor.getInt(9) == 11 || (cursor.getInt(9) != 9 && decoded.hasForward)) {
                             val size = cursor.getLong(12)
                             when {
@@ -88,7 +82,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
                         }
                     }
                 }
-                // 整个批次读完才交给导入器，失败后二分重读不会重复累计前半批的图片。
+                // 整批读完才交出去，失败后重读不会重复
                 Batch(rows, skipped)
             } catch (_: SQLiteDatabaseCorruptException) {
                 if (ids.size == 1) Batch(unreadable = 1)
@@ -108,7 +102,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
             consume(batch.rows, stats)
         }
 
-        // 普通索引也存 rowid：从可读的覆盖索引里取 [afterId] 之后的 [limit] 个行号（按行号排好）；没有可用的索引返回 null
+        // 从覆盖索引取 [afterId] 之后的 [limit] 个行号，没有可用的索引时为 null
         suspend fun indexedAfter(afterId: Long?, limit: Int): List<Long>? {
             for (index in coveringIndexes(table)) {
                 currentCoroutineContext().ensureActive()
@@ -132,7 +126,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
             return null
         }
 
-        // 索引也不可读时，从末尾读取坏页另一侧；未知缺口会明确保留在报告中。
+        // 索引也读不了时，从末尾往前读坏页另一侧，表记为没读完整
         suspend fun readTailAfter(afterId: Long?): QqMessageReadStats {
             var before: Long? = null
             while (true) {
@@ -153,7 +147,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
             }
         }
 
-        // 连续读不了时从索引取的一批翻倍（坏的是上层页时能快点绕过去），按表顺序读成功一次就复原
+        // 连续读不了时每次取的数量翻倍，更快绕过坏页
         var detour = BATCH_SIZE
         var detours = 0
         while (true) {
@@ -186,7 +180,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
         return stats
     }
 
-    /** 大转发 BLOB 分块读取，避免单行超过 Android CursorWindow；SQL 仅对只读副本执行。 */
+    /** 很大的转发内容分块读取，单行不能超过 CursorWindow */
     private suspend fun readCache(table: String, rowid: Long, size: Int): ByteArray {
         val bytes = ByteArray(size)
         var offset = 0
@@ -223,10 +217,10 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
     private companion object {
         const val BATCH_SIZE = 512
 
-        /** 从末尾往前读到坏页为止，坏页所在的一批读不到，所以每批小一些 */
+        /** 坏页所在的一批读不到，所以每批小一些 */
         const val TAIL_BATCH = 128
 
-        /** 从索引取行号一次最多这么多（一个 CursorWindow 装得下，不会重新执行查询） */
+        /** 一次最多从索引取这么多行号，一个 CursorWindow 装得下 */
         const val MAX_DETOUR = 16_384
         const val INLINE_CACHE_BYTES = 256 * 1024
         const val CACHE_CHUNK_BYTES = 128 * 1024

@@ -40,9 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.ui.common.formatCountExact
 
-/**
- * 多选态顶栏：关闭 + 「已选 N 张」（数字变化时上下滚动）+ 副标题 + 操作。
- */
+/** 多选时的顶栏 */
 @Composable
 fun SelectionTopBar(
     count: Int,
@@ -79,10 +77,7 @@ fun SelectionTopBar(
     )
 }
 
-/**
- * 页面底部居中的 Expressive 浮动工具栏：显隐带上滑 + 缩放回弹。
- * 选择模式的批量操作、看图页的操作都用它承载。
- */
+/** 底部居中的浮动工具栏 */
 @Composable
 fun FloatingActionToolbar(
     visible: Boolean,
@@ -110,7 +105,7 @@ fun FloatingActionToolbar(
     }
 }
 
-/** 浮动工具栏中的图标操作：长按显示文字提示 */
+/** 图标操作，长按显示文字 */
 @Composable
 fun ToolbarIconAction(
     icon: ImageVector,
@@ -129,7 +124,7 @@ fun ToolbarIconAction(
     }
 }
 
-/** 浮动工具栏里的主操作（图标 + 文字的实心按钮，按压形变） */
+/** 主操作 */
 @Composable
 fun ToolbarPrimaryAction(
     icon: ImageVector,

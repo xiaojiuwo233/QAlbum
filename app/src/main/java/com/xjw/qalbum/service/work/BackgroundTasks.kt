@@ -10,13 +10,7 @@ import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * 后台长任务登记处：扫描、读取聊天来源、规则清理、原图压缩、清空回收站等。
- *
- * 有任务在跑时启动前台服务（[TaskForegroundService]，通知栏显示进度）：App 切到后台后进程仍是前台优先级，
- * 不会被系统降速或冻结（HyperOS 等对后台进程限制很严，扫描 / 读来源切后台后会慢一大半甚至出错）。
- * 全部任务结束后通知自动消失。
- */
+/** 登记后台任务。有任务时运行前台服务（[TaskForegroundService]）并在通知栏显示进度，切到后台也不会被系统冻结 */
 class BackgroundTasks(private val context: Context) {
 
     data class Task(
@@ -48,7 +42,7 @@ class BackgroundTasks(private val context: Context) {
         }
     }
 
-    /** 登记一项任务；[onCancel] 非空时通知栏与页面上可以停止它 */
+    /** [onCancel] 不为空时可以停止 */
     fun begin(title: String, onCancel: (() -> Unit)? = null): Handle {
         val id = nextId.getAndIncrement()
         onCancel?.let { cancels[id] = it }
@@ -57,7 +51,7 @@ class BackgroundTasks(private val context: Context) {
         return Handle(id)
     }
 
-    /** 在登记期间执行 [block]；[cancellable] 时「停止」会取消调用方所在的协程 */
+    /** 登记并执行 [block]；[cancellable] 为真时可以停止 */
     suspend fun <T> track(title: String, cancellable: Boolean = true, block: suspend (Handle) -> T): T {
         val job = currentCoroutineContext()[Job]
         val handle = begin(title, if (cancellable && job != null) ({ job.cancel() }) else null)

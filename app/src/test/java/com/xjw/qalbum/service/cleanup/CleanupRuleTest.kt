@@ -12,7 +12,7 @@ import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 
-/** 清理规则：id 与参数、SQL 条件、截止时间，以及回收站按删除原因筛选时的分类 */
+/** 清理规则的参数与条件，以及删除原因的分类 */
 class CleanupRuleTest {
 
     private val now = 1_760_000_000_000L

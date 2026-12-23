@@ -50,11 +50,8 @@ private const val MAX_SCALE = 6f
 private const val DOUBLE_TAP_SCALE = 3f
 
 /**
- * 压缩前后对比：两张图叠在一起，分隔条左边是压缩前、右边是压缩后，拖动分隔条（或点一下）比较。
- * [zoomable] 时双指缩放、双击放大，两张图同步移动；放大后才看得出压缩痕迹。
- *
- * [decodeSize] 是两张图统一的解码尺寸（像素，一般取压缩后的尺寸），两张按同一比例显示才能对齐；
- * [initialScale] / [focus]（0~1 的相对位置）用于一打开就放大到细节处（设置页的演示）。
+ * 压缩前后对比，拖动分隔条比较；[zoomable] 时可以放大，两张图同步移动。
+ * [decodeSize] 是统一的解码尺寸，两张图才能对齐；[initialScale] 与 [focus]（0–1）指定打开时放大的位置
  */
 @Composable
 fun CompareSlider(
@@ -80,7 +77,7 @@ fun CompareSlider(
         return Offset(value.x.coerceIn(-maxX, maxX), value.y.coerceIn(-maxY, maxY))
     }
 
-    // 一打开就放大到 [focus]：把那一点移到中央
+    // 打开时把 [focus] 移到中央
     LaunchedEffect(box, initialScale, focus) {
         if (box == IntSize.Zero) return@LaunchedEffect
         val center = Offset(box.width / 2f, box.height / 2f)
@@ -149,7 +146,7 @@ fun CompareSlider(
             AsyncImage(model = beforeRequest, contentDescription = beforeLabel, contentScale = ContentScale.Fit, modifier = layer)
         }
 
-        // 分隔线与把手：按住把手左右拖
+        // 分隔线与把手
         val dividerX = { (box.width * divider).roundToInt() }
         Box(
             Modifier
@@ -199,7 +196,7 @@ private fun CompareLabel(text: String, modifier: Modifier) {
     }
 }
 
-/** 两张图按同一尺寸解码（精确缩放），叠在一起才能对齐 */
+/** 按同一尺寸解码才能对齐 */
 private fun request(context: android.content.Context, data: Any?, size: IntSize): ImageRequest =
     ImageRequest.Builder(context)
         .data(data)

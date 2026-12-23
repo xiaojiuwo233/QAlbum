@@ -23,10 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/**
- * 删除规划按家族分组：同一条消息的几个 MD5 并成一组、消息另记的路径跟着它的图、并进原图那一家的发送图片缓存跟着原图、
- * 没入库的别名也能找到，「共用」按会话 / 发送人判断（不限来源与限定来源两种）。文件在本 App 目录下，特权操作在本进程内执行。
- */
+/** 删除规划：把同一张图的全部文件分成一组，并判断是否共用 */
 @RunWith(AndroidJUnit4::class)
 class PictureFamilyPlannerTest {
     @get:Rule val database = TestDatabase()
@@ -45,7 +42,6 @@ class PictureFamilyPlannerTest {
         root.parentFile!!.deleteRecursively()
     }
 
-    /** 一张图的各版本（chatimg、chatraw、chatthumb、_hd）文件 */
     private fun paths(md5: String) = familyPaths(md5, root.path).map(::File)
 
     /** 写文件；[indexed] 时同时入库 */
@@ -88,7 +84,7 @@ class PictureFamilyPlannerTest {
         val group = plan(listOf(imgId)).single()
         assertNull(group.blocked)
         assertEquals(setOf(img.name, raw.name, thumb.name, other.name), group.files())
-        // 按规则清理：另一个 MD5 的图不一定符合规则（比如私聊里也有），不跟着走
+        // 按规则清理时，另一个 MD5 的图不一起处理
         assertEquals(setOf(img.name, raw.name, thumb.name), plan(listOf(imgId), PictureDeleteOptions(sameMessage = false)).single().files())
     }
 
@@ -96,7 +92,7 @@ class PictureFamilyPlannerTest {
     fun aPathRecordedByOneMessageJoinsItsPicture() = runBlocking {
         val img = paths(md5(10))[0]
         val imgId = file(img)!!
-        // 分桶目录与文件名对不上，推不出家族键：只能靠消息里另记的路径认出是同一张图
+        // 文件名推不出家族键，只能靠消息里的路径关联
         val odd = File(root, "chatimg/abc/Cache_1234")
         file(odd, indexed = false)
         // 这张图的消息里只有一条另记了路径，其余的只引用图片本身
@@ -121,7 +117,7 @@ class PictureFamilyPlannerTest {
         file(hd, indexed = false)
         val alias = File(raw.path + ".PNG")
         file(alias, indexed = false)
-        // 自己发图时 QQ 另存的预览：按它自己内容的 MD5 命名，已并进原图那一家
+        // 自己发图时另存的预览，已并进原图那一家
         val preview = paths(md5(5))[0]
         val previewId = file(preview, variantGroup = family)!!
 

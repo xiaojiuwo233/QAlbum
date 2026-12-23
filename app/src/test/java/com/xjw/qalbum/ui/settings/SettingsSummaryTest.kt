@@ -26,7 +26,7 @@ class SettingsSummaryTest {
 
     @Test
     fun `Root 模式不看 Shizuku 的状态`() {
-        // 切到 Root 后不再检测 Shizuku，shizuku 为 null，只按 Root 授权与目录判断
+        // Root 方式下不检测 Shizuku
         val root = AccessState(AccessMode.ROOT, granted = true, folderFound = true, folderReadable = true)
         assertEquals("可以使用", accessHeadline(root))
         assertTrue(root.ready)

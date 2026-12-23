@@ -29,13 +29,13 @@ import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
-/** binder 调用超时：特权进程活着但卡死在存储 IO（坏卡 / FUSE 挂起）。调用方应视同 binder 死亡走降级路径。 */
+/** binder 调用超时，特权进程可能卡在存储上，按连接断开处理 */
 class BinderCallTimeoutException(message: String) : RemoteException(message)
 
-/** 被放弃的超时 binder 调用在此挂到自然返回（同步 binder 事务不可中断），完成后只做迟到资源的清理。 */
+/** 超时的调用无法中断，在这里等它自然返回 */
 private val abandonedCallScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-/** 已绑定的文件服务句柄；[close] 使引用计数减一，最后一个句柄关闭时解绑并回收特权进程（幂等）。 */
+/** 文件服务的连接，用完要 [close] */
 class BoundFileOps(
     val ops: IFileOps,
     private val unbinder: () -> Unit,
@@ -46,12 +46,7 @@ class BoundFileOps(
         if (closed.compareAndSet(false, true)) unbinder()
     }
 
-    /**
-     * 带超时的 binder 调用：特权进程卡死在存储 IO 时同步 binder 事务永不回复，
-     * 裸调用会让扫描 / 清理无限期挂起。超时抛 [BinderCallTimeoutException]
-     * （调用方按 binder 死亡降级即可）；被放弃的调用在后台挂到自然返回，其迟到的
-     * 返回值经 [onAbandoned] 清理（如关闭 fd），不清理则直接丢弃。
-     */
+    /** 带超时的调用，超时抛 [BinderCallTimeoutException]；迟到的结果由 [onAbandoned] 清理，如关闭描述符 */
     suspend fun <T> callWithTimeout(
         timeoutMs: Long = CALL_TIMEOUT_MS,
         onAbandoned: ((T) -> Unit)? = null,
@@ -79,36 +74,29 @@ class BoundFileOps(
     }
 
     companion object {
-        /** 单次 binder 调用超时上限；批量大事务（readHeaders / deleteFiles）调用方可按批规模放宽 */
+        /** 大批量的调用可以放宽 */
         const val CALL_TIMEOUT_MS = 30_000L
     }
 }
 
 /**
- * 绑定 [IFileOps] 特权服务：Root → libsu [RootService]；Shizuku → UserService。
- *
- * 共享绑定 + 引用计数：扫描 / 清理 / 看图等消费方并发 bind 时复用同一底层连接。
- * Shizuku 侧同一 UserServiceArgs 本就对应同一个 UserService 进程，若各消费方独立
- * unbind(remove=true)，先结束的一方会把还在用的服务一并销毁；现在每个 [BoundFileOps]
- * 句柄 close 一次引用计数减一，归零后闲置一小段时间（见 [release]）才真正解绑回收特权进程。
- *
- * 绑定失败 / 超时返回 null，由调用方（ScanTransportFactory 等）降级到 shell 传输，
- * 扫描永远不会因为服务绑定问题而直接失败。
+ * 绑定特权文件服务：Root 用 [RootService]，Shizuku 用 UserService；失败或超时返回 null，由调用方改用 shell。
+ * 连接按引用计数共用：同一个 Shizuku 服务只有一个进程，各自解绑会把别人在用的一起关掉
  */
 class FileOpsClient(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** 串行化建连：并发消费方在此排队，后到者直接复用先到者刚建好的连接 */
+    /** 同时绑定时排队，后来的复用刚建好的连接 */
     private val bindMutex = Mutex()
 
-    /** 守护 [sharedByMode] 与引用计数（close 是非 suspend 路径，不能复用 [bindMutex]） */
+    /** 保护 [sharedByMode] 与引用计数 */
     private val stateLock = Any()
 
-    /** Root 与 Shizuku 的旧任务可跨设置切换并存，不能用单槽让新模式覆盖仍有引用的旧连接。 */
+    /** 切换访问方式后旧任务可能还在用原来的连接，所以按方式分开 */
     private val sharedByMode = mutableMapOf<AccessMode, SharedBinding>()
 
-    /** 共享连接：refCount 记录未关闭的 [BoundFileOps] 句柄数，归零后闲置 [IDLE_RELEASE_MS] 才真正解绑 */
+    /** [refCount] 是没关闭的句柄数，归零后过一会儿才解绑 */
     private class SharedBinding(
         val mode: AccessMode,
         val ops: IFileOps,
@@ -134,18 +122,18 @@ class FileOpsClient(private val context: Context) {
                 cur.refCount++
                 return@withLock BoundFileOps(cur.ops) { release(cur) }
             }
-            // 无连接 / 连接已死 / 模式切换：记住旧值，据此识别本次新建的连接
+            // 记住旧连接，用来识别本次新建的
             before = cur
             if (cur != null) {
                 sharedByMode.remove(mode)
                 stale = cur
             }
         }
-        // binder 已死时引用计数已无意义；先一次性解绑退休，旧句柄之后 close 不得再影响新服务。
+        // 旧连接已断开，之后关闭旧句柄不能影响新连接
         stale?.unbindOnce()
         val binding = try {
             withTimeoutOrNull(BIND_TIMEOUT_MS) {
-                // RootService.bind / Shizuku.bindUserService 都要求主线程调用
+                // 要在主线程调用
                 withContext(Dispatchers.Main.immediate) {
                     when (mode) {
                         AccessMode.ROOT -> bindRoot()
@@ -154,7 +142,7 @@ class FileOpsClient(private val context: Context) {
                 }
             }
         } catch (ce: CancellationException) {
-            // 取消必须向上传播：吞掉会被调用方误判成「绑定失败」而继续降级跑 shell 流程
+            // 取消要继续抛出，不能当成绑定失败
             releaseOrphan(mode, before)
             throw ce
         } catch (t: Throwable) {
@@ -163,7 +151,7 @@ class FileOpsClient(private val context: Context) {
             null
         }
         if (binding == null) {
-            // 超时 / 失败；回调可能已注册连接但返回值被取消丢弃（极窄竞态），一并回收
+            // 回调可能已登记连接但结果被丢弃，一并回收
             releaseOrphan(mode, before)
             return@withLock null
         }
@@ -176,21 +164,18 @@ class FileOpsClient(private val context: Context) {
                 val ops = binder?.let { IFileOps.Stub.asInterface(it) }
                 if (ops == null || !cont.isActive) {
                     unbindRootSafely(this)
-                    // binder 无效时立即失败返回，不让调用方干等满 5s 超时才降级
+                    // 立即返回失败，不等到超时
                     if (cont.isActive) cont.resume(null)
                     return
                 }
-                // 先注册再 resume：即使返回值被并发取消 / 超时丢弃，连接也已挂在
-                // 模式对应的共享槽中，由 onCancellation 或 bind() 的 releaseOrphan 回收，
-                // 不会泄漏 uid 0 的特权常驻进程
+                // 先登记再返回：结果被取消丢弃时，连接也能被回收
                 val binding = SharedBinding(AccessMode.ROOT, ops) { unbindRootSafely(this) }
                 synchronized(stateLock) { sharedByMode[AccessMode.ROOT] = binding }
                 cont.resume(binding) { _, value, _ -> release(value) }
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                // binder 死亡：进行中的调用会抛 DeadObjectException，由消费方降级；
-                // 下次 bind() 经 pingBinder 检出死连接并重建
+                // 进行中的调用会抛 DeadObjectException，下次绑定时重建
             }
         }
         cont.invokeOnCancellation { unbindRootSafely(conn) }
@@ -227,11 +212,7 @@ class FileOpsClient(private val context: Context) {
         Shizuku.bindUserService(args, conn)
     }
 
-    /**
-     * 句柄关闭：引用计数减一。归零后先闲置一会儿再解绑（Shizuku 侧 remove=true 销毁 UserService 进程）：
-     * 接连的操作（扫描完紧接着读时长、统计完紧接着展开目录）不必每次重启特权进程——Shizuku 每次新起
-     * UserService 要两三秒，紧跟着解绑又重绑还可能拿不到连接。闲置期间再有人绑定就接着用。
-     */
+    /** 引用计数减一。归零后过一会儿再解绑，接连的操作不必每次重启特权进程（Shizuku 每次要两三秒） */
     private fun release(binding: SharedBinding) {
         synchronized(stateLock) {
             if (binding.refCount <= 0) return
@@ -242,7 +223,7 @@ class FileOpsClient(private val context: Context) {
         mainHandler.postDelayed({ retireIfIdle(binding) }, IDLE_RELEASE_MS)
     }
 
-    /** 闲置够久（期间没人再用）才真正解绑；期间被重新用过的，由它下次归零时安排的检查处理 */
+    /** 期间没人再用才解绑 */
     private fun retireIfIdle(binding: SharedBinding) {
         synchronized(stateLock) {
             if (binding.refCount > 0) return
@@ -252,7 +233,7 @@ class FileOpsClient(private val context: Context) {
         binding.unbindOnce()
     }
 
-    /** 回收「回调已注册、但返回值在送达前被取消 / 超时丢弃」的孤儿连接（见 [bind] 的失败路径） */
+    /** 回收已登记但结果没送达的连接 */
     private fun releaseOrphan(mode: AccessMode, before: SharedBinding?) {
         val orphan = synchronized(stateLock) { sharedByMode[mode]?.takeIf { it !== before } }
         if (orphan != null) release(orphan)
@@ -281,7 +262,6 @@ class FileOpsClient(private val context: Context) {
     companion object {
         private const val BIND_TIMEOUT_MS = 5_000L
 
-        /** 最后一个句柄关闭后保留连接的时长 */
         private const val IDLE_RELEASE_MS = 15_000L
     }
 }

@@ -21,19 +21,18 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 
 /**
- * [IFileOps] 的真正实现，运行在特权进程内（Root 进程或 Shizuku 的 shell 进程）。
- *
- * mtime 统一截断到整秒（×1000 返回毫秒），与已入库的数据同一精度：精度变了，所有文件都会被当成改过、重新识别一遍。
+ * [IFileOps] 的实现，运行在特权进程。
+ * 修改时间只精确到秒（以毫秒返回）；精度变了，所有文件都会被当成改过、重新识别一遍
  */
 internal object FileOpsImpl {
 
-    /** 「还有下一页」哨兵。真实条目都含 '|'，不会冲突。 */
+    /** 还有下一页；其他条目都含 '|'，不会混淆 */
     const val MORE_MARKER = "+"
 
-    /** 目录枚举错误，后接 errno|path；与正常条目及翻页哨兵不冲突。 */
+    /** 目录读不了，后接 errno 与路径 */
     const val DIRECTORY_ERROR_MARKER = "!errno|"
 
-    /** 压缩 / 还原原图时在同目录写的临时文件后缀（扫描跳过这类文件，见 ScanPipeline） */
+    /** 压缩与还原时同目录临时文件的后缀，扫描会跳过 */
     const val TEMP_SUFFIX = ".qalbum-tmp"
 
     const val REPLACE_OK = 0
@@ -50,11 +49,11 @@ internal object FileOpsImpl {
 
     // ---- 扫描 ----
 
-    /** 列目录、读文件头都在等存储：几个线程同时进行 */
+    /** 列目录、读文件头主要在等存储，所以并行 */
     private val io by lazy { Executors.newFixedThreadPool(IO_THREADS) { Thread(it, "file-ops-io").apply { isDaemon = true } } }
     private const val IO_THREADS = 16
 
-    /** 一个任务处理这么多个文件 */
+    /** 一个任务处理的文件数 */
     private const val IO_CHUNK = 32
 
     /** 并行列出 [dirs] 各自的子目录或普通文件，按顺序写进 [out]（见 IFileOps.listDirs） */
@@ -70,14 +69,14 @@ internal object FileOpsImpl {
                     val listing = try {
                         if (pages == null) DirListingCodec.Listing(unreadable(readable[i])) else DirListingCodec.Listing(0, pages.flatMap { it.get() })
                     } catch (e: ExecutionException) {
-                        // 有一项没有权限读：整个目录算读不了，免得没列到的图被标成已消失
+                        // 有一项没有权限就算整个目录读不了，免得没列到的图被标成已消失
                         DirListingCodec.Listing((e.cause as? ErrnoException)?.errno ?: OsConstants.EIO)
                     }
                     DirListingCodec.write(stream, listing)
                 }
             }
         } catch (_: IOException) {
-            // 扫描停了，管道那头不再读
+            // 扫描已停止，另一头不再读
         }
     }
 
@@ -86,13 +85,13 @@ internal object FileOpsImpl {
             Os.lstat("$dir/$name")
         } catch (e: ErrnoException) {
             if (e.errno == OsConstants.EACCES || e.errno == OsConstants.EPERM) throw e
-            return null // 刚被删掉
+            return null // 刚被删除
         }
         val wanted = if (directories) OsConstants.S_ISDIR(stat.st_mode) else OsConstants.S_ISREG(stat.st_mode)
         return if (wanted) DirListingCodec.Entry(name, stat.st_size, stat.st_mtime * 1000L) else null
     }
 
-    /** 目录列不出来的原因；本来就没有这个目录为 0 */
+    /** 目录列不出来的错误码，不存在时为 0 */
     private fun unreadable(dir: String): Int = try {
         Os.close(Os.open(dir, OsConstants.O_RDONLY, 0))
         OsConstants.EIO
@@ -100,7 +99,7 @@ internal object FileOpsImpl {
         if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.ENOTDIR) 0 else e.errno
     }
 
-    /** 并行认图片（见 IFileOps.probeImages）：每个文件只打开一次，格式与宽高一起读出来 */
+    /** 并行认图片，每个文件只打开一次 */
     fun probeImages(paths: Array<String>): IntArray {
         val out = IntArray(paths.size * 3)
         paths.indices.chunked(IO_CHUNK).map { page ->
@@ -111,7 +110,7 @@ internal object FileOpsImpl {
 
     private fun probe(path: String): IntArray = try {
         RandomAccessFile(path, "r").use { file ->
-            // 大多数图的格式和宽高都在开头这一块里，不必一小段一小段地读
+            // 大多数图片的格式与宽高都在这一块里
             val head = file.readAt(0, HEAD_BYTES)
             val type = MagicBytesDetector.detect(head)
             val size = if (type == null) null else runCatching {
@@ -138,21 +137,14 @@ internal object FileOpsImpl {
         return HeaderBatchCodec.pack(headers)
     }
 
-    /**
-     * 只读打开文件并返回 [ParcelFileDescriptor]：客户端拿到的 fd 指向特权进程已
-     * 打开的文件（权限在 open 时校验），可跨进程直读、不走文本管道、不派生进程。
-     * 不可读 / 不存在返回 null（客户端按损坏处理）。
-     */
+    /** 只读打开文件，跨进程直接读取；读不了时为 null */
     fun openRead(path: String): ParcelFileDescriptor? = try {
         ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
     } catch (_: Exception) {
         null
     }
 
-    /**
-     * 批量删除：进程内原生 unlink，每个路径一个布尔结果（顺序对应）。
-     * 「本就不存在」按成功处理——与历史 shell `rm -f` 的语义一致（缺失文件返回 0）。
-     */
+    /** 本就不存在也算成功 */
     fun deleteFiles(paths: Array<String>): BooleanArray {
         val res = BooleanArray(paths.size)
         for (i in paths.indices) {
@@ -175,18 +167,14 @@ internal object FileOpsImpl {
     } catch (e: ErrnoException) { if (e.errno == OsConstants.ENOENT) "M" else "E" }
     catch (_: Exception) { "E" }
 
-    /**
-     * 删除规划用（见 IFileOps.findFiles）：每个 (目录, 前缀) 列出目录里以前缀开头的文件及状态，每项 "i|名字|状态"
-     * （状态同 [statFiles]）。同一目录只读一次；目录读不出时一项 "i||M"（不存在）或 "i||E"。
-     * 比逐个核对同一张图的几十个可能的文件名（版本 × 别名后缀，几乎都不存在）少得多。
-     */
+    /** 按前缀查找文件（见 IFileOps.findFiles），同一目录只读一次 */
     fun findFiles(dirs: Array<String>, prefixes: Array<String>): Array<String> {
         require(dirs.size == prefixes.size)
         val listed = HashMap<String, Array<String>?>()
         val out = ArrayList<String>()
         for (i in dirs.indices) {
             val dir = dirs[i]
-            // 名字从底层目录读，状态仍按原路径取，与之后移动 / 删除时的核对一致
+            // 状态按原路径取，与之后移动、删除时的核对一致
             val names = if (dir in listed) listed[dir] else (File(fastPath(dir)).list() ?: File(dir).list()).also { listed[dir] = it }
             if (names == null) {
                 out += "$i||" + if (statLine(dir) == "M") "M" else "E"
@@ -198,17 +186,15 @@ internal object FileOpsImpl {
     }
 
     /**
-     * 让别的应用目录里的文件能改名移进回收站目录 [dir]（仅 Root，见 IFileOps.allowRenameInto）。
-     * Android 给每个应用的外部目录分了存储配额（project ID），目录带「继承配额」标记时，配额不同的文件改名进来
-     * 会被拒（EXDEV），只能逐个复制。去掉回收站目录的这个标记后改名照常：文件保留原来的配额，送回时也能改名回去。
-     * 返回 1 已处理、0 不支持（不是 Root / 不是应用外部目录里的回收站）、-1 失败。
+     * 让其他应用目录里的文件能改名移进回收站目录 [dir]，仅 Root。
+     * 目录带「继承配额」标记时，配额不同的文件改名进来会被拒绝（EXDEV）；去掉标记后可以改名，送回时也一样
      */
     fun allowRenameInto(dir: String): Int {
         if (Os.getuid() != 0) return 0
         val lower = lowerPath(dir) ?: return 0
         if (!lower.contains("/Android/data/") || !lower.endsWith("/quarantine") || lower.split('/').any { it == ".." }) return 0
         return try {
-            // 回收站目录由 App 自己建（属主是 App），这里不新建
+            // 目录由应用自己创建，这里不新建
             if (!File(lower).isDirectory) return -1
             val process = ProcessBuilder("/system/bin/chattr", "-P", lower).redirectErrorStream(true).start()
             process.inputStream.use { it.readBytes() }
@@ -218,10 +204,7 @@ internal object FileOpsImpl {
         }
     }
 
-    /**
-     * 只读时用的路径：Root 直接读外部存储的底层位置，不经 FUSE 快一二十倍；其余身份进不去，用原路径。
-     * 底层是不是同一个目录按应用的外部目录核对一次 inode（两边只有设备号不同），对不上也用原路径。
-     */
+    /** 只读时用的路径：Root 直接读底层位置，不经 FUSE 快得多。先按 inode 确认是同一个目录，否则用原路径 */
     private fun fastPath(path: String): String {
         if (Os.getuid() != 0) return path
         val lower = lowerPath(path) ?: return path
@@ -232,7 +215,7 @@ internal object FileOpsImpl {
 
     private val sameStorage = ConcurrentHashMap<String, Boolean>()
 
-    /** 外部存储在底层文件系统上的位置：/storage/emulated/<用户>/… = /data/media/<用户>/…（属性只能在底层改，读目录也快） */
+    /** /storage/emulated/<用户>/… 在底层是 /data/media/<用户>/… */
     private fun lowerPath(path: String): String? =
         LOWER_STORAGE.matchEntire(path)?.let { "/data/media/${it.groupValues[1]}${it.groupValues[2]}" }
 
@@ -246,7 +229,7 @@ internal object FileOpsImpl {
             try {
                 check(guard.allowed(sources[i]) && guard.allowed(targets[i]))
                 check(matches(sources[i], stamps[i]))
-                // 独占创建自己的空占位：不会覆盖既有隔离文件，也不依赖先 exists 再 rename 的竞态窗口。
+                // 先独占创建空文件占位，不会覆盖已有的文件
                 val fd = createExclusive(targets[i])
                 try { reserved = Os.fstat(fd) } finally { Os.close(fd) }
                 check(matches(sources[i], stamps[i]))
@@ -273,18 +256,18 @@ internal object FileOpsImpl {
         }
     }
 
-    /** 恢复时原来的分桶目录可能已经不在（重装过 QQ、清理工具删了空目录）：补建，属主与权限跟上一级一致 */
+    /** 恢复时原来的目录可能已经不在，按上一级的属主与权限补建 */
     private fun ensureParent(path: String) {
         val bucket = File(path).parentFile ?: return
         for (dir in listOfNotNull(bucket.parentFile, bucket)) {
-            // 几个文件同时恢复：别的线程刚建好的直接用
+            // 其他线程刚建好的直接用
             if (dir.exists() || !dir.mkdir()) continue
             val parent = Os.lstat(dir.parent ?: return)
             try {
                 Os.chown(dir.path, parent.st_uid, parent.st_gid)
                 Os.chmod(dir.path, parent.st_mode and 0xFFF)
             } catch (_: ErrnoException) {
-                // shell 改不了属主：放开读写，否则 QQ 进不去（见 matchOwnership）
+                // shell 改不了属主，放开读写，否则 QQ 进不去
                 Os.chmod(dir.path, 0x1FF)
             }
         }
@@ -315,11 +298,7 @@ internal object FileOpsImpl {
         return if (total == buf.size) buf else buf.copyOf(total)
     }
 
-    /**
-     * 原图压缩的替换（见 IFileOps.replaceFileChecked）。全程不留下「原路径没有文件」的窗口：
-     * 备份是复制出来的，新内容先落成同目录临时文件，最后一步原子改名覆盖原图。
-     * 临时文件由本进程（root / shell）新建，改名前先换成原文件的属主与权限（见 [matchOwnership]），否则 QQ 读不到自己的缓存。
-     */
+    /** 替换原图（见 IFileOps.replaceFileChecked）：备份用复制，新内容先写成临时文件，最后改名覆盖，原路径始终有文件 */
     fun replaceFileChecked(target: String, content: ParcelFileDescriptor, backup: String, stamp: String, mtimeMs: Long): Int {
         val guard = MutationGuard()
         val temp = File("$target$TEMP_SUFFIX")
@@ -354,7 +333,6 @@ internal object FileOpsImpl {
         }
     }
 
-    /** 还原原图（见 IFileOps.restoreFileChecked） */
     fun restoreFileChecked(backup: String, target: String, stamp: String, mtimeMs: Long): Int {
         val guard = MutationGuard()
         val temp = File("$target$TEMP_SUFFIX")
@@ -387,7 +365,7 @@ internal object FileOpsImpl {
         }
     }
 
-    /** 从回收站送回（见 IFileOps.writeFileChecked）：不覆盖已有文件，新文件的属主与权限跟所在目录一致 */
+    /** 从回收站送回（见 IFileOps.writeFileChecked），不覆盖已有的文件 */
     fun writeFileChecked(target: String, content: ParcelFileDescriptor, mtimeMs: Long): Int {
         val guard = MutationGuard()
         val temp = File("$target$TEMP_SUFFIX")
@@ -416,10 +394,7 @@ internal object FileOpsImpl {
         }
     }
 
-    /**
-     * 新文件该跟谁一致：原文件属于所在目录的属主时照抄原文件（连同权限）；没有原文件、或原文件本身属主就不对
-     * （Shizuku 改不了属主时留下的）时按所在目录（QQ 的目录属于 QQ）。
-     */
+    /** 新文件的属主与权限参照谁：原文件的属主与目录一致时按原文件，否则按所在目录 */
     private fun ownerReference(target: String): StructStat {
         val dir = Os.lstat(File(target).parent ?: "/")
         val file = try {
@@ -431,9 +406,8 @@ internal object FileOpsImpl {
     }
 
     /**
-     * 让本进程新建的 [path] 与 [reference] 同属主、同组、同权限：QQ 的缓存文件属于 QQ（组 ext_data_rw，权限 660），
-     * root / shell 新建的文件 QQ 读不到。root 直接改属主；shell（Shizuku）改不了属主，就放开读写权限 ——
-     * 文件所在的 QQ 目录只有 QQ 和系统能进，别的应用仍然碰不到它。
+     * 把 [path] 的属主与权限设成与 [reference] 一致，否则 QQ 读不到。shell 改不了属主，就放开读写；
+     * 其他应用进不了 QQ 的目录
      */
     private fun matchOwnership(path: String, reference: StructStat) {
         val owned = try {
@@ -446,7 +420,7 @@ internal object FileOpsImpl {
         Os.chmod(path, if (owned) mode else 0x1B6)
     }
 
-    /** 独占创建 [to]（已存在则失败，不覆盖）后整份复制 [from] 并落盘 */
+    /** 复制 [from] 并落盘，[to] 已存在时失败 */
     private fun copyExclusive(from: File, to: File) {
         to.parentFile?.mkdirs()
         if (!to.createNewFile()) throw IOException("${to.path} 已存在")
@@ -472,12 +446,7 @@ internal object FileOpsImpl {
         return "${stat.st_dev}:${stat.st_ino}:${stat.st_size}:$modified:$changed"
     }
 
-    /**
-     * 关联清理只能操作图片缓存；即使调用方意外传入 QQ 数据库，也拒绝修改。
-     * 按父目录解析真实路径（目录级符号链接照样识别）：同一批文件只分布在少数几个目录里，逐个 canonicalPath
-     * 要对每一级路径各 stat 一次，是批量移动里最慢的一步，这里按目录缓存。最后一级是符号链接的，
-     * 移动 / 删除前的 lstat 核验（必须是普通文件）与独占创建都会拒绝它。
-     */
+    /** 拒绝修改 QQ 的数据库。按解析符号链接后的真实路径判断，父目录的结果缓存下来 */
     private class MutationGuard {
         private val dirs = HashMap<String, String>()
 
@@ -494,7 +463,6 @@ internal object FileOpsImpl {
 
     // ---- QQ 缓存页 ----
 
-    /** 每个路径 [状态, 文件数, 字节数]（见 IFileOps.pathStats） */
     fun pathStats(paths: Array<String>): LongArray {
         val out = LongArray(paths.size * 3)
         paths.map { io.submit(Callable { measure(fastPath(it)) }) }.forEachIndexed { i, measured ->
@@ -506,7 +474,6 @@ internal object FileOpsImpl {
         return out
     }
 
-    /** [dir] 下占用最大的 [limit] 项（见 IFileOps.largestChildren） */
     fun largestChildren(dir: String, limit: Int): Array<String> {
         val base = fastPath(dir)
         val names = File(base).list() ?: return emptyArray()
@@ -526,10 +493,7 @@ internal object FileOpsImpl {
             .toTypedArray()
     }
 
-    /**
-     * 清空 QQ 的缓存目录（见 IFileOps.clearQqCache）：与 QQ 自己的 FileUtils.deleteFilesInDirectory 一样删掉里面的全部内容、
-     * 保留目录本身。只接受 [com.xjw.qalbum.qq.QqCacheTargets] 登记的目录（按真实路径核对）；遍历不跟随符号链接，链接本身照删。
-     */
+    /** 清空 QQ 的缓存目录（见 IFileOps.clearQqCache），按真实路径核对，不跟随符号链接 */
     fun clearQqCache(paths: Array<String>): LongArray {
         val out = LongArray(paths.size * 3)
         paths.forEachIndexed { i, path ->
@@ -546,7 +510,7 @@ internal object FileOpsImpl {
         return out
     }
 
-    /** 清空 [path] 里的内容、不核对是不是 QQ 登记的目录（[clearQqCache] 核对过再调；测试直接用）：[删掉的文件数, 字节数, 没删掉的项数] */
+    /** 清空 [path]，不核对是否为登记的目录；返回删掉的文件数、字节数与没删掉的项数 */
     internal fun clearContentsUnchecked(path: String): LongArray = clearContents(path).let { longArrayOf(it.files, it.bytes, it.failed) }
 
     private class Tree(val state: Long = PATH_PRESENT, var files: Long = 0, var bytes: Long = 0, var failed: Long = 0)
@@ -557,7 +521,7 @@ internal object FileOpsImpl {
         else -> PATH_ERROR
     }
 
-    /** 递归统计 [path]：不跟随符号链接，读不了的子目录跳过 */
+    /** 递归统计 [path]，不跟随符号链接，读不了的子目录跳过 */
     private fun measure(path: String): Tree {
         val stat = try {
             Os.lstat(path)
@@ -590,7 +554,7 @@ internal object FileOpsImpl {
         return tree
     }
 
-    /** 删掉 [path] 里的全部内容（[path] 是文件时删掉它）：先删文件，再从最深处删空目录 */
+    /** 删掉 [path] 里的全部内容，先删文件再删空目录 */
     private fun clearContents(path: String): Tree {
         val stat = try {
             Os.lstat(path)
@@ -601,7 +565,7 @@ internal object FileOpsImpl {
             return if (File(path).delete()) Tree(files = 1, bytes = stat.st_size) else Tree(failed = 1)
         }
         val result = Tree()
-        // 先序发现的子目录：倒过来删就是先删子目录、再删父目录
+        // 倒过来删就是先子目录后父目录
         val dirs = ArrayList<String>()
         val pending = ArrayDeque<String>()
         pending.add(path)
@@ -644,7 +608,7 @@ internal object FileOpsImpl {
     @Volatile
     private var walkSnapshot: WalkSnapshot? = null
 
-    /** 递归列出 [root] 下的普通文件（见 IFileOps.walkFiles）；同一 root 从 offset 0 起的连续翻页基于同一份快照 */
+    /** 递归列出 [root] 下的普通文件（见 IFileOps.walkFiles），连续翻页用同一份快照 */
     fun walkFiles(root: String, offset: Int, limit: Int): Array<String> {
         val cached = walkSnapshot
         val snap = if (offset > 0 && cached != null && cached.root == root) cached else {
@@ -665,7 +629,7 @@ internal object FileOpsImpl {
     private fun collectFiles(root: String): Array<String> {
         class Listed(val dirs: List<String>, val files: List<Pair<String, String>>)
 
-        /** 一个目录里的子目录与文件；读不了为 null */
+        /** 读不了时为 null */
         fun list(relative: String): Listed? {
             val dir = if (relative.isEmpty()) root else "$root/$relative"
             val names = File(dir).list() ?: return if (statLine(dir) == "M") Listed(emptyList(), emptyList()) else null
@@ -690,7 +654,7 @@ internal object FileOpsImpl {
         val found = ArrayList<Pair<String, String>>()
         var unreadable = false
         var level = listOf("")
-        // 一层一层往下，同一层的目录并行读
+        // 逐层往下，同一层的目录并行读
         repeat(MAX_WALK_DEPTH + 1) {
             val listed = level.map { dir -> io.submit(Callable { list(dir) }) }.map { it.get() }
             if (null in listed) unreadable = true

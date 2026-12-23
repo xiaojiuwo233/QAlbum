@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 首页「已清理」：压缩省下的空间也算，张数分开说删除和压缩 */
+/** 首页「已清理」的统计与文字 */
 class CleanedStatsTest {
 
     @Test

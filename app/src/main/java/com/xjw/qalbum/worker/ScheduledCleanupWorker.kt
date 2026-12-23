@@ -22,10 +22,7 @@ import org.koin.core.component.inject
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 
-/**
- * 定时清理 Worker：每周一次执行 [ScheduledCleanup]，移入了图片就发一条汇总通知（点开进 App）。
- * 设置里选了规则才排程（见 [schedule]），全部取消即撤掉。
- */
+/** 每周执行一次 [ScheduledCleanup]，有图片移入回收站时发通知 */
 class ScheduledCleanupWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -49,10 +46,7 @@ class ScheduledCleanupWorker(
         private const val NOTIFICATION_ID = 1101
         private const val INTERVAL_DAYS = 7L
 
-        /**
-         * 有规则要定时执行就排一个每周任务，一天后第一次执行，没有就撤掉。已经排着的保持不变；
-         * [restart] 时（又开了一条规则）从现在重新算起，新规则不用等到下个星期。
-         */
+        /** 有规则时排程，一天后第一次执行；没有就取消。[restart] 时从现在重新计时，新开的规则不用等到下一周 */
         fun schedule(context: Context, enabled: Boolean, restart: Boolean) {
             val work = WorkManager.getInstance(context)
             if (!enabled) {

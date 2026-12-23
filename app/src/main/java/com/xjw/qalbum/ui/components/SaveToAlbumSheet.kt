@@ -38,10 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.data.preferences.SettingsRepository
 
 /**
- * 保存到相册：选择目标子目录（含根目录）、临时新建目录、选择「保存后移入回收站」。
- *
- * 图库 / 详情 / 预览的「保存」共用。[onConfirm] 回传所选子目录（null = 根目录）与是否移入回收站；
- * 显示 / 关闭由外部状态控制（[onDismiss] 负责复位）。归档的图片不会删除，[allowTrash] 为 false 时不提供移入回收站。
+ * 保存到相册：选择或新建子目录，可以保存后移入回收站。[onConfirm] 传回子目录（null 为根目录）与是否移入回收站；
+ * [allowTrash] 为假时不提供后者
  */
 @Composable
 fun SaveToAlbumSheet(
@@ -53,7 +51,7 @@ fun SaveToAlbumSheet(
     allowTrash: Boolean = true,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selected by remember { mutableStateOf<String?>(null) } // null = 根目录
+    var selected by remember { mutableStateOf<String?>(null) } // null 为根目录
     var alsoTrash by remember { mutableStateOf(allowTrash) }
     var newDir by remember { mutableStateOf("") }
 
@@ -90,7 +88,7 @@ fun SaveToAlbumSheet(
                 }
             }
 
-            // 新建目录同步写入设置（全局可见），建好后自动选中
+            // 新建后自动选中
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

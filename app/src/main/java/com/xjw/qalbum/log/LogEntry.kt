@@ -2,7 +2,7 @@ package com.xjw.qalbum.log
 
 import android.util.Log
 
-/** 一条日志记录（message 可能含换行，如堆栈）。 */
+/** 一条日志，内容可能有多行 */
 data class LogEntry(
     val timeMillis: Long,
     val pid: Int,
@@ -12,7 +12,6 @@ data class LogEntry(
     val message: String,
 )
 
-/** 日志级别，char 与 logcat / [Log] 优先级对齐。 */
 enum class LogLevel(val char: Char, val priority: Int) {
     V('V', Log.VERBOSE),
     D('D', Log.DEBUG),
@@ -25,7 +24,7 @@ enum class LogLevel(val char: Char, val priority: Int) {
     companion object {
         fun fromPriority(p: Int): LogLevel = entries.firstOrNull { it.priority == p } ?: I
         fun fromChar(c: Char): LogLevel = when (c) {
-            'F' -> A // logcat 的 Fatal
+            'F' -> A
             else -> entries.firstOrNull { it.char == c } ?: I
         }
     }

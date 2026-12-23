@@ -34,13 +34,13 @@ import org.junit.runner.RunWith
 import timber.log.Timber
 import java.io.File
 
-/** 扫描管线：读不了的目录跳过、索引不动，一个也读不了才失败；列目录时连接断了重连再试；取消后的连带异常不当失败上报 */
+/** 扫描：读不了的目录跳过，连接断开时重连，取消不算失败 */
 @RunWith(AndroidJUnit4::class)
 class ScanPipelineTest {
     @get:Rule val database = TestDatabase()
     private val db get() = database.db
 
-    /** 放在内部存储：chmod 在这里才管用（外部存储经 FUSE，不看权限位） */
+    /** 放在内部存储，chmod 才有效 */
     private val base = File(appContext.filesDir, "scan-pipeline-test")
     private val root = File(base, "chatpic")
     private val denied = mutableListOf<File>()
@@ -61,7 +61,7 @@ class ScanPipelineTest {
     private fun picture(relative: String): File =
         File(root, relative).apply { parentFile!!.mkdirs(); writeBytes(solidJpeg(8, 8)) }
 
-    /** 像 Shizuku 碰到 QQ 只给自己开权限（0700）的目录那样读不了 */
+    /** 像 Shizuku 那样读不了这个目录 */
     private fun deny(relative: String) {
         val dir = File(root, relative)
         Os.chmod(dir.path, 0)
@@ -90,7 +90,7 @@ class ScanPipelineTest {
         val c = picture("chatraw/xyz/Cache_c")
         assertEquals(ScanProgress.Done(3), scan())
 
-        // 一个三字符目录、一整个来源目录读不了：读得了的照扫，读不了的不能当成图片都没了
+        // 读不了的目录里的图，不能标成已消失
         deny("chatimg/def")
         deny("chatraw")
         val d = picture("chatimg/abc/Cache_d")
@@ -114,7 +114,7 @@ class ScanPipelineTest {
         deny("chatraw")
         val failed = scan() as ScanProgress.Failed
         assertEquals("permission_denied", failed.code)
-        // 自动扫描不必退避重试：要用户换访问方式
+        // 要用户更换访问方式，不重试
         assertTrue(failed.needsUser)
         assertEquals(1, active(a))
     }
@@ -127,7 +127,7 @@ class ScanPipelineTest {
         File(root, "chatimg").deleteRecursively()
         val new = (0 until 3).map { picture("chatraw/%03x/Cache_n$it".format(it)) }
 
-        // 有一次没列全（再列一遍又有了）：不算消失，索引不动
+        // 有一次没列全，不算消失
         old.forEach { it.parentFile!!.mkdirs() }
         var listed = 0
         val partial = scan(
@@ -139,7 +139,7 @@ class ScanPipelineTest {
             },
         )
         assertEquals("vanished", (partial as ScanProgress.Failed).code)
-        // 分不出「读不了」和「空目录」的通道：照旧中止
+        // 分不出读不了和空目录的通道，一律中止
         File(root, "chatimg").deleteRecursively()
         val blind = scan(pipeline { object : ScanTransport by aidl() { override val reportsUnreadable = false } })
         assertEquals("vanished", (blind as ScanProgress.Failed).code)
@@ -166,7 +166,7 @@ class ScanPipelineTest {
         var first = true
         val result = scan(
             pipeline {
-                // 第一次连上的特权进程在列目录时没了
+                // 列目录时连接断开
                 if (first) DyingTransport(aidl()).also { first = false } else aidl()
             },
         )
@@ -176,7 +176,7 @@ class ScanPipelineTest {
 
     @Test
     fun aConnectionLostMidwayIsReopenedAndNothingIsMissed() {
-        // 分几批扫：第一次连上的特权进程在认第二批图时没了
+        // 认第二批图时连接断开
         val files = (0 until 600).map { picture("chatimg/%03x/Cache_$it".format(it)) }
         var probes = 0
         val result = scan(
@@ -201,14 +201,13 @@ class ScanPipelineTest {
         val errors = mutableListOf<Throwable>()
         val tree = object : Timber.Tree() {
             override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-                // 带异常的 error 日志会作为非致命错误上传（Analytics.errorTree）
+                // 带异常的 error 日志会作为非致命错误上传
                 if (priority >= Log.ERROR && t != null) synchronized(errors) { errors += t }
             }
         }
         Timber.plant(tree)
         try {
-            // 列目录卡在 binder 调用里时扫描被取消、服务随之解绑：那次调用以 DeadObjectException 返回，
-            // 或者收尾时别处抛了个普通异常
+            // 取消时进行中的调用可能抛出这两种异常
             for (thrown in listOf(DeadObjectException(), IllegalStateException("closed"))) {
                 opened = 0
                 val listing = CompletableDeferred<Unit>()
@@ -234,7 +233,6 @@ class ScanPipelineTest {
         }
     }
 
-    /** 列目录时特权进程刚好没了 */
     private class DyingTransport(real: ScanTransport) : ScanTransport by real {
         override suspend fun listSubdirs(root: String): List<DirStat> = throw DeadObjectException()
     }

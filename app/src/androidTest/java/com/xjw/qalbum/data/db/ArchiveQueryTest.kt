@@ -21,10 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * 归档：按整张图（家族）归档、隐藏 / 照常显示、归档页每张图一格、后来的版本跟上、扫描标 missing 与复活后重新隐藏、
- * 取消归档，以及按来源范围归档（共用的也算）。
- */
+/** 归档：按整张图归档与取消、隐藏与显示、归档页的内容，以及按来源范围归档 */
 @RunWith(AndroidJUnit4::class)
 class ArchiveQueryTest {
     @get:Rule val database = TestDatabase()

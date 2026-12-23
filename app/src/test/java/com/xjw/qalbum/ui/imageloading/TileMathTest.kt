@@ -5,7 +5,7 @@ import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 大图分块显示：采样倍数、EXIF 方向换算、可见图块的顺序与重叠 */
+/** 看图分块的坐标换算 */
 class TileMathTest {
     @Test
     fun `采样倍数取不比屏幕糊的 2 的幂`() {

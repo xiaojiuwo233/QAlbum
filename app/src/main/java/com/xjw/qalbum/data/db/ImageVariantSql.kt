@@ -3,15 +3,10 @@ package com.xjw.qalbum.data.db
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * 图片家族（同一张 QQ 图片的原图 / 预览图 / 缩略图）的派生字段维护。
- *
- * 家族键 `variant_group` 由路径算出（见 QqCachePaths.familyKey）。家族成员的大小 / 类型变化，或者状态在
- * 「看得到」（active、thumbnail_trash）与「看不到」之间变化时，触发器重算这个家族（成员通常 2~4 个）；
- * 看不到的几种状态之间互相变化（移入回收站、恢复中途的那几步）不影响结果，不重算：
- * - 代表图：在图库可见的成员（active 且非缩略图）里最大的那张；其余可见成员 `variant_hidden = 1`；
- * - 代表图记录家族现存版本数（缩略图也算在内，≥2 个版本才记）；
- * - `variant_bytes` 是合并显示时这张图的大小：代表图为全部版本合计，其余（含不属于任何家族的图）为自身大小，
- *   按大小排序与分组都用它。
+ * 图片家族的派生字段，成员的大小、类型或可见状态变化时由触发器重算：
+ * - 代表图：图库可见的成员里最大的那张，其余 `variant_hidden = 1`；
+ * - `variant_count`：代表图记录家族的版本数，至少 2 个才记；
+ * - `variant_bytes`：代表图为整组合计，其余为自身大小，合并显示时按它排序与分组。
  */
 object ImageVariantSql {
 
@@ -28,19 +23,19 @@ object ImageVariantSql {
     private fun stackCount(group: String) = "(CASE WHEN id = ${rep(group)} AND ${count(group)} >= 2 THEN ${count(group)} ELSE 0 END)"
     private fun stackBytes(group: String) = "(CASE WHEN id = ${rep(group)} AND ${count(group)} >= 2 THEN ${bytes(group)} ELSE size END)"
 
-    /** 重算一个家族（在触发器里 [group] 为 NEW / OLD 的列，子查询对整条语句只算一次） */
+    /** 重算一个家族；在触发器里 [group] 为 NEW 或 OLD 的列 */
     private fun recomputeFamily(group: String) =
         "UPDATE images SET variant_hidden = ${hidden(group)}, variant_count = ${stackCount(group)}, " +
             "variant_bytes = ${stackBytes(group)} WHERE variant_group = $group;"
 
-    /** 重算一个家族，家族键是参数 ?1（成员换了家族时用：触发器只管状态 / 大小 / 类型的变化） */
+    /** 重算一个家族，家族键为参数 ?1；改家族键时用，触发器不管这种变化 */
     val recomputeGroup: String = recomputeFamily("?1").removeSuffix(";")
 
-    /** 家族重算会看的状态（[count]、[bytes] 算的就是这两种） */
+    /** 计入版本数与合计大小的状态 */
     private const val VISIBLE = "'active', 'thumbnail_trash'"
 
     fun createTriggers(db: SupportSQLiteDatabase) {
-        // 家族里的第一张不用算：入库时就按自身大小写好了
+        // 家族里的第一张不用算，入库时已按自身大小写好
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_variants_insert
             AFTER INSERT ON images
             WHEN EXISTS (SELECT 1 FROM images WHERE variant_group = NEW.variant_group AND id <> NEW.id)
@@ -54,7 +49,7 @@ object ImageVariantSql {
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_variants_delete
             AFTER DELETE ON images WHEN OLD.variant_group IS NOT NULL
             BEGIN ${recomputeFamily("OLD.variant_group")} END""")
-        // 不属于任何家族的图：合并显示时的大小就是自身大小
+        // 不属于任何家族的图，大小就是自身大小
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS image_plain_bytes_update
             AFTER UPDATE OF size ON images WHEN NEW.variant_group IS NULL AND NEW.variant_bytes IS NOT NEW.size
             BEGIN UPDATE images SET variant_bytes = NEW.size WHERE id = NEW.id; END""")

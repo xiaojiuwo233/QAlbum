@@ -4,10 +4,7 @@ import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.xjw.qalbum.data.db.dao.ImageDao
 
-/**
- * 先取一页 id，再按 id 读出这一页的整行（[rows]，返回 id → 行）。Room 分页会把整条查询包起来数总数，Android 14 及以前的 SQLite
- * 为此要把每一行都读一遍；查询只取 id 时，数总数和跳过前面的行都只读索引。
- */
+/** 先取一页 id，再按 id 读整行（[rows]）。Room 会把查询包起来数总数，查询只取 id 时数总数只读索引 */
 internal class IdPagingSource<T : Any>(
     private val ids: PagingSource<Int, ImageDao.IdRow>,
     private val rows: suspend (List<Long>) -> Map<Long, T>,

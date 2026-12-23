@@ -40,10 +40,7 @@ import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 import java.io.File
 
-/**
- * 批量移入回收站 / 永久删除 / 清空回收站：整批处理后的文件、记录、图片状态与缩略图（文件操作在本进程内执行，
- * 走与特权进程相同的 [FileOpsImpl]），以及删除确认弹窗里「共用」的张数。
- */
+/** 批量移入回收站、永久删除与恢复后的文件、记录与缩略图 */
 @RunWith(AndroidJUnit4::class)
 class PictureBatchDeleteTest {
     @get:Rule val database = TestDatabase("batch-delete-test.db")
@@ -62,7 +59,7 @@ class PictureBatchDeleteTest {
         db.addOrigins(qqOrigin("origin", md5(1), senderName = "Alice"))
         sources.reconcileLinks()
         QqSourceStatsBuilder(db).rebuild {}
-        // .jpg 尚未扫描入库，仍应由精确缓存名发现并一起清理。
+        // 还没入库的 .jpg 别名也能找到
         val jpg = File(family.raw.path + ".jpg")
         family.raw.copyTo(jpg)
         val expected = family.raw.readBytes()
@@ -115,7 +112,7 @@ class PictureBatchDeleteTest {
         val files get() = listOf(img, raw, thumb, hd)
     }
 
-    /** 每张图有原图 / 预览图 / 缩略图（已入库）与高清缩略图（未入库，删除时登记）；返回各组与所选的原图 id */
+    /** 每张图有三个已入库的版本，高清缩略图没有入库；返回各组与原图的 id */
     private suspend fun seed(count: Int): Pair<List<Family>, List<Long>> {
         val raw = solidJpeg(1600, 1200)
         val img = solidJpeg(800, 600)
@@ -194,10 +191,10 @@ class PictureBatchDeleteTest {
         QqSourceStatsBuilder(db).rebuild {}
         assertEquals(listOf(1, 1, 1), sharedCounts())
 
-        // 抽掉投影里的一行（只为看出用的是哪一边）：投影与关联一致时用投影
+        // 抽掉投影里的一行，用来判断查的是哪一边
         db.exec("DELETE FROM qq_image_contexts WHERE image_id = $shared AND conversation_id = (SELECT id FROM qq_source_facets WHERE kind = 0 AND `key` = 'other')")
         assertEquals(listOf(0, 0, 0), sharedCounts())
-        // 有读取进行到一半（新关联还没投影）、或者在等整体重建时，回到逐条消息核对
+        // 读取进行到一半或等待重建时，逐条核对消息
         settings.setQqReadBaseline("0:0:0:0")
         assertEquals(listOf(1, 1, 1), sharedCounts())
         settings.setQqReadBaseline(null)
@@ -306,7 +303,7 @@ class PictureBatchDeleteTest {
         assertEquals(family.img.path, db.imageDao().getAnyByPaths(listOf(family.img.path)).single().path)
     }
 
-    /** QQ 又下载过、后来又没了：库里还留着那一行，磁盘上没有文件。照常恢复，不能当成已有文件把回收站里的删掉 */
+    /** 库里还留着一行，但磁盘上没有文件：照常恢复，不能把回收站里的删掉 */
     @Test
     fun restoreIgnoresRowsWhoseFileIsGone() = runBlocking {
         val (families, ids) = seed(2)
@@ -323,7 +320,7 @@ class PictureBatchDeleteTest {
         stale.forEach { assertEquals("missing", db.imageDao().getById(it)!!.status) }
     }
 
-    /** 同一张图删过两次（中间 QQ 又下载过）：一起恢复时先送回一份，另一份算原位置已有文件，不连累同批的其他图 */
+    /** 同一张图删过两次，一起恢复时先送回一份，不影响其他图 */
     @Test
     fun restoreOneOfTwoCopiesOfThePicture() = runBlocking {
         val (families, ids) = seed(2)
@@ -349,7 +346,7 @@ class PictureBatchDeleteTest {
         assertEquals(1, db.int("SELECT COUNT(*) FROM images WHERE path = ? AND status = 'active'", twice.raw.path))
     }
 
-    /** 恢复时原来的分桶目录、来源目录已经不在（重装过 QQ）：补建后照常送回 */
+    /** 原来的目录已不在，补建后送回 */
     @Test
     fun restoreRecreatesMissingFolders() = runBlocking {
         for (renames in listOf(true, false)) {
@@ -365,7 +362,7 @@ class PictureBatchDeleteTest {
         }
     }
 
-    /** 复制进回收站途中进程没了：半截的、完整的副本都作废，图片放回原样 */
+    /** 复制途中进程退出：副本作废，图片放回原样 */
     @Test
     fun copiesLeftByAnInterruptedMoveAreDropped() = runBlocking {
         val (families, ids) = seed(2)
@@ -393,7 +390,7 @@ class PictureBatchDeleteTest {
         assertTrue(copies.none { it.exists() })
     }
 
-    /** 复制进回收站途中点停止：交给特权进程的那几批删完才对账，每个文件要么在原处、要么在回收站，不多不少 */
+    /** 复制途中停止：每个文件要么在原处，要么在回收站 */
     @Test
     fun stoppingACopyLosesNothing() = runBlocking {
         val (families, ids) = seed(101)
@@ -449,7 +446,7 @@ class PictureBatchDeleteTest {
         PictureFamilyPlanner(db, root.path).batches(ids, PictureDeleteOptions(), bound) { groups -> result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE) }
         assertEquals(PictureDeleteResult(pictures = 12, files = 48, selectedProcessed = 12, bytes = sizes.values.sum()), result)
         assertEquals(0, families.sumOf { family -> family.files.count { it.exists() } })
-        // 复制用的描述符都关了：不关的话清空回收站也不还空间
+        // 描述符都已关闭，否则删掉的文件仍占着空间
         val open = File("/proc/self/fd").listFiles().orEmpty().mapNotNull { runCatching { Os.readlink(it.path) }.getOrNull() }
         assertEquals(emptyList<String>(), open.filter { it.startsWith(trash.path) })
         val records = records()
@@ -459,7 +456,7 @@ class PictureBatchDeleteTest {
             assertEquals(sizes.getValue(copy.name.substringAfter('_').substringAfter('_')), copy.length())
         }
 
-        // 恢复时改名同样送不回去（各应用目录有各自的存储配额）：复制回原位置，内容与修改时间不变，回收站副本删掉
+        // 恢复时不能改名就复制回去，内容与修改时间不变
         records.map { it[3]!! }.distinct().forEach { group ->
             assertEquals(LinkedPictureOperations.RestoreOutcome.RESTORED, ops.restore(db.cleanupDao().getQuarantineGroup(group)).outcome)
         }
@@ -479,7 +476,7 @@ class PictureBatchDeleteTest {
         val bytes = families.filter { it !== changed }.sumOf { family -> family.files.sumOf { it.length() } }
         var result = PictureDeleteResult()
         PictureFamilyPlanner(db, root.path).batches(ids, PictureDeleteOptions(), bound) { groups ->
-            // 规划之后 QQ 改写了其中一张原图：这一组整组放回原处，其余照常移入
+            // 规划之后变过的那一组放回原处，其余照常移入
             changed.raw.appendBytes(byteArrayOf(1))
             result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE)
         }

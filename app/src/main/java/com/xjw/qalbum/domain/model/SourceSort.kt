@@ -1,6 +1,6 @@
 package com.xjw.qalbum.domain.model
 
-/** QQ 来源图片的排列方式：日期 / 大小 × 降序 / 升序 */
+/** 按日期或大小排列，降序或升序 */
 enum class SourceSort(val label: String, val byDate: Boolean, val descending: Boolean) {
     DATE_DESC("最新优先", byDate = true, descending = true),
     DATE_ASC("最早优先", byDate = true, descending = false),
@@ -12,7 +12,7 @@ enum class SourceSort(val label: String, val byDate: Boolean, val descending: Bo
     }
 }
 
-/** QQ 来源分类（群聊 / 私聊 / 发送人）列表的排序 */
+/** 来源分类列表的排序 */
 enum class SourceFacetOrder(val label: String) {
     BYTES("占用空间"),
     COUNT("数量"),

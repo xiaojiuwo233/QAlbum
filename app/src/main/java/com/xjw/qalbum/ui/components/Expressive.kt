@@ -64,13 +64,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-// ──────────────────────────────────────────────────────────────────
-// 分段列表（M3 Expressive segmented list）
-// 同组列表项之间留 2dp 缝隙，首项上角、末项下角用大圆角，中间项小圆角；
-// 按下或选中时圆角向外形变，与按钮的按压形变保持同一手感。
-// ──────────────────────────────────────────────────────────────────
+// ---- 分段列表：同组各项间隔 2 dp，首尾用大圆角，按下或选中时圆角变形 ----
 
-/** 分段列表中某一项的位置 */
+/** 在分段列表中的位置 */
 @Immutable
 data class SegmentPosition(val index: Int, val count: Int) {
     val isFirst: Boolean get() = index == 0
@@ -88,23 +84,20 @@ object SegmentedDefaults {
     val EmphasizedCorner: Dp = 16.dp
 }
 
-/** 分段项外形：圆角随位置 / 按压 / 选中状态以 spring 动画过渡 */
+/** 分段项的外形，圆角随位置、按压与选中变化 */
 @Composable
 fun animatedSegmentShape(position: SegmentPosition, emphasized: Boolean = false): Shape {
     val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
     val inner = if (emphasized) SegmentedDefaults.EmphasizedCorner else SegmentedDefaults.InnerCorner
     val top by animateDpAsState(if (position.isFirst) SegmentedDefaults.OuterCorner else inner, spec, label = "segTop")
     val bottom by animateDpAsState(if (position.isLast) SegmentedDefaults.OuterCorner else inner, spec, label = "segBottom")
-    // 空间 spring 带回弹，圆角可能短暂越过目标，负值会让 RoundedCornerShape 抛异常
+    // 弹簧回弹可能短暂为负，负圆角会抛异常
     val safeTop = top.coerceAtLeast(0.dp)
     val safeBottom = bottom.coerceAtLeast(0.dp)
     return RoundedCornerShape(topStart = safeTop, topEnd = safeTop, bottomStart = safeBottom, bottomEnd = safeBottom)
 }
 
-/**
- * 分段组构建器：在普通 lambda 里按条件 `item {}`，渲染时自动知道每项的位置。
- * 新增项淡入展开，组高度变化平滑过渡。
- */
+/** 分段组：按条件添加各项，位置自动计算 */
 class SegmentedGroupScope internal constructor() {
     internal val entries = mutableListOf<Pair<Any?, @Composable (SegmentPosition) -> Unit>>()
 
@@ -145,7 +138,7 @@ fun SegmentedGroup(
     }
 }
 
-/** 分段列表项：标准 [ListItem] 包进分段外形容器，点击带涟漪与按压形变 */
+/** 分段列表项 */
 @Composable
 fun SegmentedListItem(
     position: SegmentPosition,
@@ -192,7 +185,7 @@ fun SegmentedListItem(
     }
 }
 
-/** 进入二级页的分段项：前导图标 + 标题 + 说明 + 尾部箭头 */
+/** 进入二级页的分段项 */
 @Composable
 fun SegmentedNavigationItem(
     position: SegmentPosition,
@@ -215,7 +208,7 @@ fun SegmentedNavigationItem(
     )
 }
 
-/** 开关分段项：整行可点，尾部 M3 开关（选中时拇指带对勾）；[leading] 不为空时代替 [icon] */
+/** 开关分段项，整行可点；[leading] 不为空时代替 [icon] */
 @Composable
 fun SegmentedSwitchItem(
     position: SegmentPosition,
@@ -248,7 +241,7 @@ fun SegmentedSwitchItem(
     )
 }
 
-/** 承载自定义内容（输入框、滑块、按钮行）的分段容器 */
+/** 放自定义内容的分段容器 */
 @Composable
 fun SegmentedCard(
     position: SegmentPosition,
@@ -270,11 +263,8 @@ fun SegmentedCard(
     }
 }
 
-// ──────────────────────────────────────────────────────────────────
-// 标题、图标、状态
-// ──────────────────────────────────────────────────────────────────
+// ---- 标题、图标与状态 ----
 
-/** 分组小标题 */
 @Composable
 fun SectionHeader(
     text: String,
@@ -297,7 +287,6 @@ fun SectionHeader(
     }
 }
 
-/** 色调容器中的图标（列表前导、卡片标题） */
 @Composable
 fun ShapeIcon(
     icon: ImageVector,
@@ -315,7 +304,6 @@ fun ShapeIcon(
     }
 }
 
-/** 返回按钮：按压时形变的标准图标按钮 */
 @Composable
 fun BackButton(onClick: () -> Unit) {
     IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
@@ -323,9 +311,6 @@ fun BackButton(onClick: () -> Unit) {
     }
 }
 
-/**
- * 空状态：图标放在 Expressive 曲奇形容器里，入场时轻微放大淡入。
- */
 @Composable
 fun EmptyState(
     icon: ImageVector,
@@ -382,7 +367,6 @@ fun EmptyState(
     }
 }
 
-/** 加载中：Expressive 形变加载指示器 */
 @Composable
 fun LoadingState(modifier: Modifier = Modifier, label: String? = null) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -396,7 +380,7 @@ fun LoadingState(modifier: Modifier = Modifier, label: String? = null) {
     }
 }
 
-/** 波浪进度条：[fraction] 为 null 时不确定进度；确定进度时数值变化平滑过渡 */
+/** [fraction] 为 null 时显示不确定进度 */
 @Composable
 fun WavyProgress(fraction: Float?, modifier: Modifier = Modifier) {
     if (fraction == null) {
@@ -414,7 +398,7 @@ fun WavyProgress(fraction: Float?, modifier: Modifier = Modifier) {
     }
 }
 
-/** 普通确认对话框（带图标，危险操作的确认按钮使用错误色） */
+/** 确认对话框，危险操作的确认按钮用错误色 */
 @Composable
 fun ConfirmDialog(
     title: String,

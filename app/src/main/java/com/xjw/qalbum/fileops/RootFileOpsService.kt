@@ -5,12 +5,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import com.topjohnwu.superuser.ipc.RootService
 
-/**
- * Root 宿主：libsu [RootService]，运行在 uid 0 的独立进程。
- *
- * libsu 通过 su 启动该进程并自举 binder，不需要 manifest 声明；
- * 远程进程按类名反射实例化本类（见 proguard keep 规则）。
- */
+/** Root 的文件服务，由 libsu 在独立进程里启动，按类名反射创建（见 proguard 规则） */
 class RootFileOpsService : RootService() {
 
     override fun onBind(intent: Intent): IBinder = object : FileOpsBinder() {

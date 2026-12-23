@@ -86,11 +86,11 @@ fun ImageDetailScreen(
     archiveOnly: Boolean = false,
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
-    /** 看图的共享元素转场进行中：顶部信息和底部操作栏画到飞行的图上面 */
+    /** 看图转场进行中 */
     imageTransition: Boolean = false,
     viewModel: ImageDetailViewModel = koinViewModel(),
 ) {
-    // 在组合里同步加载：从网格点开的图第一帧就画出来（共享元素转场要从第一帧就有终点）
+    // 同步加载，第一帧就画出图片，共享元素才有终点
     viewModel.load(imageId, archiveOnly)
     val state by viewModel.state.collectAsState()
     val toast by viewModel.toast.collectAsState()
@@ -167,7 +167,7 @@ private fun ImmersivePhotoViewer(
     state: ImageDetailState.Ready,
     entityFor: suspend (Long) -> ImageEntity?,
     onBack: () -> Unit,
-    /** 翻到了这张图（pager 停稳后） */
+    /** 翻到了这张图 */
     onPageSelected: (Long) -> Unit,
     onSelectVariant: (Long) -> Unit,
     onToggleArchive: () -> Unit,
@@ -176,7 +176,7 @@ private fun ImmersivePhotoViewer(
     onOpenExternal: () -> Unit,
     onMoveToTrash: (PictureDeleteOptions) -> Unit,
     onDeletePermanently: (PictureDeleteOptions) -> Unit,
-    /** 从归档页打开：归档的图可以在这里删除 */
+    /** 从归档页打开，归档的图也可删除 */
     archiveOnly: Boolean = false,
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
@@ -189,7 +189,7 @@ private fun ImmersivePhotoViewer(
     val chromeSlideIn = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val chromeSlideOut = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val latestOnPageSelected by rememberUpdatedState(onPageSelected)
-    // pager 的页数、key、每页的图都从 pagerIds 读：换窗口时和页码一起改（见 FollowIds）
+    // 页数、key 与图片都从这里读，换窗口时与页码一起改（见 FollowIds）
     val pagerIds = remember { mutableStateOf(state.ids) }
     val pagerState = rememberPagerState(
         initialPage = state.currentIndex,
@@ -216,11 +216,11 @@ private fun ImmersivePhotoViewer(
                 val currentId = state.ids.getOrNull(state.currentIndex)
                 FullscreenPhoto(
                     id = id,
-                    // 当前页显示正在选中的版本（合并显示时可在底部版本条切换）
+                    // 当前页可能显示的是其他版本
                     fallback = if (id == currentId) state.current else null,
                     entityFor = entityFor,
                     isActive = page == pagerState.currentPage,
-                    // 共享元素只挂在当前这张图上（按 id 认，不看 pager 的页码：补齐前后的图时页码会变）
+                    // 按 id 判断当前图：补齐前后的图时页码会变
                     shared = id == currentId,
                     resetSignal = viewer.zoomReset,
                     onTap = viewer::toggleChrome,
@@ -238,7 +238,7 @@ private fun ImmersivePhotoViewer(
                     .align(Alignment.TopCenter)
                     .aboveSharedImages(sharedScope, animatedScope, imageTransition),
             ) {
-                // 窗口化后 ids 只是时间线片段：序号 = 窗口首元素全序 rank + 窗口内下标
+                // ids 只是时间线的一段，序号要加上它的起点
                 val index = (state.rankOffset + state.currentIndex).coerceIn(0, (state.totalCount - 1).coerceAtLeast(0))
                 val image = state.current
                 ViewerTopBar(
@@ -312,10 +312,8 @@ private fun ImmersivePhotoViewer(
 }
 
 /**
- * 把 [ids] 交给 pager（写进 [pagerIds]，pager 的页数、key、每页的图都从那里读）。换了一份（补齐前后的图、续页、删图）时，
- * 同时把 [pagerState] 挪到正在看的那张图在新 ids 里的位置（那张图不在了就到 [fallbackPage]）。
- * pager 要是先拿到新 ids、页码还没动：它按 key 对位只在当前页前后一百来项里找，找不到就先换成别的图，当前这张图整个重建 ——
- * 共享元素当成新的一张，从格子里再飞一次。从图库靠后的位置点开的图都会这样：窗口补齐后它前面一下多出几百张。
+ * 把 [ids] 交给 pager，同时把页码移到当前图的新位置，当前图不在时到 [fallbackPage]。
+ * 必须一起改：pager 只在附近一百来项里按 key 找，找不到会先换成别的图，当前图重建后共享元素会再飞一次
  */
 @Composable
 internal fun FollowIds(pagerState: PagerState, pagerIds: MutableState<List<Long>>, ids: List<Long>, fallbackPage: Int) {
@@ -341,11 +339,11 @@ private fun FullscreenPhoto(
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
 ) {
-    // 当前页用 fallback（已加载的 current，可能是切换到的其他版本）立即显示；相邻页按 id 异步取实体
+    // 当前页立即显示已加载的图，相邻页按 id 加载
     val loaded by produceState<ImageEntity?>(initialValue = fallback, key1 = id) {
         if (value == null) value = entityFor(id)
     }
-    // 打开的转场结束后长图才自动放大；返回时先缩回整张再飞回格子（看 NavHost 那一层，见 AppNavigation.page）
+    // 是否在转场，看 NavHost 那一层（见 AppNavigation.page）
     val pageTransition = animatedScope?.transition
     val navTransition = pageTransition?.let { it.parentTransition ?: it }
     val settled = navTransition == null || navTransition.currentState == navTransition.targetState
@@ -366,9 +364,9 @@ private fun FullscreenPhoto(
             onTap = onTap,
             onZoomChanged = onZoomChanged,
             aspectRatio = entity.aspectRatioOrNull(),
-            // 只有当前这张图参与共享元素：翻过页后留在内存里的相邻页不会在返回时一起飞回各自的格子
+            // 只有当前图参与共享元素，否则翻过的页会一起飞回
             imageModifier = Modifier.sharedImage("image-$id", if (shared) sharedScope else null, animatedScope),
-            // 网格小图先顶上，放大动画一开始就有图
+            // 网格里的小图先顶上
             placeholderKey = TileImageKeys[id],
             settled = settled,
             leaving = leaving,
@@ -419,6 +417,6 @@ private fun CenteredText(text: String) {
     }
 }
 
-/** 图片的宽 / 高（库里没记宽高时为 null） */
+/** 库里没有宽高时为 null */
 private fun ImageEntity.aspectRatioOrNull(): Float? =
     if (width > 0 && height > 0) width.toFloat() / height else null

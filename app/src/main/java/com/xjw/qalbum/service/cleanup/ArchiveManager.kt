@@ -21,13 +21,8 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
- * 归档（原「收藏」）：归档的图片任何清理都不会删除，默认只在归档页出现。
- *
- * - 总是按整张图归档：同一张 QQ 图片的原图 / 预览图 / 缩略图一起；之后才入库或重新出现的版本
- *   （如后来下载的原图）在扫描结束时补上（[sync]）。
- * - 「归档的图片也在图库中显示」关闭时，归档的行 `status = archived`：图库、来源、标签、搜索、缩略图页
- *   都只认 active / thumbnail_trash，自然看不到它们，来源统计也不再计入；打开后恢复原状态，像收藏一样照常显示。
- * - 删除前的核查把归档当作保护（is_protected），整组跳过；archived 本身也不在可删除的状态里。
+ * 归档：归档的图片任何清理都不会删除，默认只在归档页显示。总是连同同一张图的其他版本一起。
+ * 不显示时行的 `status` 为 archived，图库、来源与规则都看不到；设为照常显示时保持原状态
  */
 class ArchiveManager(
     private val db: AppDatabase,
@@ -40,7 +35,7 @@ class ArchiveManager(
     /** 归档页查询用的状态，随设置变化 */
     val pageStatuses: Flow<List<String>> = settings.archiveVisible.map(::statusesOf)
 
-    /** 启动时与设置切换后让数据库与设置一致 */
+    /** 启动时与设置切换后，让数据库与设置一致 */
     fun start() {
         appScope.launch {
             settings.archiveVisible.collect { visible ->
@@ -49,11 +44,11 @@ class ArchiveManager(
         }
     }
 
-    /** 归档页看图的左右滑动顺序：与归档页相同 */
+    /** 归档页看图左右滑动的顺序 */
     suspend fun orderedIds(sort: SourceSort): List<Long> =
         db.gridIndex(ArchiveSql.index(pageStatuses.first(), sort)) { 0L to TimelineSection.Size(0, Long.MAX_VALUE) }.ids.asList()
 
-    /** 归档这些图（连同同一张图的其他版本）；返回处理的张数。[from] 是用户从哪里归档的（统计用，自动的不传） */
+    /** 归档这些图，返回张数。[from] 是入口，供统计用，自动归档不传 */
     suspend fun archive(ids: Collection<Long>, from: String? = null): Int = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext 0
         images.archive(ids.distinct(), hidden = !settings.archiveVisible.first())
@@ -79,13 +74,10 @@ class ArchiveManager(
         db.qqSourceDao().queryArchiveCounts(QqScopeSql.archiveCounts(scope))
     }
 
-    /**
-     * 归档一个来源范围（某个群 / 某人，可再按成员或会话筛选）里的全部图片与 QQ 缩略图：共用的照样归档，
-     * 同一张图的其他版本一起。分块进行（每块一个事务），[onProgress]（已处理, 总数）。返回归档的张数。
-     */
+    /** 归档一个来源范围里的全部图片与缩略图，共用的也归档。分块提交，返回张数 */
     suspend fun archiveScope(scope: QqScopeIds, onProgress: ((done: Int, total: Int) -> Unit)? = null): Int =
         withContext(Dispatchers.IO) {
-            // 总数只为显示进度：自动归档不显示，不必先把整个范围统计一遍
+            // 总数只用来显示进度，不显示时不必统计
             val total = if (onProgress == null) 0 else scopeCounts(scope).run { images + thumbs }
             val hidden = !settings.archiveVisible.first()
             val sources = db.qqSourceDao()
@@ -104,10 +96,7 @@ class ArchiveManager(
             done
         }
 
-    /**
-     * 自动归档名单：名单里每个范围（会话 / 发送人，或会话里的某个成员）还没归档的图片与缩略图一并归档。
-     * 读取来源（统计整理完）和每次扫描结束后执行；分类还没整理出来的范围先跳过，下次再补。返回归档的张数。
-     */
+    /** 把自动归档名单里各范围还没归档的图片归档，返回张数。读取来源与扫描结束后执行，分类还没建好的下次再补 */
     suspend fun applyAutoArchive(): Int = withContext(Dispatchers.IO) {
         val sources = db.qqSourceDao()
         var total = 0

@@ -6,7 +6,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal object ImageZoomGeometry {
-    /** 长图：高宽比至少 3，并且比视口细长得多（1.4 倍以上）。整张放下太窄看不清 */
+    /** 长图：高宽比至少为 3，且比视口细长 1.4 倍以上 */
     private const val LONG_MIN_ASPECT = 3f
     private const val LONG_OVER_VIEWPORT = 1.4f
 
@@ -19,14 +19,14 @@ internal object ImageZoomGeometry {
     fun zoomOffset(offset: Offset, centroid: Offset, center: Offset, ratio: Float, pan: Offset = Offset.Zero): Offset =
         (offset - (centroid - center)) * ratio + (centroid - center) + pan
 
-    /** 整张放进视口时的大小（[image] 只看宽高比；不知道时按视口） */
+    /** 整张放进视口时的大小，[image] 只看宽高比 */
     fun fitted(viewport: Size, image: Size): Size {
         if (image.width <= 0f || image.height <= 0f || !image.width.isFinite() || !image.height.isFinite()) return viewport
         val fit = min(viewport.width / image.width, viewport.height / image.height)
         return Size(image.width * fit, image.height * fit)
     }
 
-    /** 放大到 [scale] 时能平移的最大距离（左右、上下各自） */
+    /** 放大到 [scale] 时能平移的最大距离 */
     fun maxPan(scale: Float, viewport: Size, image: Size): Offset {
         val fitted = fitted(viewport, image)
         return Offset(
@@ -35,7 +35,7 @@ internal object ImageZoomGeometry {
         )
     }
 
-    /** 往 [dx] 的方向（正 = 手指往右）还能不能横着拖；拖到边了就把横滑交给翻页 */
+    /** 往 [dx] 的方向还能不能拖动；到边后横滑交给翻页 */
     fun canPanX(offset: Offset, scale: Float, viewport: Size, image: Size, dx: Float): Boolean {
         val maxX = maxPan(scale, viewport, image).x
         if (maxX < 0.5f) return false
@@ -47,13 +47,13 @@ internal object ImageZoomGeometry {
         return image.height / image.width >= max(LONG_MIN_ASPECT, viewport.height / viewport.width * LONG_OVER_VIEWPORT)
     }
 
-    /** 宽度占满视口要放大的倍数（相对整张放下） */
+    /** 宽度占满视口需要的倍数 */
     fun fillWidthScale(viewport: Size, image: Size): Float {
         val fitted = fitted(viewport, image)
         return if (fitted.width > 0f) max(1f, viewport.width / fitted.width) else 1f
     }
 
-    /** 放大到 [scale] 时图片顶边贴着视口顶边（左右居中） */
+    /** 图片顶边贴着视口顶边时的偏移 */
     fun topAligned(scale: Float, viewport: Size, image: Size): Offset =
         Offset(0f, maxPan(scale, viewport, image).y)
 }

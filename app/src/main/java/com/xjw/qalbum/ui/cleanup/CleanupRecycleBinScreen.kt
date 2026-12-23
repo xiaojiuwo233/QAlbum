@@ -91,17 +91,13 @@ import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
-/** 要确认的操作（永久删除与恢复都要确认） */
+/** 需要确认的操作 */
 private enum class BinConfirm { PURGE, PURGE_ALL, DELETE_ORIGINALS, DELETE_ALL_ORIGINALS, RESTORE, RESTORE_ARCHIVE, RESTORE_ORIGINALS }
 
-/** 看图时点了恢复（[archive] 为恢复并归档）或还原原图，等确认 */
+/** 看图时选择的恢复，等待确认；[archive] 为恢复并归档 */
 private data class PendingRestore(val image: ImageEntity, val archive: Boolean)
 
-/**
- * 回收站：移入回收站的图与压缩前的原图两类，网格同图库（日期按移入回收站的时间分组、标题带到期天数，可按大小排、
- * 按删除原因筛选；长按拖动多选、点标题选整组、捏合改列数）。选中后恢复、恢复并归档或永久删除（原图：还原或删除），
- * 点开单张也能处理，详情里有删除原因与到期时间。
- */
+/** 回收站：移入回收站的图与压缩前的原图，网格与多选同图库，可以按删除原因筛选 */
 @Composable
 fun CleanupRecycleBinScreen(
     contentPadding: PaddingValues,
@@ -126,20 +122,20 @@ fun CleanupRecycleBinScreen(
     var selected by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirm by rememberSaveable { mutableStateOf<BinConfirm?>(null) }
     var preview by remember { mutableStateOf<Pair<List<ImageEntity>, Int>?>(null) }
-    // 打开看图时网格里那些图的回收站记录（看图读回收站里的文件、详情里的删除信息）
+    // 打开看图时各图的回收站记录
     var previewUnits by remember { mutableStateOf(mapOf<Long, TrashUnit>()) }
     var pendingPurge by remember { mutableStateOf<ImageEntity?>(null) }
     var pendingRestore by remember { mutableStateOf<PendingRestore?>(null) }
     val originals = content == BinContent.ORIGINALS
     val stats = if (originals) originalStats else deletedStats
-    // 筛选了删除原因时，全选、「已全选」按这一类的张数算
+    // 筛选后按这一类的张数判断是否已全选
     val shownCount = if (!originals && reason != null) reasons.firstOrNull { it.label == reason }?.count ?: stats.count else stats.count
     val selecting = selected.isNotEmpty()
     val clearSelection = { selected = emptySet() }
     val selectAll: () -> Unit = { scope.launch { selected = viewModel.allIds() } }
 
     BackHandler(enabled = selecting) { clearSelection() }
-    // 换类别、排序或筛选后回到顶部（旋转屏幕不算）
+    // 换类别、排序或筛选后回到顶部，旋转屏幕不算
     val order = "$content/${sort.name}/$reason"
     var shownOrder by rememberSaveable { mutableStateOf(order) }
     LaunchedEffect(order) {
@@ -151,7 +147,7 @@ fun CleanupRecycleBinScreen(
 
     val topEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val topExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    // 顶栏固定为小顶栏：进入多选时高度不变，网格不跳，长按后拖动连选的位置才对得上
+    // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
         topBar = {
             AnimatedContent(
@@ -254,7 +250,6 @@ fun CleanupRecycleBinScreen(
                 },
             )
 
-            // 回收站里主要是清掉：最显眼的是永久删除（删除原图），恢复放在旁边，也要确认
             FloatingActionToolbar(visible = selecting, modifier = Modifier.align(Alignment.BottomCenter)) {
                 if (originals) {
                     ToolbarIconAction(Icons.Outlined.Restore, "还原原图", enabled = !busy, onClick = { confirm = BinConfirm.RESTORE_ORIGINALS })
@@ -279,7 +274,7 @@ fun CleanupRecycleBinScreen(
     confirm?.let { kind ->
         val ids = selected
         val dismiss = { confirm = null }
-        // 选中的图没了（如进程重建后）就不再弹出要确认选中项的对话框
+        // 选中的图已不在时不再显示确认
         if (ids.isEmpty() && kind != BinConfirm.PURGE_ALL && kind != BinConfirm.DELETE_ALL_ORIGINALS) {
             LaunchedEffect(kind) { dismiss() }
             return@let
@@ -363,7 +358,7 @@ fun CleanupRecycleBinScreen(
         }
     }
 
-    // 原位置已经有 QQ 新下载的文件：用现有的，或者先留在回收站
+    // 原位置已有 QQ 重新下载的文件，询问保留哪一份
     conflict?.let { pending ->
         ConfirmDialog(
             icon = Icons.Outlined.Restore,
@@ -378,7 +373,7 @@ fun CleanupRecycleBinScreen(
 
     preview?.let { (list, start) ->
         fun unitOf(image: ImageEntity): TrashUnit? = previewUnits[image.id] ?: viewModel.member(image.id)
-        /** 看图时可能切到了同一组的其他版本：操作和移出快照都按这一页（组的代表图）算 */
+        /** 看图时可能切到同组的其他版本，操作都按组的代表图计算 */
         fun pageOf(shown: ImageEntity): ImageEntity {
             val group = unitOf(shown)?.groupId
             return list.firstOrNull { it.id == shown.id } ?: list.firstOrNull { group != null && previewUnits[it.id]?.groupId == group } ?: shown
@@ -448,10 +443,8 @@ fun CleanupRecycleBinScreen(
             },
         )
     }
-    // 进度对话框与结果提示由 CleanupScreen 根部统一显示
 }
 
-/** 右上角菜单：清空回收站 / 删除全部原图 */
 @Composable
 private fun BinMenu(label: String, enabled: Boolean, onClick: () -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -473,7 +466,7 @@ private fun BinMenu(label: String, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 移入回收站的图 / 压缩前保留的原图（连接式按钮组），各自带占用 */
+/** 两类各自的占用 */
 @Composable
 private fun BinContentToggle(
     selected: BinContent,
@@ -510,7 +503,7 @@ private fun BinContentToggle(
     }
 }
 
-/** 按删除原因筛选：「全部」+ 各类原因（张数多的在前） */
+/** 按删除原因筛选，张数多的在前 */
 @Composable
 private fun ReasonChips(reasons: List<ReasonFilter>, selected: String?, total: Int, onSelect: (String?) -> Unit) {
     Row(
@@ -538,7 +531,7 @@ private fun ReasonChips(reasons: List<ReasonFilter>, selected: String?, total: I
     }
 }
 
-/** 详情里的删除信息：原因、移入时间、自动删除 */
+/** 详情里的删除原因、移入时间与到期时间 */
 @Composable
 private fun TrashDetails(unit: TrashUnit) {
     SegmentedCard(SegmentPosition.Single, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(bottom = 8.dp)) {
@@ -561,7 +554,7 @@ private fun TrashInfoRow(label: String, value: String) {
     }
 }
 
-/** 从看图快照移除一张并停在下一张（删的是末张则后退），删空后关闭 */
+/** 从看图快照移除一张并停在相邻的一张，没有了就关闭 */
 private fun Pair<List<ImageEntity>, Int>.without(id: Long): Pair<List<ImageEntity>, Int>? {
     val index = first.indexOfFirst { it.id == id }
     if (index < 0) return this

@@ -13,7 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 批量删除期间网格不逐批刷新：失效后的新一代等闸门打开才加载 */
+/** 批量操作期间网格不逐批刷新 */
 class RefreshGateTest {
     private class FakeSource : PagingSource<Int, Int>() {
         var loads = 0
@@ -41,7 +41,7 @@ class RefreshGateTest {
         val pending = async { second.load(refresh) }
         yield()
         assertFalse(pending.isCompleted)
-        // 等待期间还没建 Room 分页源，数据库变化不会再触发失效
+        // 等待期间还没建 Room 分页源
         assertEquals(1, created.size)
 
         release.complete(Unit)
@@ -110,7 +110,7 @@ class RefreshGateTest {
         second.invalidate()
         assertTrue(created.last().invalid)
 
-        // 加载前已失效：建出来的 Room 分页源随即失效
+        // 加载前已失效的，随即失效
         val third = factory()
         third.invalidate()
         third.load(refresh)

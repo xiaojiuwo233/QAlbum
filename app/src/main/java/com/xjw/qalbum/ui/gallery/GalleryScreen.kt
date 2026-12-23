@@ -96,7 +96,7 @@ import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-// 顶栏盖在网格上面，网格自己留出顶栏的高度，不用 Scaffold 给的内边距
+// 网格自己留出顶栏的高度，不用 Scaffold 的内边距
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun GalleryScreen(
@@ -108,7 +108,7 @@ fun GalleryScreen(
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
     imageShared: Boolean = false,
-    /** 看图的共享元素转场进行中：顶栏画到飞行的图上面 */
+    /** 看图转场进行中 */
     imageTransition: Boolean = false,
     viewModel: GalleryViewModel = koinViewModel(),
 ) {
@@ -123,7 +123,7 @@ fun GalleryScreen(
     val fastScroll by viewModel.fastScroll.collectAsState()
     val archiveVisible by viewModel.archiveVisible.collectAsState()
     val chatAvailable by viewModel.chatAvailable.collectAsState()
-    // 换排序 / 合并方式后回到顶部（网格带占位、知道总数，不回顶会停在新列表的中间）；旋转屏幕不算
+    // 换排序或合并方式后回到顶部，旋转屏幕不算
     var shownOrder by rememberSaveable { mutableStateOf("${sort.name}/$stackVariants") }
     LaunchedEffect(sort, stackVariants) {
         val order = "${sort.name}/$stackVariants"
@@ -132,8 +132,7 @@ fun GalleryScreen(
             gridState.scrollToItem(0)
         }
     }
-    // 多选状态与 rememberSaveable 的弹窗开关成对存亡：否则旋转 / 进程重建后
-    // 确认框恢复显示而选中集已清空，出现「删除 0 张」的幽灵对话框
+    // 选中的图与弹窗开关一起保存，否则重建后会出现「删除 0 张」
     var selectedIds by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var dialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
     var showPrefsSheet by rememberSaveable { mutableStateOf(false) }
@@ -141,11 +140,10 @@ fun GalleryScreen(
     val selectionMode = selectedIds.isNotEmpty()
     val clearSelection = { selectedIds = emptySet() }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
-    // 顶栏盖在网格上面：网格从屏幕顶端排起、上方留出顶栏的高度，顶栏收起或换成多选顶栏时网格都不动，
-    // 长按后拖动连选的位置才对得上
+    // 网格从屏幕顶端排起，顶栏变化时不移动，拖动连选的位置才对得上
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TopAppBarDefaults.TopAppBarExpandedHeight
 
-    // 多选时外层隐藏底部导航，把位置让给浮动操作栏
+    // 多选时隐藏底部导航栏
     val latestSelectionCallback by rememberUpdatedState(onSelectionModeChange)
     LaunchedEffect(selectionMode) { latestSelectionCallback(selectionMode) }
     DisposableEffect(Unit) { onDispose { latestSelectionCallback(false) } }
@@ -264,10 +262,7 @@ fun GalleryScreen(
     }
 }
 
-/**
- * 下拉刷新：只在用户主动下拉时显示 Expressive 加载指示器。
- * 扫描 / 清理期间分页源频繁失效也会进入 Loading，不应每次都把指示器拽出来。
- */
+/** 下拉刷新，只在用户主动下拉时显示指示器 */
 @Composable
 private fun RefreshableGrid(items: LazyPagingItems<*>, topInset: Dp = 0.dp, content: @Composable () -> Unit) {
     var userRefreshing by remember { mutableStateOf(false) }
@@ -294,7 +289,7 @@ private fun RefreshableGrid(items: LazyPagingItems<*>, topInset: Dp = 0.dp, cont
 
 private enum class SelectionDialog { DELETE, SAVE }
 
-/** 多选后的删除确认、保存面板与删除进度，图库与归档共用；[includeArchived] 时归档的图也一起处理。[onDone] 在做完后调用 */
+/** 删除确认、保存面板与进度，图库与归档共用；[includeArchived] 为真时归档的图也处理 */
 @Composable
 private fun SelectionDialogs(
     open: SelectionDialog?,
@@ -340,15 +335,11 @@ private fun SelectionDialogs(
     deleteProgress?.let { PurgeProgressDialog(it) }
 }
 
-/** 保存结果文案：失败的图不会被移入回收站，必须显式告知张数 */
+/** 说明失败的张数，它们不会移入回收站 */
 private fun saveResultMessage(saved: Int, failed: Int): String =
     if (failed > 0) "已保存 $saved 张，$failed 张保存失败（未移入回收站）" else "已保存 $saved 张"
 
-/**
- * 归档：归档的图片（每张图一格）。归档的图片在别处不会被任何清理删除，只有在这里可以明确删除
- * （移入回收站 / 永久删除 / 保存后移入回收站；从回收站恢复会回到归档）；
- * 「归档的图片也在图库中显示」关闭时，它们只在这里出现。
- */
+/** 归档页。归档的图只能在这里删除 */
 @Composable
 fun ArchiveScreen(
     contentPadding: PaddingValues,
@@ -368,7 +359,7 @@ fun ArchiveScreen(
     val gridState = rememberLazyGridState()
     val context = LocalContext.current
     var columns by rememberSaveable { mutableIntStateOf(4) }
-    // 换排序后回到顶部；从看图页回来、旋转屏幕不算
+    // 换排序后回到顶部，旋转屏幕与看图返回不算
     var shownSort by rememberSaveable { mutableStateOf(sort.name) }
     LaunchedEffect(sort) {
         if (sort.name != shownSort) {
@@ -386,7 +377,7 @@ fun ArchiveScreen(
 
     val topBarEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val topBarExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    // 顶栏固定：进入多选时高度不变，网格不跳
+    // 顶栏高度固定，进入多选时网格不移动
     Scaffold(
         modifier = Modifier.sharedContainer("archive-bar", sharedScope, animatedScope),
         topBar = {
@@ -468,11 +459,11 @@ fun ArchiveScreen(
     )
 }
 
-/** 归档结果：不在图库显示归档时告诉用户去哪里找 */
+/** 不在图库显示时，提示去哪里找 */
 internal fun archivedText(count: Int, visible: Boolean): String =
     if (visible) "已归档 $count 张，不会被清理" else "已归档 $count 张，可在「归档」里查看"
 
-/** 图库显示与排序：每行张数、排列顺序（连接式按钮组）、大图标记阈值（合并与快速滚动在「设置 → 图库」） */
+/** 图库的显示与排序 */
 @Composable
 private fun GalleryPreferenceSheet(
     columns: Int,

@@ -7,7 +7,7 @@ import androidx.room.Query
 import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import kotlinx.coroutines.flow.Flow
 
-/** 原图压缩的日志与原图备份（见 [OriginalBackupEntity]） */
+/** 原图压缩记录与原图备份（见 [OriginalBackupEntity]） */
 @Dao
 interface OriginalBackupDao {
 
@@ -33,15 +33,15 @@ interface OriginalBackupDao {
     @Query("DELETE FROM original_backups WHERE id = :id")
     suspend fun delete(id: Long)
 
-    /** 备份删掉后只清空路径：压缩记录留着，详情里仍能看到压缩前后的大小；省下的空间从这时起算腾出来 */
+    /** 删掉备份后保留压缩记录，省下的空间从 [freedAt] 起计入「已清理」 */
     @Query("UPDATE original_backups SET backup_path = NULL, freed_at = :freedAt WHERE id IN (:ids)")
     suspend fun clearBackupPaths(ids: List<Long>, freedAt: Long)
 
-    /** 启动对账：未完成的替换 / 还原日志 */
+    /** 未完成的替换与还原，启动时对账用 */
     @Query("SELECT * FROM original_backups WHERE state <> 'ready' AND id > :afterId ORDER BY id LIMIT :limit")
     suspend fun listUnfinished(afterId: Long, limit: Int): List<OriginalBackupEntity>
 
-    /** 最后一条记录的 id：删除全部原图时只删到这里，之后才压缩的不算 */
+    /** 删除全部原图时只删到这一条，之后压缩的不算 */
     @Query("SELECT COALESCE(MAX(id), 0) FROM original_backups")
     suspend fun lastId(): Long
 
@@ -52,17 +52,16 @@ interface OriginalBackupDao {
         AND expires_at <= :now AND id > :afterId ORDER BY id LIMIT :limit""")
     suspend fun listExpired(now: Long, afterId: Long, limit: Int): List<OriginalBackupEntity>
 
-    /** 备份张数与占用（原图大小） */
     @Query("""SELECT COUNT(*) AS count, COALESCE(SUM(original_size), 0) AS bytes FROM original_backups
         WHERE state = 'ready' AND backup_path IS NOT NULL""")
     fun observeStats(): Flow<CleanupDao.QuarantineStatsRow>
 
-    /** 首页「已清理」里压缩省下的：原图已不在（没保留或备份已删）的压缩记录 */
+    /** 压缩省下的空间，只算原图已不在的记录 */
     @Query("""SELECT COUNT(*) AS count, COALESCE(SUM(MAX(original_size - compressed_size, 0)), 0) AS bytes
         FROM original_backups WHERE state = 'ready' AND backup_path IS NULL""")
     fun observeFreedStats(): Flow<ImageDao.CleanedStatsRow>
 
-    /** 同上，[since] 之后腾出来的 */
+    /** 同上，[since] 之后的 */
     @Query("""SELECT COUNT(*) AS count, COALESCE(SUM(MAX(original_size - compressed_size, 0)), 0) AS bytes
         FROM original_backups WHERE state = 'ready' AND backup_path IS NULL AND freed_at >= :since""")
     fun observeFreedStatsSince(since: Long): Flow<ImageDao.CleanedStatsRow>

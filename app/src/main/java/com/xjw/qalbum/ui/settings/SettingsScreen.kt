@@ -67,14 +67,13 @@ import com.xjw.qalbum.ui.components.ShapeIcon
 import com.xjw.qalbum.ui.theme.supportsWallpaperColors
 import org.koin.androidx.compose.koinViewModel
 
-/** 设置首页的分组 */
 enum class SettingsGroup(val title: String) {
     FILES("文件与清理"),
     DISPLAY("显示"),
     APP("应用"),
 }
 
-/** 设置的二级页：每项一个路由，首页按 [group] 聚合入口（文件访问的入口是首页顶部的状态卡片） */
+/** 设置的二级页，首页按 [group] 分组；文件访问的入口是顶部的状态卡片 */
 enum class SettingsCategory(
     val route: String,
     val title: String,
@@ -92,7 +91,7 @@ enum class SettingsCategory(
     ABOUT("settings_about", "关于", Icons.Outlined.Info, SettingsGroup.APP),
 }
 
-/** 设置首页：顶部是文件访问的状态卡片，下面按组列出各二级页，副标题显示当前的设置 */
+/** 设置首页 */
 @Composable
 fun SettingsScreen(
     contentPadding: PaddingValues,
@@ -114,7 +113,7 @@ fun SettingsScreen(
     val exportDirs by viewModel.exportSubdirs.collectAsState()
     val footprint by viewModel.footprint.collectAsState()
     val detailedLog by viewModel.detailedLog.collectAsState()
-    // 每次回到设置首页都重新检测（可能刚在文件访问页换了方式或授了权）
+    // 每次回到首页都重新检测
     LaunchedEffect(mode) { viewModel.checkAccess(mode) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -209,9 +208,7 @@ private fun SettingsEntryItem(
     )
 }
 
-/**
- * 文件访问的状态卡片（文件访问页的入口）：用哪种方式、能不能用；有问题时换成提醒色，一眼看出要去授权。
- */
+/** 文件访问的状态，有问题时用提醒色 */
 @Composable
 private fun AccessStatusCard(
     mode: AccessMode,
@@ -270,7 +267,6 @@ private fun AccessStatusCard(
     }
 }
 
-/** 状态卡片的大字 */
 internal fun accessHeadline(access: AccessState?): String = when {
     access == null || access.checking -> "检测中…"
     access.shizuku?.state == ShizukuState.NotInstalled -> "没有安装 Shizuku"
@@ -282,7 +278,6 @@ internal fun accessHeadline(access: AccessState?): String = when {
     else -> "可以使用"
 }
 
-/** 首页副标题：图片目录 */
 internal fun scanSummary(path: String): String =
     if (path == SettingsRepository.DEFAULT_CHATPIC_PATH) "QQ 默认目录" else path.trimEnd('/').substringAfterLast('/').ifBlank { path }
 

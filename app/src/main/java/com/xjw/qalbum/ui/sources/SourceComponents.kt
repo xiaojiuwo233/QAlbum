@@ -50,7 +50,7 @@ import com.xjw.qalbum.ui.common.formatRelativeDay
 import com.xjw.qalbum.ui.components.SegmentPosition
 import com.xjw.qalbum.ui.components.SegmentedListItem
 
-/** 名称缺失时的占位文案 */
+/** 没有名称时的显示 */
 internal fun facetDisplayName(facet: QqSourceFacet, kind: SourceKind): String = facet.name.ifBlank {
     when {
         kind == SourceKind.SENDER -> "发送人名称未缓存"
@@ -61,9 +61,7 @@ internal fun facetDisplayName(facet: QqSourceFacet, kind: SourceKind): String = 
     }
 }
 
-/**
- * 首字头像：群聊用 Expressive 曲奇形、个人用圆形；颜色按 key 在三组色调容器中稳定分配。
- */
+/** 首字头像，颜色由 key 决定 */
 @Composable
 internal fun SourceAvatar(name: String, key: String, group: Boolean, size: Dp = 40.dp) {
     val scheme = MaterialTheme.colorScheme
@@ -78,7 +76,7 @@ internal fun SourceAvatar(name: String, key: String, group: Boolean, size: Dp = 
         Box(contentAlignment = Alignment.Center) {
             Text(
                 name.trim().firstOrNull()?.toString() ?: "?",
-                // 筛选条上的小头像只有 18dp，字号随尺寸缩小，避免文字被裁切
+                // 小头像的字号随尺寸缩小
                 style = when {
                     size <= 24.dp -> MaterialTheme.typography.labelSmall
                     size <= 32.dp -> MaterialTheme.typography.labelLarge
@@ -90,7 +88,7 @@ internal fun SourceAvatar(name: String, key: String, group: Boolean, size: Dp = 
     }
 }
 
-/** 占用比例条：首次出现时从 0 平滑增长到目标比例 */
+/** 占用比例条 */
 @Composable
 internal fun ShareBar(fraction: Float) {
     val progress = remember { Animatable(0f) }
@@ -113,7 +111,7 @@ internal fun ShareBar(fraction: Float) {
     }
 }
 
-/** 分类在某类内容下的数量与占用：null = 图片与缩略图合计 */
+/** [content] 为 null 时为图片与缩略图合计 */
 internal fun QqSourceFacet.countOf(content: QqContent?): Int = when (content) {
     QqContent.IMAGES -> count
     QqContent.THUMBNAILS -> thumbCount
@@ -126,10 +124,7 @@ internal fun QqSourceFacet.bytesOf(content: QqContent?): Long = when (content) {
     null -> totalBytes
 }
 
-/**
- * 分类行：头像 + 名称 + 「N 张 · 缩略图 M · 最近」+ 占用比例条，尾部是占用空间。
- * [content] 为 null 时显示图片与缩略图合计（来源首页），否则只看当前浏览的内容。
- */
+/** 一个分类：数量、最近时间与占用；[content] 为 null 时为合计 */
 @Composable
 internal fun SourceFacetRow(
     facet: QqSourceFacet,
@@ -182,7 +177,6 @@ internal fun SourceFacetRow(
     )
 }
 
-/** 排序菜单：日期 / 大小 × 新旧 / 大小 */
 @Composable
 internal fun SourceSortMenuButton(sort: SourceSort, onSort: (SourceSort) -> Unit) {
     var open by remember { mutableStateOf(false) }

@@ -4,25 +4,14 @@ import com.xjw.qalbum.data.db.entity.DirSnapshotEntity
 import com.xjw.qalbum.service.indexer.transport.DirStat
 
 /**
- * 目录级 diff —— 增量扫描剪枝的核心判定（纯函数，可单测）。
- *
- * 判定规则：
- * 1. 无快照（新目录）→ 需要扫描
- * 2. mtime 与快照不一致 → 需要扫描（POSIX：目录内增删/重命名必更新目录 mtime）
- * 3. 快照 mtime 落在上次扫描时刻的 slack 窗口内 → 需要扫描。
- *    这是 mtime 整秒粒度的竞态保护：上次扫描 stat 完目录后、同一秒内又有写入，
- *    mtime 可能保持不变。对"上次扫描时仍活跃"的目录多扫一次，目录静止后
- *    自然收敛，不会反复重扫。
- *
- * 已知盲区：文件**原地改写**不更新目录 mtime。chatpic 的 Cache_{hash} 文件
- * 写后不变，常态不存在该场景；全量/深度校验是兜底修正手段。
+ * 目录比对，挑出要扫描的目录：没有快照的、修改时间变了的，以及上次扫描时还在写入的（修改时间只精确到秒）。
+ * 文件原地改写不更新目录时间，由全量扫描发现
  */
 object DirDiffer {
 
     data class Result(
-        /** 需要进入文件级扫描的目录（含新目录） */
         val toScan: List<DirStat>,
-        /** 有快照但磁盘上已消失的目录 → 行转 missing、快照删除 */
+        /** 有快照但磁盘上已消失的目录 */
         val deletedDirPaths: List<String>,
     )
 
@@ -44,6 +33,6 @@ object DirDiffer {
         return Result(toScan = toScan, deletedDirPaths = deleted)
     }
 
-    /** mtime 整秒粒度 + 墙钟误差的保护窗口 */
+    /** 修改时间只精确到秒，留出的余量 */
     const val DEFAULT_SLACK_MS = 2_000L
 }

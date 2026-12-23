@@ -16,11 +16,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 精简数据库：大批删除中途停下留下的空页还给系统，文件变小，之后切回自动回收 */
+/** 精简数据库：空页还给系统，文件变小，之后恢复自动回收 */
 @RunWith(AndroidJUnit4::class)
 class DatabaseSlimmerTest {
     private val dbName = "slimmer-test.db"
-    /** 要看文件大小，建在磁盘上 */
     @get:Rule val database = TestDatabase(dbName)
     private val db get() = database.db
 
@@ -28,7 +27,7 @@ class DatabaseSlimmerTest {
     fun freePagesGoBackToTheSystem() = runBlocking {
         (1..3_000).map { qqOrigin("o$it", md5(it), "g${it % 7}", "s${it % 13}", 1_000L + it) }
             .chunked(500).forEach { db.addOrigins(*it.toTypedArray()) }
-        // 停在增量回收（大批删除中途停下时的样子）：删出来的空页留在文件里
+        // 停在增量回收，删出来的空页留在文件里
         db.withTransaction { db.query("PRAGMA auto_vacuum = 2", null).use { it.moveToFirst() } }
         db.exec("DELETE FROM qq_origins")
 

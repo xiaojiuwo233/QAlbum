@@ -97,28 +97,24 @@ import com.xjw.qalbum.ui.detail.OpeningImage
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 import com.xjw.qalbum.ui.imageloading.TileImageKeys
 
-/** 网格图块上显示哪些角标 */
 @Immutable
 data class PhotoBadges(
-    /** 左上角标出已归档的图（归档照常显示时才会出现在归档页以外） */
+    /** 已归档 */
     val archived: Boolean = true,
-    /** 超过该字节数显示「MB+」；null 不显示 */
+    /** 超过这个大小时显示，null 为不显示 */
     val largeThresholdBytes: Long? = null,
-    /** 右下角显示文件大小（按大小排序时更直观） */
+    /** 显示文件大小 */
     val size: Boolean = false,
-    /** 合并显示同一张图的多个版本：左下角显示版本数，大小按全部版本合计 */
+    /** 显示版本数，大小按全部版本合计 */
     val stack: Boolean = false,
 )
 
 /**
- * 图库式照片网格（图库 / 归档 / 标签 / QQ 来源 / 缩略图共用）。
+ * 照片网格，各页面共用。
  *
- * - 日期 / 大小分组标题横跨整行；提供 [sectionIds] 时点标题即勾选（或取消）这一组的全部图片，选择态下标题带勾选圈；
- * - 单击：非选择态打开，选择态切换勾选；
- * - 长按进入选择，按住拖动按 Google 相册的方式连续勾选：起点到手指所在位置之间的全部图片随手指增减，
- *   往回拖会恢复成拖动前的状态；从已选中的图开始拖则一路取消；手指停在上下边缘时自动滚动；
- * - 双指捏合调整列数；选中图块缩小并变圆角，勾选标记弹性出现；
- * - 提供 [directory] 时右侧有快速滚动条。
+ * - 提供 [sectionIds] 时，点分组标题选中或取消整组；
+ * - 长按进入选择，按住拖动连续勾选，往回拖恢复原状，在边缘自动滚动；
+ * - 双指捏合调整列数，提供 [directory] 时显示快速滚动条。
  */
 @Composable
 fun PhotoGrid(
@@ -139,32 +135,31 @@ fun PhotoGrid(
     fastScroll: Boolean = false,
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
-    /** 格子显示什么：默认是图片本身的小版本（见 ImageEntityModel.tile），回收站等页面换成自己的文件 */
+    /** 格子显示的内容，默认是图片的小版本 */
     tileModel: (GalleryTimelineItem.Photo) -> Any = { ImageEntityModel(it.image, tile = true) },
-    /** 格子上额外的角标（如视频时长），选择态下不显示 */
+    /** 额外的角标，选择时不显示 */
     tileOverlay: (@Composable BoxScope.(GalleryTimelineItem.Photo) -> Unit)? = null,
     leadingContent: (LazyGridScope.() -> Unit)? = null,
 ) {
     val selectionMode = selectedIds.isNotEmpty()
-    // 命中矩形只被手势闭包读取、不参与组合：普通 HashMap 免去滚动期逐帧快照写入；
-    // 图块离屏销毁时移除（见 DisposableEffect），规模约等于可见项数
+    // 只在手势里读取，用普通 HashMap，滚动时不必写快照
     val photoBounds = remember { HashMap<Long, Rect>() }
     var containerBounds by remember { mutableStateOf(Rect.Zero) }
-    // 手势协程只在 key 变化时重启，经 rememberUpdatedState 读取最新的选择集与回调
+    // 手势协程只在 key 变化时重启，用这些状态读取最新值
     val currentColumns by rememberUpdatedState(columns)
     val currentOnColumns by rememberUpdatedState(onColumnsChange)
     val currentSelected by rememberUpdatedState(selectedIds)
     val currentOnChange by rememberUpdatedState(onSelectedIdsChange)
     val currentSectionIds by rememberUpdatedState(sectionIds)
-    // 顶栏盖在网格上时（图库）上方留白就是顶栏：拖到它下沿附近才开始往上自动滚
+    // 顶栏盖在网格上时，到它的下沿才开始自动滚动
     val topInset by rememberUpdatedState(contentPadding.calculateTopPadding())
     val haptic = LocalHapticFeedback.current
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
-    // 分组标题对应的全部图片：选择态下按需查询并缓存（标题文案带数量，数量一变就重新取）；退出选择即清空
+    // 分组标题对应的图片，选择时按需查询并缓存
     val sectionMembers = remember { mutableStateMapOf<String, Set<Long>>() }
     LaunchedEffect(selectionMode) { if (!selectionMode) sectionMembers.clear() }
-    // 拖快速滚动条快速翻动时先不加载图片（一闪而过的格子不读文件），停下再加载
+    // 快速翻动时先不加载图片
     var scrubbing by remember { mutableStateOf(false) }
 
     fun sectionKey(header: GalleryTimelineItem.Header) = header.key + "|" + header.label
@@ -181,13 +176,13 @@ fun PhotoGrid(
         }
     }
 
-    /** 网格位置 → 分页位置：分页项之前可能还有调用方的前置项（筛选条、说明卡），只有寥寥几个，往前找到同一张图 */
+    /** 网格位置对应的分页位置。分页项前可能有几个其他项，往前找到同一张图 */
     fun pagingIndexOf(gridIndex: Int, id: Long): Int? =
         (minOf(gridIndex, items.itemCount - 1) downTo maxOf(0, gridIndex - MAX_LEADING_ITEMS)).firstOrNull { index ->
             (items.peekOrNull(index) as? GalleryTimelineItem.Photo)?.image?.id == id
         }
 
-    /** 手指（网格内坐标）下的图片在分页数据里的位置；只看可见项（滑出屏幕的图块可能还留着旧位置） */
+    /** 手指所在的图片，只看可见项 */
     fun photoIndexAt(position: Offset): Int? {
         val root = position + Offset(containerBounds.left, containerBounds.top)
         val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
@@ -197,7 +192,7 @@ fun PhotoGrid(
         return pagingIndexOf(info.index, info.key as Long)
     }
 
-    /** 网格里分页项之前的前置项个数：用一张可见图片的网格位置与分页位置之差 */
+    /** 分页项之前其他项的个数 */
     fun leadingCount(): Int {
         gridState.layoutInfo.visibleItemsInfo.forEach { info ->
             val id = info.key as? Long ?: return@forEach
@@ -207,7 +202,7 @@ fun PhotoGrid(
         return (gridState.layoutInfo.totalItemsCount - items.itemCount - append).coerceAtLeast(0)
     }
 
-    /** 分页位置 [from]..[to]（含两端，顺序不限）之间全部已加载图片的 id；拖选途中数据变短了，越界的部分不算 */
+    /** 两个位置之间已加载的图片，超出范围的不算 */
     fun idsBetween(from: Int, to: Int): Set<Long> {
         val ids = HashSet<Long>()
         for (index in minOf(from, to)..maxOf(from, to)) {
@@ -243,12 +238,12 @@ fun PhotoGrid(
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     val pressed = event.changes.filter { it.pressed }
                                     if (pressed.isEmpty()) break
-                                    // 两根手指总是一先一后按下：只有一根时接着等
+                                    // 只按下一根手指时继续等
                                     if (pressed.size < 2) {
                                         startDistance = 0f
                                         continue
                                     }
-                                    // 捏合时网格不跟着滚动，也不算长按或单击
+                                    // 捏合时不滚动，也不算长按或单击
                                     event.changes.forEach { it.consume() }
                                     val distance = (pressed[0].position - pressed[1].position).getDistance()
                                     if (startDistance == 0f) startDistance = distance
@@ -270,8 +265,7 @@ fun PhotoGrid(
                         }
                     },
                 )
-                // 长按选择 + 拖动范围勾选：在 Initial 阶段先于图块与网格滚动拿到事件。长按成立前不消费任何事件
-                // （单击交给图块、滑动交给网格滚动）；成立后独占后续事件直到抬起，图块不会再触发单击。
+                // 长按后拖动勾选。在 Initial 阶段先拿到事件：长按成立前不消费，单击与滚动照常；成立后独占到抬起
                 .pointerInput(Unit) {
                     val slop = viewConfiguration.touchSlop
                     val edge = 72.dp.toPx()
@@ -293,8 +287,7 @@ fun PhotoGrid(
                             val startIndex = photoIndexAt(down.position) ?: return@awaitEachGesture
                             val startId = (items.peekOrNull(startIndex) as? GalleryTimelineItem.Photo)?.image?.id ?: return@awaitEachGesture
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            // 以拖动开始前的选择为底：选中模式加上整段范围，取消模式减去整段范围；
-                            // 范围随手指伸缩，退回去的图恢复原状
+                            // 以拖动前的选择为准加上或减去整段，范围缩小时恢复原状
                             val base = currentSelected
                             val selecting = startId !in base
                             var endIndex = startIndex
@@ -447,7 +440,7 @@ fun PhotoGrid(
     }
 }
 
-/** 分组标题：可点时点一下勾选（或取消）整组，选择态下右侧显示整组是否已全选 */
+/** 分组标题，点击选中或取消整组 */
 @Composable
 fun PhotoSectionHeader(
     label: String,
@@ -482,7 +475,6 @@ fun PhotoSectionHeader(
     }
 }
 
-/** 单个图块：选中时缩小 + 圆角，勾选标记弹性缩放进出 */
 @Composable
 fun PhotoTile(
     image: ImageEntity,
@@ -515,20 +507,20 @@ fun PhotoTile(
                 scaleX = scale
                 scaleY = scale
             }
-            // 弹簧回弹会让圆角短暂越过目标值，负值圆角会直接抛异常
+            // 弹簧回弹可能短暂为负，负圆角会抛异常
             .clip(RoundedCornerShape(corner.coerceAtLeast(0.dp)))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            // 长按与拖选由网格统一处理（见 PhotoGrid）：图块只响应单击，无障碍保留长按「选择」动作
+            // 长按由网格处理，这里只响应单击；保留长按供无障碍使用
             .clickable(onClick = onClick)
             .semantics { onLongClick(label = "选择") { onLongClick(); true } },
     ) {
         if (showImage) {
-            // 格子读同一张图更小的版本（QQ 高清缩略图 / 预览图），见 ImageEntityModel.tile
+            // 优先读同一张图更小的版本
             AsyncImage(
                 model = ImageRequest.Builder(context).data(model).crossfade(true).build(),
                 contentDescription = image.filename,
                 contentScale = ContentScale.Crop,
-                // 记下解码好的小图在内存缓存里的 key：看图页拿它当占位图
+                // 记下小图的缓存键，看图页用作占位图
                 onSuccess = { state -> state.result.memoryCacheKey?.let { TileImageKeys.put(image.id, it) } },
                 modifier = Modifier
                     .fillMaxSize()
@@ -536,7 +528,7 @@ fun PhotoTile(
             )
         }
         val showInfoBadges = !selectionMode
-        // 合并显示时这张图代表整个家族：大小按全部版本合计
+        // 合并显示时按全部版本合计
         val stacked = badges.stack && image.variantGroup != null && image.variantCount >= 2
         val bytes = if (stacked) image.variantBytes else image.size
         if (showInfoBadges && badges.archived && image.isArchived) {
@@ -561,7 +553,6 @@ fun PhotoTile(
     }
 }
 
-/** 选择标记：选择态出现空心圈，选中后填充主色并弹出对勾 */
 @Composable
 fun SelectionMark(visible: Boolean, selected: Boolean, modifier: Modifier = Modifier) {
     val spatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
@@ -607,7 +598,7 @@ fun TileTextBadge(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 合并显示的图片家族角标：叠放图标 + 版本数（同 Google 相册的图集） */
+/** 版本数角标 */
 @Composable
 fun TileStackBadge(count: Int, modifier: Modifier = Modifier) {
     Row(
@@ -639,11 +630,8 @@ private fun TileIconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector,
     )
 }
 
-/** 网格里分页项之前调用方前置项的上限（筛选条、说明卡、空状态等） */
+/** 分页项之前其他项的上限 */
 private const val MAX_LEADING_ITEMS = 8
 
-/**
- * 按位置取分页项，超出当前项数时当作占位（null）。刚滑过就删掉一批图时，网格在 lookahead 那遍（共享元素过渡）
- * 预取下一行用的还是上一帧、数据变短前的分行，会拿超出新数据的位置来问 span / key / contentType，直接 peek 会越界崩溃。
- */
+/** 超出范围时当作占位。删掉一批图后，网格可能仍按旧的数量询问，直接 peek 会越界崩溃 */
 private fun <T : Any> LazyPagingItems<T>.peekOrNull(index: Int): T? = if (index in 0 until itemCount) peek(index) else null

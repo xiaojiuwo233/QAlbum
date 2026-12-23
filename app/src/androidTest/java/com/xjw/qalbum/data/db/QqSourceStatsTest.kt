@@ -25,10 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * 聊天来源的关联与统计：图片按家族键关联消息（带后缀的别名、改家族键、读取后新增的消息也算），
- * 分段重建的结果，状态 / 大小变化与新入库后增量维护的统计始终与整体重算一致，以及浏览范围的查询。
- */
+/** 聊天来源的关联与统计：增量维护的结果始终与整体重建一致 */
 @RunWith(AndroidJUnit4::class)
 class QqSourceStatsTest {
     @get:Rule val database = TestDatabase()
@@ -146,7 +143,7 @@ class QqSourceStatsTest {
         db.exec("UPDATE images SET status = 'active', path = '$CHATPIC/chatimg/abc/Cache_123abc' WHERE id = $preview")
         assertConsistent()
 
-        // 读到新消息：已有的群里来了新发送人（还没有分类，关联时先跳过，读取结束时补上）
+        // 读到新消息：已有的群里来了新发送人，读取结束时补上分类
         val baseline = sources.readBaseline()
         db.addOrigins(qqOrigin("o4", shared, "g1", "s3", 4_000), qqOrigin("o5", photo, "g2", "s1", 5_000))
         sources.linkAfter(baseline)
@@ -155,7 +152,7 @@ class QqSourceStatsTest {
         assertEquals(listOf(3L, 3L), db.longs("SELECT COUNT(*) FROM qq_source_facets WHERE kind = 0 UNION ALL SELECT COUNT(*) FROM qq_source_facets WHERE kind = 1"))
     }
 
-    /** 按行数分段（段的边界落在大群、热门图中间时一段延到这个键 / 这张图的最后一行）与一次算完相同，进度一路往前走到头 */
+    /** 按行数分段与一次算完的结果相同，进度一直往前 */
     @Test
     fun rebuildInRowStepsMatchesOneStep() = runBlocking {
         val sticker = "33333333333333333333333333333333"
@@ -183,7 +180,7 @@ class QqSourceStatsTest {
         assertEquals(snapshot(), stepped)
     }
 
-    /** 一次新增太多来源或关联（第一次读大账号等）：不在一个事务里增量汇总，标脏交给分段的整体重建 */
+    /** 新增太多时不增量汇总，标脏后整体重建 */
     @Test
     fun largeIncrementsFallBackToARebuild() = runBlocking {
         val sources = db.qqSourceDao()
@@ -206,7 +203,7 @@ class QqSourceStatsTest {
         assertEquals(listOf(1L, 200L), row("SELECT image_count, image_bytes FROM qq_source_facets WHERE kind = 0 AND `key` = 'g2'", 2))
     }
 
-    /** QQ 按原文件名带后缀另存的缓存（发送本地图片、另存后转发时出现）：读取来源后补关联、扫描新入库时都按家族键关联 */
+    /** 带后缀的别名按家族键关联，扫描入库与读取来源时都算 */
     @Test
     fun aliasesWithAnyPictureExtensionFollowTheirCacheName() = runBlocking {
         val md5 = "0123456789abcdef0123456789abcdef"
@@ -238,7 +235,7 @@ class QqSourceStatsTest {
 
     private fun cache(): List<Long> = row("SELECT image_count, image_bytes, thumb_count, thumb_bytes, dirty FROM qq_source_cache WHERE id = 1", 5)
 
-    /** 分类（名称、搜索文本、计数等）、群名片、投影与汇总，分类按键（id 每次重建不同） */
+    /** 分类、群名片、投影与汇总，按键排列 */
     private fun snapshot(): List<List<String>> = listOf(
         "SELECT kind, `key`, name, search_text, account_key, chat_type, latest_time, image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets",
         """SELECT c.`key`, s.`key`, m.card, m.latest_time FROM qq_source_members m
@@ -256,7 +253,7 @@ class QqSourceStatsTest {
 
     private fun ids(query: SupportSQLiteQuery): List<Long> = db.query(query).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
 
-    /** 增量维护的统计与按当前状态整体重算完全一致（投影、各分类、汇总） */
+    /** 增量维护的统计与整体重算一致 */
     private fun assertConsistent() {
         val sql = db.openHelper.writableDatabase
         fun facets() = db.query("SELECT kind, `key`, image_count, image_bytes, thumb_count, thumb_bytes FROM qq_source_facets ORDER BY kind, `key`", null).use { c ->

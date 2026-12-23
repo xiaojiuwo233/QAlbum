@@ -1,11 +1,8 @@
 package com.xjw.qalbum.fileops
 
 /**
- * 只读文件头取图片宽高，不解码。JPEG 按段跳到 SOF（EXIF 方向为 5~8 时宽高互换，与显示方向一致），
- * PNG / GIF / WebP / BMP 在前几十字节，HEIF / AVIF 走 meta → iprp → ipco → ispe。
- *
- * [read] 按（偏移, 长度）读字节，读到文件尾时可以返回更短的数组。解析失败返回 null。
- * 在特权进程里运行（见 FileOpsImpl.readImageInfo），也能在 JVM 单元测试里直接跑。
+ * 只读文件头取图片宽高，不解码；JPEG 按 EXIF 方向换算成显示方向。[read] 按偏移与长度读取，
+ * 到文件末尾时可以返回更短的数组。解析失败时为 null
  */
 object ImageHeaderParser {
 
@@ -39,9 +36,9 @@ object ImageHeaderParser {
             if (marker.size < 4 || marker.u8(0) != 0xFF) return null
             val type = marker.u8(1)
             when {
-                // 填充字节：FF FF ... 往后挪一个字节再看
+                // 填充字节，往后挪一个再看
                 type == 0xFF -> { offset += 1; return@repeat }
-                // 无长度的独立标记
+                // 没有长度的标记
                 type == 0x01 || type in 0xD0..0xD8 -> { offset += 2; return@repeat }
                 type == 0xD9 || type == 0xDA -> return null
             }
@@ -62,7 +59,7 @@ object ImageHeaderParser {
         return null
     }
 
-    /** APP1 段里 TIFF IFD0 的 Orientation（0x0112）；读不到返回 1 */
+    /** EXIF 方向（IFD0 的 0x0112），读不到为 1 */
     private fun exifOrientation(app1: ByteArray): Int {
         if (app1.size < 14 || app1.ascii(0, 4) != "Exif") return 1
         val tiff = 6
@@ -89,15 +86,15 @@ object ImageHeaderParser {
     private fun webp(head: ByteArray): Size? {
         if (head.size < 30) return null
         return when (head.ascii(12, 4)) {
-            // 有损：帧头 3 字节 + 起始码 9D 01 2A，之后各 14 位宽高
+            // 有损：帧头 3 字节加起始码 9D 01 2A，之后宽高各 14 位
             "VP8 " -> Size(head.le16(26) and 0x3FFF, head.le16(28) and 0x3FFF)
-            // 无损：签名 0x2F 之后 14 位宽-1、14 位高-1
+            // 无损：签名 0x2F 之后宽减 1、高减 1 各 14 位
             "VP8L" -> {
                 if (head.u8(20) != 0x2F) return null
                 val bits = head.le32(21)
                 Size((bits and 0x3FFF) + 1, ((bits ushr 14) and 0x3FFF) + 1)
             }
-            // 扩展格式：画布宽-1、高-1 各 24 位
+            // 扩展格式：画布宽减 1、高减 1 各 24 位
             "VP8X" -> Size(head.le24(24) + 1, head.le24(27) + 1)
             else -> null
         }
@@ -110,7 +107,7 @@ object ImageHeaderParser {
         repeat(MAX_BOXES) {
             val box = boxAt(offset, fileSize, read) ?: return null
             if (box.type == "meta") {
-                // meta 是 FullBox：4 字节 version / flags 之后才是子 box
+                // meta 的子项从 4 字节版本与标志之后开始
                 return findIspe(box.body + 4, box.end, fileSize, read, depth = 0)
             }
             offset = box.end
@@ -137,7 +134,7 @@ object ImageHeaderParser {
         return Box(h.ascii(4, 4), offset + header, offset + size)
     }
 
-    /** 在 iprp / ipco 里找图像尺寸属性 ispe；有多个（原图与缩略图）时取最大的 */
+    /** 找图像尺寸属性 ispe，有多个时取最大的 */
     private fun findIspe(start: Long, end: Long, fileSize: Long, read: (Long, Int) -> ByteArray, depth: Int): Size? {
         var offset = start
         var best: Size? = null
@@ -174,7 +171,7 @@ object ImageHeaderParser {
     private fun ByteArray.ascii(i: Int, n: Int): String =
         if (i + n <= size) String(this, i, n, Charsets.ISO_8859_1) else ""
 
-    /** SOF0~SOF15，不含 DHT(C4)、JPG(C8)、DAC(CC) */
+    /** SOF0–SOF15，不含 DHT（C4）、JPG（C8）、DAC（CC） */
     private val SOF_MARKERS = setOf(0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF)
     private const val MAX_SEGMENTS = 64
     private const val MAX_BOXES = 64

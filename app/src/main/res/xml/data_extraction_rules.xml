@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <!-- 关闭云备份与设备迁移：QAlbum 包含敏感的本地图片索引，
-         不能跟随云端账号同步到其他设备 -->
+    <!-- 含有本地图片索引，不备份也不迁移到其他设备 -->
     <cloud-backup>
         <exclude domain="root" />
         <exclude domain="database" />

@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 增量扫描：按目录修改时间剪掉没变的目录，刚写入过的目录多扫一次 */
+/** 增量扫描：跳过没有变化的目录，刚写入过的多扫一次 */
 class DirDifferTest {
 
     private val base = "/sd/chatpic/chatimg"
@@ -25,7 +25,7 @@ class DirDifferTest {
 
     @Test
     fun `mtime 未变且远离上次扫描时刻的目录被剪掉`() {
-        // 目录 mtime=1000s,上次扫描发生在很久之后 → 无竞态风险 → 剪枝
+        // 距上次扫描很久，直接跳过
         val fs = listOf(dir("abc", 1_000_000))
         val snaps = listOf(snap("abc", 1_000_000, scannedAt = 9_000_000))
         val r = DirDiffer.diff(fs, snaps)
@@ -42,7 +42,7 @@ class DirDifferTest {
 
     @Test
     fun `快照 mtime 落在上次扫描的 slack 窗口内时强制重扫(整秒粒度竞态保护)`() {
-        // 上次扫描时目录刚被写入(mtime ≈ scannedAt):同一秒内的后续写入可能不改变 mtime
+        // 上次扫描时刚写入过，同一秒内可能又有变化
         val fs = listOf(dir("abc", 8_999_500))
         val snaps = listOf(snap("abc", 8_999_500, scannedAt = 9_000_000))
         val r = DirDiffer.diff(fs, snaps, slackMs = 2_000)
@@ -51,7 +51,7 @@ class DirDifferTest {
 
     @Test
     fun `活跃目录重扫一次后静止即收敛(不再反复重扫)`() {
-        // 第一次重扫后快照变为 scannedAt=新时间、mtime 不变 → mtime 远离 scannedAt → 剪枝
+        // 再扫一次后不再重复
         val fs = listOf(dir("abc", 8_999_500))
         val snaps = listOf(snap("abc", 8_999_500, scannedAt = 20_000_000))
         val r = DirDiffer.diff(fs, snaps, slackMs = 2_000)

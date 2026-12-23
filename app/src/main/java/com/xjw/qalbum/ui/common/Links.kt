@@ -5,7 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 
-/** 用浏览器打开网址；没有能打开网页的应用时提示一下 */
+/** 用浏览器打开网址，没有浏览器时提示 */
 fun openUrl(context: Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -14,5 +14,5 @@ fun openUrl(context: Context, url: String) {
     }
 }
 
-/** 显示用的版本号：去掉后面的提交号与构建类型（0.4.1.e445722-debug → 0.4.1） */
+/** 显示用的版本号，如 0.4.1.e445722-debug → 0.4.1 */
 fun shortVersionName(versionName: String): String = versionName.split('.').take(3).joinToString(".").substringBefore('-')

@@ -71,9 +71,7 @@ import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 
-/**
- * 界面根部：压缩对比页，以及压缩 / 清理任务的结果提示（任何页面发起的都在这里显示，离开发起的页面也看得到）。
- */
+/** 压缩对比页，以及各页面发起的压缩、清理结果提示 */
 @Composable
 fun CompressionHost() {
     val coordinator = koinInject<CompressionCoordinator>()
@@ -85,7 +83,7 @@ fun CompressionHost() {
     session?.let { CompressReviewDialog(it, coordinator) }
 }
 
-/** 压缩对比：前后效果、省下的空间，可以换质量重压；「应用」才替换原图，「撤销」原图不动 */
+/** 压缩对比：可以换质量，应用后才替换原图 */
 @Composable
 private fun CompressReviewDialog(session: Session, coordinator: CompressionCoordinator) {
     var opened by remember { mutableStateOf<Long?>(null) }
@@ -127,7 +125,7 @@ private fun CompressReviewDialog(session: Session, coordinator: CompressionCoord
     }
 }
 
-/** 压缩质量：越低越模糊、省得越多（对比页与设置页共用） */
+/** 质量选项，对比页与设置页共用 */
 @Composable
 internal fun QualitySelector(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -296,7 +294,7 @@ private fun EntryRow(entry: Entry, onToggle: () -> Unit, onOpen: () -> Unit) {
     }
 }
 
-/** 一张的大图对比（放大看细节），可以在这里决定要不要应用；顶栏、图片、底栏上下排开，标签不被遮住 */
+/** 单张大图对比，可以决定是否应用 */
 @Composable
 private fun FullCompare(entry: Entry, prepared: Prepared, onToggle: () -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)

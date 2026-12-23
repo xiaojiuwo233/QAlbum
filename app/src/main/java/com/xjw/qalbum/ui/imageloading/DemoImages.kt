@@ -22,12 +22,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/**
- * 演示模式的示意图（见 DemoMode）：按种子（图片 id）画，坐标都按比例算，同一张图在格子和看图页里画面一样，比例与原图相同。
- * 普通图画成渐变的山、光斑或波浪，长图画成聊天截图的样子。
- */
+/** 演示模式的示意图，由种子决定画面，同一张图在各处一致，比例与原图相同 */
 internal object DemoImages {
-    /** 天空上下两端、远山、近山、太阳 */
+    /** 天空上下两端、远山、近山与太阳的颜色 */
     private class Palette(val top: Int, val bottom: Int, val far: Int, val near: Int, val sun: Int)
 
     private val PALETTES = listOf(
@@ -43,22 +40,18 @@ internal object DemoImages {
         Palette(0xFFE0EAFC.toInt(), 0xFFCFDEF3.toInt(), 0xFF7F9CC9.toInt(), 0xFF4A6491.toInt(), 0xFFFFF8E1.toInt()),
     )
 
-    /** 高宽比到这个数按长图画 */
+    /** 高宽比达到时按长图画 */
     private const val LONG_RATIO = 2.5f
 
-    /** 长边上限 */
     private const val MAX_SIDE = 4096
 
-    /** 长图至少按这个宽度画（看图时会放大到铺满宽度） */
+    /** 看图时会放大到宽度占满，所以至少这么宽 */
     private const val LONG_MIN_WIDTH = 1080
 
-    /** 请求不限大小时的长边 */
+    /** 没有指定大小时的长边 */
     private const val DEFAULT_SIDE = 1440
 
-    /**
-     * 画多大：[width] × [height] 是原图尺寸（只用比例，不知道时按方图），铺满（格子裁切）或放进（看图）请求的大小，
-     * 长边不超过 [MAX_SIDE]。
-     */
+    /** 要画的大小：按原图比例铺满或放进请求的大小 */
     fun pixelSize(width: Int, height: Int, size: Size, scale: Scale): Pair<Int, Int> {
         val aspect = if (width > 0 && height > 0) width.toFloat() / height else 1f
         val boxW = (size.width as? Dimension.Pixels)?.px?.toFloat()
@@ -84,7 +77,7 @@ internal object DemoImages {
         return bitmap
     }
 
-    /** 按 [width] × [height] 画时其中的 [region]，每 [sample] 个像素取一个（看图放大后的分块） */
+    /** 画出其中一块，看图放大后用 */
     fun renderRegion(seed: Long, width: Int, height: Int, region: IntRect, sample: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(
             ((region.width + sample - 1) / sample).coerceAtLeast(1),
@@ -98,9 +91,9 @@ internal object DemoImages {
         return bitmap
     }
 
-    /** 整张图画在 [w] × [h] 上（画分块时画布已经平移缩放好，画面外的自动裁掉） */
+    /** 整张画在 [w] × [h] 上，画布已平移缩放好 */
     private fun draw(canvas: Canvas, seed: Long, w: Float, h: Float) {
-        // 先打散：相邻的 id 直接当种子，头几个随机数差不多（配色都一样）
+        // 相邻的 id 直接当种子，画面会很像
         val random = Random(mix(seed))
         val palette = PALETTES[random.nextInt(PALETTES.size)]
         when {
@@ -119,7 +112,7 @@ internal object DemoImages {
         paint.shader = null
     }
 
-    /** 太阳和三层山，远的浅、近的深 */
+    /** 太阳与三层山 */
     private fun hills(canvas: Canvas, w: Float, h: Float, random: Random, p: Palette) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         sky(canvas, w, h, p, paint)
@@ -137,7 +130,7 @@ internal object DemoImages {
         }
     }
 
-    /** 柔和的光斑 */
+    /** 光斑 */
     private fun bokeh(canvas: Canvas, w: Float, h: Float, random: Random, p: Palette) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         sky(canvas, w, h, p, paint)
@@ -159,7 +152,7 @@ internal object DemoImages {
         paint.shader = null
     }
 
-    /** 几道海浪 */
+    /** 海浪 */
     private fun waves(canvas: Canvas, w: Float, h: Float, random: Random, p: Palette) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         sky(canvas, w, h, p, paint)
@@ -169,7 +162,7 @@ internal object DemoImages {
         }
     }
 
-    /** 从 [base] 起伏 [amp] 的轮廓线，下面填满；取样点之间用二次曲线连（放大看也是圆滑的） */
+    /** 起伏的轮廓线，下面填满 */
     private fun ridge(canvas: Canvas, w: Float, h: Float, base: Float, amp: Float, random: Random, paint: Paint, slow: Float, fast: Float) {
         val f1 = slow + random.nextFloat() * 1.6f
         val f2 = fast + random.nextFloat() * 3f
@@ -192,7 +185,7 @@ internal object DemoImages {
 
     private const val STEPS = 48
 
-    /** 长图：一屏屏的聊天气泡，有字（灰条）也有图 */
+    /** 长图：聊天气泡 */
     private fun chat(canvas: Canvas, w: Float, h: Float, random: Random, p: Palette) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         canvas.drawColor(blend(p.top, Color.WHITE, 0.86f))
@@ -215,7 +208,7 @@ internal object DemoImages {
             val left = if (mine) avatarX - 2.5f * unit - bubbleW else avatarX + avatar + 2.5f * unit
             rect.set(left, y, left + bubbleW, y + bubbleH)
             if (picture) {
-                // 图片气泡：先画圆角的底（抗锯齿），图只留在底上面
+                // 图片气泡，先画圆角底
                 val scene = PALETTES[random.nextInt(PALETTES.size)]
                 val outer = canvas.saveLayer(rect, null)
                 canvas.drawRoundRect(rect, 3.5f * unit, 3.5f * unit, mask)
@@ -239,7 +232,6 @@ internal object DemoImages {
         }
     }
 
-    /** SplitMix64 */
     private fun mix(seed: Long): Long {
         var z = seed + -0x61c8864680b583ebL
         z = (z xor (z ushr 30)) * -0x40a7b892e31b1a47L

@@ -56,24 +56,20 @@ import com.xjw.qalbum.ui.common.formatTitleDate
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-// 看图、看视频页共用的手势与浮层
+// 看图与看视频共用的手势与浮层
 
-/** 看图页浮层统一用深色半透明容器，保证在任何图片上都清晰 */
+/** 深色半透明，在任何图片上都看得清 */
 internal val ViewerChromeColor = Color(0xFF1E1F22).copy(alpha = 0.82f)
 
-/**
- * 看图页的浮层显隐与竖向手势，图库看图页与各处的全屏预览共用：单击显隐浮层，上滑打开详情、详情打开时下滑收起，
- * 未缩放时下滑图片跟手移动，够远或够快就关闭，否则弹回。横向拖动留给左右翻页。
- */
+/** 浮层显隐与竖向手势：单击切换浮层，上滑打开详情，下滑关闭。横向拖动留给翻页 */
 @Stable
 internal class ViewerState {
     private var chromeVisible by mutableStateOf(true)
     var detailsVisible by mutableStateOf(false)
 
-    /** 正在看的那张的缩放倍数 */
     var zoom by mutableFloatStateOf(1f)
 
-    /** 变了就把缩放复位，见 [ZoomableImage] */
+    /** 改变后复位缩放（见 [ZoomableImage]） */
     var zoomReset by mutableIntStateOf(0)
         private set
 
@@ -81,12 +77,12 @@ internal class ViewerState {
     private var dragged by mutableFloatStateOf(0f)
     private val springBack = Animatable(0f)
 
-    /** 图片下移了多少。逐帧变化，只在绘制和图层里读，拖动时不重组 */
+    /** 图片下移的距离。逐帧变化，只在绘制时读取，拖动时不重组 */
     val offset: Float get() = if (dragging) dragged else springBack.value
 
     private val resting by derivedStateOf { offset < 1f }
 
-    /** 显示浮层：下滑途中收起，弹回原位再出来 */
+    /** 下滑途中隐藏，弹回后再显示 */
     val chromeShown: Boolean get() = chromeVisible && resting
 
     fun toggleChrome() {
@@ -106,7 +102,7 @@ internal class ViewerState {
         if (detailsVisible) detailsVisible = false else zoomReset++
     }
 
-    /** 下滑的进度 0～1，决定缩小、变淡多少 */
+    /** 下滑的进度（0–1），决定缩小与变淡的程度 */
     fun progress(density: Density): Float = with(density) { offset / 400.dp.toPx() }.coerceIn(0f, 1f)
 
     suspend fun PointerInputScope.detectDrags(onClose: () -> Unit) = coroutineScope {
@@ -130,7 +126,7 @@ internal class ViewerState {
             onDragEnd = {
                 if (dragging) {
                     val speed = runCatching { velocity.calculateVelocity().y }.getOrDefault(0f)
-                    // 关闭时图片停在松手的位置，不跳回去：图库直接从它下面露出来
+                    // 关闭时图片停在松手的位置
                     if (dragged > 120.dp.toPx() || (dragged > 0f && speed > 600.dp.toPx())) onClose() else settleBack()
                 }
             },
@@ -141,7 +137,7 @@ internal class ViewerState {
                 dragging = !detailsVisible && zoom <= 1.05f && amount > 0f
             }
             if (dragging) {
-                // 往回拖也算：拖回原位松手不会误关闭
+                // 往回拖也要消费，拖回原位松手不会误关闭
                 change.consume()
                 chromeVisible = false
                 velocity.addPosition(change.uptimeMillis, change.position)
@@ -157,12 +153,12 @@ internal class ViewerState {
     }
 }
 
-/** 整个看图页：竖向手势，黑色背景随下滑变淡 */
+/** 竖向手势，背景随下滑变淡 */
 internal fun Modifier.viewerGestures(viewer: ViewerState, onClose: () -> Unit): Modifier = this
     .drawBehind { drawRect(Color.Black.copy(alpha = 1f - viewer.progress(this) * 0.7f)) }
     .pointerInput(viewer) { with(viewer) { detectDrags(onClose) } }
 
-/** 跟着下滑移动的部分：下移、缩小、变淡并加圆角 */
+/** 跟着下滑移动的部分 */
 internal fun Modifier.viewerLayer(viewer: ViewerState): Modifier = graphicsLayer {
     val progress = viewer.progress(this)
     translationY = viewer.offset
@@ -174,7 +170,7 @@ internal fun Modifier.viewerLayer(viewer: ViewerState): Modifier = graphicsLayer
     clip = radius > 0f
 }
 
-/** 顶栏：返回或关闭、时间与一行说明、右侧的按钮 */
+/** 顶栏：返回、时间与说明、右侧按钮 */
 @Composable
 internal fun ViewerTopBar(
     time: Long,
@@ -188,7 +184,7 @@ internal fun ViewerTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-            // 避开状态栏；横屏时还要避开侧边的导航栏与挖孔，否则按钮被压住
+            // 横屏时还要避开侧边的导航栏与挖孔
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -221,7 +217,7 @@ internal fun ViewerIconButton(icon: ImageVector, label: String, onClick: () -> U
     }
 }
 
-/** 看图页底部的胶囊操作栏（深色半透明，导航栏之上留白） */
+/** 底部的操作栏 */
 @Composable
 internal fun ViewerActionBar(content: @Composable () -> Unit) {
     Box(
@@ -242,7 +238,6 @@ internal fun ViewerActionBar(content: @Composable () -> Unit) {
     }
 }
 
-/** 预览操作项（图标 + 文案的竖排按钮）：放在 [ViewerActionBar] 里 */
 @Composable
 internal fun PreviewAction(
     icon: ImageVector,

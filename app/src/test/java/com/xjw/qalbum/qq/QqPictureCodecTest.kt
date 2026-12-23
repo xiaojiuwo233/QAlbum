@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 
-/** 解析消息里的图片段：图片类型、原图标记、表情子类型，以及只记字段号和小数值的诊断统计 */
+/** 解析消息里的图片段 */
 class QqPictureCodecTest {
     private val md5 = ByteArray(16) { (it * 17).toByte() }
     private val md5Hex = md5.joinToString("") { "%02x".format(it) }
@@ -18,7 +18,7 @@ class QqPictureCodecTest {
         return out.toByteArray()
     }
 
-    /** 一个消息段：45001 ID、45002 类型、45406 MD5，再加图片类型 / 原图标记 / 其他整数字段 / 文本字段 */
+    /** 一个消息段 */
     private fun element(
         id: Long,
         type: Int = 2,
@@ -74,14 +74,14 @@ class QqPictureCodecTest {
 
     @Test
     fun `来源键与 MD5 的十六进制和逐字节格式化的结果相同`() {
-        // 每个字节值都过一遍：高位为 1 的（负数字节）、不足两位要补 0 的
+        // 各种字节值，包括高位为 1 与不足两位的
         val all = ByteArray(256) { it.toByte() }
         assertEquals(all.joinToString("") { "%02x".format(it) }, all.toHex())
         assertEquals("", ByteArray(0).toHex())
-        // 键的算法不能变：已入库的来源、会话、发送人都按它查找
+        // 算法不能变，已入库的来源按它查找
         assertEquals("f416dec20bb16068e35841cfc616573f1e2833123bd1fdefb834b420b994898b", opaqueKey("account", "sender", "u_alice"))
         assertEquals("d41d8cd98f00b204e9800998ecf8427e", md5Hex(""))
-        // 消息里的 MD5：16 个字节，或 32 位十六进制文本（转成小写）
+        // 16 个字节，或 32 位十六进制文本
         fun md5Of(value: ByteArray) = QqPictureCodec.decodeElements(message(encode { out ->
             out.writeUInt64(45001, 1)
             out.writeInt32(45002, 2)

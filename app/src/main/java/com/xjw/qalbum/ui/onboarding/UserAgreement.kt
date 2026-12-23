@@ -20,13 +20,10 @@ import com.xjw.qalbum.ui.common.openUrl
 import com.xjw.qalbum.ui.components.BackButton
 import com.xjw.qalbum.ui.components.MarkdownText
 
-/**
- * 用户协议的版本：改了协议内容就加一，老用户下次打开要重新同意（见 needsAgreement），同意之前不收集任何统计。
- * 2：加入匿名统计与崩溃日志（Firebase）。
- */
+/** 用户协议的版本，改了内容就加一，老用户要重新同意 */
 const val AGREEMENT_VERSION = 2
 
-/** 用户协议与免责声明（含隐私说明），Markdown。首次引导的第二页要看满 10 秒、拉到底才能同意，「设置 → 关于」里可以再看 */
+/** 用户协议与免责声明，Markdown */
 internal val USER_AGREEMENT = """
     更新日期：2026 年 11 月 1 日
 
@@ -80,7 +77,6 @@ internal fun AgreementText(modifier: Modifier = Modifier) {
     MarkdownText(USER_AGREEMENT, onOpenUrl = { openUrl(context, it) }, modifier = modifier)
 }
 
-/** 「设置 → 关于」里查看用户协议与免责声明 */
 @Composable
 fun AgreementScreen(onBack: () -> Unit) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

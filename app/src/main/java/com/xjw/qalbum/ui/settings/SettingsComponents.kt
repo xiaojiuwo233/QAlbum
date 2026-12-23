@@ -52,10 +52,10 @@ import com.xjw.qalbum.ui.components.ShapeIcon
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** 容器变换共享元素的 key：首页入口与对应二级页根容器共用 */
+/** 首页入口与二级页共用的共享元素键 */
 internal fun settingsSharedKey(route: String): String = "settings-container-$route"
 
-/** Container Transform 共享元素：scope 为空时（如预览）不做动画 */
+/** 没有 scope 时不做动画 */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun Modifier.settingsContainer(
@@ -74,7 +74,7 @@ internal fun Modifier.settingsContainer(
     }
 }
 
-/** 页面里发提示：新的提示顶掉还在显示的旧提示 */
+/** 新的提示代替还在显示的旧提示 */
 internal class SettingsNotifier(private val host: SnackbarHostState, private val scope: CoroutineScope) {
     operator fun invoke(message: String) {
         scope.launch {
@@ -84,9 +84,7 @@ internal class SettingsNotifier(private val host: SnackbarHostState, private val
     }
 }
 
-/**
- * 二级页脚手架：大标题栏（滚动收起）+ 可滚动内容 + 提示条。根容器从设置首页的入口「长大」而来（容器变换）。
- */
+/** 二级页的框架：标题栏、可滚动的内容与提示条 */
 @Composable
 internal fun SettingsPageScaffold(
     category: SettingsCategory,
@@ -130,7 +128,7 @@ internal fun SettingsPageScaffold(
     }
 }
 
-/** 一组下面的说明文字（不放进卡片，免得每张卡都一大段字） */
+/** 一组设置下面的说明 */
 @Composable
 internal fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     Text(
@@ -141,13 +139,12 @@ internal fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 卡片里的说明文字 */
 @Composable
 internal fun SettingsBlurb(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** 带标题的单选按钮组卡片：[options] 连成一排（M3E 连接式按钮组） */
+/** 带标题的单选卡片 */
 @Composable
 internal fun <T> ChoiceCard(
     position: SegmentPosition,
@@ -177,7 +174,7 @@ internal fun <T> ChoiceCard(
     }
 }
 
-/** 单选项（如访问方式）：整行可点，前面是单选按钮，选中时换成强调色 */
+/** 单选项，整行可点 */
 @Composable
 internal fun RadioOptionItem(
     position: SegmentPosition,
@@ -196,10 +193,10 @@ internal fun RadioOptionItem(
     )
 }
 
-/** 状态的语气：决定图标与颜色 */
+/** 状态的类型，决定图标与颜色 */
 internal enum class StatusTone { GOOD, WARNING, ERROR, BUSY }
 
-/** 状态行：前面一个带色调的状态图标，后面可放一个操作按钮 */
+/** 状态行，后面可放一个按钮 */
 @Composable
 internal fun StatusItem(
     position: SegmentPosition,
@@ -241,7 +238,7 @@ internal fun StatusItem(
     )
 }
 
-/** 设置首页入口的图标颜色：每组一种色调 */
+/** 入口图标的颜色 */
 @Composable
 internal fun groupColors(group: SettingsGroup): Pair<Color, Color> {
     val colors = MaterialTheme.colorScheme

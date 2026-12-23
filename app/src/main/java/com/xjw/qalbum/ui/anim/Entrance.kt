@@ -13,11 +13,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * 首屏卡片错峰入场：按 [index] 依次从下方 24dp 处上浮并淡入。
- * 位移用 Expressive 的空间 spring（轻微回弹），透明度用无回弹的效果规格；
- * 只在首次组合播放，占位尺寸始终稳定，不会引起布局跳动。
- */
+/** 首屏卡片依次上浮并淡入，[index] 决定先后。只在首次显示时播放，占位大小不变 */
 @Composable
 fun StaggeredEntrance(
     index: Int,

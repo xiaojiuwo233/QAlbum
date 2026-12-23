@@ -39,14 +39,11 @@ import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.compress.CompareSlider
 import kotlin.math.roundToInt
 
-/** 演示一开始放大到的位置：纸箱上的小字和旁边的青桔，压缩痕迹最明显 */
+/** 打开时放大的位置，压缩痕迹最明显 */
 private val DEMO_FOCUS = Offset(0.17f, 0.25f)
 private const val DEMO_ZOOM = 3f
 
-/**
- * 压缩质量演示：内置照片按所选质量实际压缩后，与原图左右对比（拖动把手），下方是大小变化；
- * 「放大看」全屏对比，可以双指缩放。
- */
+/** 压缩质量演示：内置照片按所选质量压缩后与原图对比 */
 @Composable
 internal fun CompressQualityDemo(result: CompressDemo.Result?) {
     var full by remember { mutableStateOf(false) }

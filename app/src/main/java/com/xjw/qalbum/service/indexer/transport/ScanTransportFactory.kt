@@ -5,10 +5,7 @@ import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.fileops.FileOpsClient
 import timber.log.Timber
 
-/**
- * 按当前访问模式装配扫描传输：优先 AIDL 特权服务，绑定失败自动降级 shell。
- * 返回 null 表示文件访问未就绪（未授权），由扫描层提示用户。
- */
+/** 按访问方式创建扫描通道：优先 AIDL，绑定失败时用 shell；文件访问没就绪时为 null */
 class ScanTransportFactory(
     private val accessManager: AccessManager,
     private val fileOpsClient: FileOpsClient,
@@ -29,7 +26,7 @@ class ScanTransportFactory(
             AccessMode.ROOT -> RootStreamingShell()
             AccessMode.SHIZUKU -> ShizukuStreamingShell()
         }
-        // 批量委托：provider.readHeaders 每约 200 文件一次进程/命令，禁止退回逐文件 fork
+        // 要整批读取文件头，不能逐个文件启动进程
         return ShellScanTransport(mode, shell, provider::readHeaders)
     }
 }

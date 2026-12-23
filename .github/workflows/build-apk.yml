@@ -1,8 +1,7 @@
 name: Build APK
 
-# 每次推送提交 / 发起 PR 时自动测试并构建 Release APK；
-# main 上以「release:」开头的提交（或手动触发时勾选「发布」）构建通过后，自动打 tag 并发布 GitHub Release
-# paths-ignore 改动时同步改 .github/scripts/release-notes.sh：更新说明会跳过同样只改文档的提交
+# 推送与 PR 时测试并构建；main 上以「release:」开头的提交，或手动触发并勾选「发布」时，发布 GitHub Release。
+# 改 paths-ignore 时同步改 .github/scripts/release-notes.sh
 on:
   push:
     branches:
@@ -14,15 +13,14 @@ on:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
-  workflow_dispatch: # 支持在 Actions 页面手动触发
+  workflow_dispatch:
     inputs:
       release:
         description: 构建通过后发布当前版本（仅 main）
         type: boolean
         default: false
 
-# 同一分支出现新提交时，自动取消上一次仍在进行的构建，节省 CI 额度；
-# 发布的那次单独成组，不会被之后的推送取消
+# 同一分支有新提交时取消上一次构建，发布的那次除外
 concurrency:
   group: build-apk-${{ github.ref }}-${{ (startsWith(github.event.head_commit.message, 'release:') || inputs.release) && github.sha || 'latest' }}
   cancel-in-progress: true
@@ -30,7 +28,7 @@ concurrency:
 permissions:
   contents: read
 
-# 显式指定 bash 即带 -o pipefail：管道里任一命令失败，整个步骤就失败
+# 指定 bash 才有 pipefail，管道里任一命令失败就算失败
 defaults:
   run:
     shell: bash
@@ -46,29 +44,22 @@ jobs:
       signed: ${{ steps.apk.outputs.signed }}
 
     steps:
-      # 1. 拉取源码
-      # versionCode 取 HEAD 提交时间戳分钟数（浅克隆即可得）；fetch-depth: 0 仅让
-      # 「git 时间戳不可用时回退 rev-list --count」的兜底路径拿到真实提交总数
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      # 2. 配置 JDK 17（项目 compileOptions / kotlinOptions 均为 17）
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      # 3. 配置 Gradle，并启用依赖与构建缓存，加速后续构建。
-      #    停在 v5：v6 起缓存组件不再开源，升级即视为接受 Gradle 的使用条款
+      # 停在 v5：v6 起缓存组件不再开源
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      # 4. 还原 release 签名密钥（来自 GitHub Secrets 的 base64；未配置则跳过，构建回退 debug 签名）。
-      #    Secret 存在时给构建步骤追加 -PrequireReleaseSigning=true：解码失败/密码缺失直接硬失败，
-      #    防止静默产出 debug 签名的「release」APK；fork 无 Secret 时不加该 flag，仍可构建
+      # 没有配置密钥时用 debug 签名；配置了但信息不全时构建失败
       - name: Decode keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -81,7 +72,6 @@ jobs:
             echo "未配置 KEYSTORE_BASE64 Secret，本次构建回退使用 debug 签名"
           fi
 
-      # 5. Firebase 配置
       - name: Write Firebase config
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -93,11 +83,9 @@ jobs:
             echo "未配置 GOOGLE_SERVICES_JSON Secret，本次发布版不启用统计"
           fi
 
-      # 6. JVM 单测
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      # 7. GitHub Linux runner 上启用 KVM，执行 app 模块的 Room 迁移/分页/清理等设备测试
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -114,7 +102,6 @@ jobs:
           disable-animations: true
           script: ./gradlew :app:connectedDebugAndroidTest --stacktrace --no-parallel --max-workers=1
 
-      # 8. 构建 Release APK（配置了密钥则用正式 release 签名，多次构建签名一致、可覆盖升级）
       - name: Build Release APK
         env:
           KEYSTORE_FILE: ${{ github.workspace }}/release.keystore
@@ -138,7 +125,7 @@ jobs:
             echo "file=$file"
             echo "version=$version_name"
             echo "code=$version_code"
-            # 回退 debug 签名时 versionName 带 -debugsigned
+            # 用 debug 签名时版本名带 -debugsigned
             [[ "$raw_name" == *-debugsigned* ]] && echo "signed=false" || echo "signed=true"
           } >> "$GITHUB_OUTPUT"
 
@@ -152,18 +139,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # main 上的 release 提交（或手动触发勾选「发布」）：测试与构建都通过后，
-  # 用上面构建出的 APK 打 tag「版本代码-版本号」并发布 Release（App 内检查更新读的就是它）
+  # 应用内检查更新读取的就是这里发布的 Release，tag 为「版本代码-版本号」
   release:
     name: 发布 Release
     needs: build
     if: github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'release:') || inputs.release)
     runs-on: ubuntu-latest
     permissions:
-      contents: write # 创建 tag 与 Release
+      contents: write
 
     steps:
-      # 要完整历史和 tag：更新说明从上一个版本的 tag 算起
+      # 更新说明要用完整的历史与 tag
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -175,7 +161,7 @@ jobs:
           name: ${{ needs.build.outputs.file }}
           path: ${{ runner.temp }}/release
 
-      # 只发正式签名的包；同一版本号只发一次（忘了改 baseVersionName 时直接失败）
+      # 只发布正式签名的包，同一版本号只发布一次
       - name: Check version
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -196,8 +182,7 @@ jobs:
           bash .github/scripts/release-notes.sh "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
-      # tag 不存在时由 gh 在发布时建在本次提交上；带附件时 gh 先建草稿、传完 APK 再发布，
-      # 所以检查更新不会读到还没有 APK 的版本
+      # gh 会先建草稿，上传完 APK 再发布，检查更新不会读到没有 APK 的版本
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

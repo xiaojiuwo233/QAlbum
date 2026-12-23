@@ -14,7 +14,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 演示模式：虚构的名称与路径，示意图的大小（比例同原图，格子铺满、看图放进，长图画宽一些） */
+/** 演示模式的名称、路径与示意图大小 */
 class DemoModeTest {
     private fun facet(id: Long, name: String, chatType: Int, account: String = "我的QQ") =
         QqSourceFacet(id, "k$id", name, alias = "昵称", count = 1, bytes = 1, thumbCount = 0, thumbBytes = 0, chatType = chatType, latestTime = 0, accountName = account)

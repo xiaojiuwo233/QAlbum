@@ -37,7 +37,7 @@ class QqSourceIndexClearerTest {
     fun clearsChildrenInBatchesAndKeepsImagesAndArchiveRules() = runBlocking {
         val image = seed()
         val before = db.imageDao().getById(image)
-        // 父表必须等子表清完再删，不能退回整库级联删除。
+        // 子表清完才能删父表，不能级联删除
         db.exec("""CREATE TRIGGER reject_origin_cascade BEFORE DELETE ON qq_origins
             WHEN EXISTS (SELECT 1 FROM qq_origin_paths WHERE origin_id = OLD.id)
               OR EXISTS (SELECT 1 FROM qq_origin_families WHERE origin_id = OLD.id)
@@ -68,7 +68,7 @@ class QqSourceIndexClearerTest {
         assertEquals(before, db.imageDao().getById(image))
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_auto_archive"))
 
-        // 清空后重新读取的来源能重新关联到已有图片，旧水位不能使它被跳过。
+        // 清空后重新读取的来源能关联到已有的图片
         db.addOrigins(qqOrigin("next", photo))
         db.qqSourceDao().linkAfter(QqReadBaseline.START)
         assertTrue(QqSourceStatsBuilder(db).applyNew(QqReadBaseline.START, emptySet()))
@@ -90,7 +90,7 @@ class QqSourceIndexClearerTest {
         assertTrue(error is CancellationException)
         assertEquals(0, db.int("SELECT COUNT(*) FROM qq_read_marks"))
         assertEquals(1L, db.long("SELECT dirty FROM qq_source_cache WHERE id = 1"))
-        // 关联删到一半：「聊天记录已删除」不能把关联没了的图都算进去
+        // 关联只删了一半时，「聊天记录已删除」什么也不列
         db.imageDao().insert(imageRow(familyPaths(md5(2))[1], "chatraw", mtime = 1))
         assertEquals(emptyList<Long>(), db.cleanupRuleDao().ids(RuleSql.ids(CleanupRule.DeletedChats.where(0, 2_000))))
         assertTrue(db.int("SELECT COUNT(*) FROM qq_origins") > 0)

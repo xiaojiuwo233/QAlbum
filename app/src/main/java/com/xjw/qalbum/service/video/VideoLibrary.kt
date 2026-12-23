@@ -33,9 +33,8 @@ import java.io.File
 import java.io.IOException
 
 /**
- * 视频页的数据：QQ 聊天里的视频（Tencent/MobileQQ/shortvideo）与收到的文件里的视频（Tencent/QQfile_recv）。
- * 两处都在 QQ 的 Android/data 目录里，Shizuku 就够用。打开视频页时扫描入库（[scan]），之后在后台补上时长与尺寸
- * （[fillMetadata]）；删除是永久删除（视频动辄几十上百 MB，移进回收站腾不出空间），删前核对文件还是扫描时那个。
+ * 视频页的数据：聊天里的视频（shortvideo）与收到的视频文件（QQfile_recv）。打开页面时扫描入库，再在后台补上时长与尺寸。
+ * 删除是永久删除，之前核对文件没有变过
  */
 class VideoLibrary(
     private val context: Context,
@@ -47,18 +46,15 @@ class VideoLibrary(
 ) {
     private val dao = db.videoDao()
 
-    /** 扫描结果：找到的视频数；文件访问没就绪时 [noAccess] */
+    /** [noAccess]：文件访问没就绪 */
     data class ScanReport(val found: Int, val noAccess: Boolean = false)
 
-    /** 删除结果：删掉的个数与大小、文件已经不在（只从列表去掉）的个数、文件变了或删不掉的个数 */
+    /** [gone] 文件已不在、只从列表去掉的个数，[failed] 文件变了或删不掉的个数 */
     data class DeleteReport(val deleted: Int, val bytes: Long, val gone: Int, val failed: Int, val noAccess: Boolean = false)
 
     private data class Found(val path: String, val size: Long, val mtime: Long)
 
-    /**
-     * 扫描一遍，扫完回调 [onScanned]，再接着补上还没读过的时长与尺寸（同一个连接，Shizuku 不必重启服务进程）。
-     * [includeFiles] 为假时不扫收到的文件（QQfile_recv），已有的记录留着，页面上不显示。
-     */
+    /** 扫描后回调 [onScanned]，再用同一个连接补上时长与尺寸。[includeFiles] 为假时不扫收到的文件 */
     suspend fun refresh(includeFiles: Boolean, onScanned: (ScanReport) -> Unit) = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         val done = withOps { bound ->
@@ -74,12 +70,12 @@ class VideoLibrary(
         }
     }
 
-    /** 扫描 [roots] 下的聊天视频（[includeFiles] 时还有收到的视频文件）并入库，返回找到的个数 */
+    /** 扫描 [roots] 下的视频并入库，返回个数 */
     internal suspend fun scan(bound: BoundFileOps, roots: QqStorageRoots, includeFiles: Boolean = true): Int {
         var found = 0
         val folders = listOf(VideoEntity.SOURCE_CHAT to roots.shortVideo, VideoEntity.SOURCE_FILE to roots.fileRecv)
         for ((source, root) in folders.filter { includeFiles || it.first == VideoEntity.SOURCE_CHAT }) {
-            // 读不了（权限变了、出错）就保留上次的结果；目录不存在就是没有视频
+            // 读不了时保留上次的结果，目录不存在就是没有视频
             val state = bound.callWithTimeout { it.statFiles(arrayOf(root)) }.firstOrNull()
             if (state != "O" && state != "M") continue
             val (files, complete) = if (state == "M") emptyList<Found>() to true else walk(bound, root)
@@ -91,7 +87,7 @@ class VideoLibrary(
         return found
     }
 
-    /** [root] 下的全部文件，以及名单全不全（有目录读不了时不全） */
+    /** [root] 下的全部文件，以及名单是否完整 */
     private suspend fun walk(bound: BoundFileOps, root: String): Pair<List<Found>, Boolean> {
         val files = ArrayList<Found>()
         var complete = true
@@ -119,7 +115,7 @@ class VideoLibrary(
         return files to complete
     }
 
-    /** 有视频后缀的直接算；没有认得的后缀、又够大的读文件头认 */
+    /** 有视频后缀的直接算，其余够大的读文件头判断 */
     private suspend fun detect(bound: BoundFileOps, files: List<Found>): List<Found> {
         val byName = files.filter { VideoFiles.hasVideoExtension(it.path) && it.size > 0 }
         val unknown = files.filter { VideoFiles.needsProbe(it.path, it.size) }
@@ -131,7 +127,7 @@ class VideoLibrary(
         return byName + byHeader
     }
 
-    /** 入库：新文件插入，大小或修改时间变了的重读时长，没变的只记一下看到了；名单全（[complete]）时这次没看到的删掉 */
+    /** 入库：大小或修改时间变了的重读时长；名单完整（[complete]）时删掉这次没看到的 */
     private suspend fun save(source: String, videos: List<Found>, complete: Boolean) {
         val now = System.currentTimeMillis()
         db.withTransaction {
@@ -155,7 +151,7 @@ class VideoLibrary(
         }
     }
 
-    /** 补上 [sources] 里还没读过的时长与尺寸，返回读了几个 */
+    /** 补上 [sources] 里没读过的时长与尺寸，返回个数 */
     internal suspend fun fillMetadata(bound: BoundFileOps, sources: List<String> = sourcesOf(true)): Int {
         val tried = HashSet<Long>()
         while (true) {
@@ -171,7 +167,7 @@ class VideoLibrary(
         return tried.size
     }
 
-    /** 只读打开视频（播放 / 取帧）：App 自己读得到的直接打开，否则经特权进程拿 fd；打不开为 null */
+    /** 只读打开视频，应用读不到时经特权进程；打不开时为 null */
     suspend fun open(path: String): ParcelFileDescriptor? = withContext(Dispatchers.IO) {
         val own = File(path)
         if (own.canRead()) return@withContext runCatching { ParcelFileDescriptor.open(own, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
@@ -185,7 +181,7 @@ class VideoLibrary(
         }
     }
 
-    /** 打开失败（文件没了、读不了、调用超时）为 null；连接断了照常抛出，由 [withOps] 重连 */
+    /** 打开失败时为 null，连接断开照常抛出，由 [withOps] 重连 */
     private suspend fun openWith(bound: BoundFileOps, path: String): ParcelFileDescriptor? = try {
         bound.callWithTimeout(onAbandoned = { pfd: ParcelFileDescriptor? -> pfd?.close() }) { it.openRead(path) }
     } catch (e: CancellationException) {
@@ -197,7 +193,7 @@ class VideoLibrary(
         null
     }
 
-    /** 永久删除：核对文件还是扫描时那个（大小、修改时间没变）再删；文件已经不在的只从列表去掉 */
+    /** 永久删除，文件已不在的只从列表去掉 */
     suspend fun delete(ids: Collection<Long>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): DeleteReport =
         withContext(Dispatchers.IO) {
             val started = System.nanoTime()
@@ -226,7 +222,7 @@ class VideoLibrary(
                         removed += video.id
                         gone++
                     }
-                    // S|大小|修改时间|stamp：还是扫描时那个文件才删
+                    // S|大小|修改时间|stamp，没有变过才删
                     parts.size == 4 && parts[0] == "S" && parts[1].toLongOrNull() == video.size && parts[2].toLongOrNull() == video.mtime ->
                         targets += video to parts[3]
                     else -> failed++
@@ -254,7 +250,7 @@ class VideoLibrary(
         return DeleteReport(deleted, bytes, gone, failed)
     }
 
-    /** 保存到系统相册 Pictures/QAlbum[/子目录]（与保存图片同一个相册） */
+    /** 保存到 Pictures/QAlbum，或其下的子目录 */
     suspend fun export(id: Long, subdir: String?): Boolean = withContext(Dispatchers.IO) {
         val video = dao.byIds(listOf(id)).firstOrNull() ?: return@withContext false
         var uri: Uri? = null
@@ -294,10 +290,7 @@ class VideoLibrary(
         }
     }.also { ok -> analytics?.savedToAlbum("video", "video", 1, if (ok) 1 else 0) }
 
-    /**
-     * 连上特权进程执行 [block]；连接中途断了（Shizuku 服务进程被回收、App 更新后旧进程退出）就重连再做一遍——
-     * 扫描、补时长、删除都可以重做。文件访问没就绪时为 null。
-     */
+    /** 在特权进程执行 [block]，连接中断时重连一次再做一遍；文件访问没就绪时为 null */
     private suspend fun <T> withOps(block: suspend (BoundFileOps) -> T): T? {
         repeat(2) { attempt ->
             val provider = accessManager.current()
@@ -316,7 +309,7 @@ class VideoLibrary(
     }
 
     companion object {
-        /** 页面上显示哪些来源 */
+        /** 页面显示的来源 */
         fun sourcesOf(includeFiles: Boolean): List<String> =
             if (includeFiles) listOf(VideoEntity.SOURCE_CHAT, VideoEntity.SOURCE_FILE) else listOf(VideoEntity.SOURCE_CHAT)
 

@@ -19,10 +19,7 @@ import com.xjw.qalbum.data.paging.gridQuery
 import com.xjw.qalbum.domain.model.SourceSort
 import kotlinx.coroutines.flow.Flow
 
-/**
- * 来源分类（会话或发送人）及其统计。[count] / [bytes] 是图片，[thumbCount] / [thumbBytes] 是 QQ 缩略图，
- * 都按图片去重；[alias] 为补充名称（群名片之外的昵称）；[chatType] 会话为 1 私聊 / 2 群聊 / 3 转发记录，发送人为 0。
- */
+/** 来源分类（会话或发送人）及其统计，张数按图片去重。[chatType]：1 私聊、2 群聊、3 转发记录，发送人为 0 */
 data class QqSourceFacet(
     val id: Long,
     val key: String,
@@ -47,7 +44,7 @@ data class QqSourceCounts(
     val removableBytes: Long,
 )
 
-/** 按范围归档前的统计：还没归档的图片与 QQ 缩略图，其中也出现在范围之外（其他聊天也在用）的张数 */
+/** 按范围归档前的统计：还没归档的图片与缩略图，以及其中也出现在其他聊天里的 */
 data class QqArchiveCounts(
     val images: Int,
     val imageBytes: Long,
@@ -56,7 +53,7 @@ data class QqArchiveCounts(
     val shared: Int,
 )
 
-/** 全部已关联图片的汇总；[dirty] 为真表示正在等待 / 进行整体重建 */
+/** 全部已关联图片的汇总；[dirty] 为真时等待整体重建 */
 data class QqSourceSummary(
     val imageCount: Int,
     val imageBytes: Long,
@@ -68,19 +65,18 @@ data class QqSourceSummary(
 data class QqFacetKindCount(val kind: Int, val chatType: Int, val count: Int)
 data class QqSeenSummary(val total: Int, val stale: Int)
 
-/** 补关联时每段的行数（见 [QqSourceDao.linkAfter]） */
+/** 补关联时每段的消息数 */
 private const val LINK_ROWS = 50_000L
 
-/** 读取前来源、路径、关联三张表的最大 rowid：之后写入的行 rowid 都比它大（见 QqSourceRepository） */
+/** 读取前各表的最大行号，之后写入的行都比它大 */
 data class QqReadBaseline(val origins: Long, val families: Long, val paths: Long, val links: Long) {
     companion object {
-        /** 从头开始：全部关联 */
         val START = QqReadBaseline(0, 0, 0, 0)
     }
 }
 data class QqPreviewFamilyMove(val id: Long, val fromGroup: Long?, val toGroup: Long)
 
-/** 还没核对过的 chatimg 与同一时刻、由自己发出的 chatraw（见 QqSentPreviewLinker） */
+/** 待核对的预览，配上同一时刻自己发出的原图（见 QqSentPreviewLinker） */
 data class QqPreviewCandidate(
     val previewId: Long,
     val previewPath: String,
@@ -93,28 +89,27 @@ data class QqPreviewCandidate(
     val rawHeight: Int,
     val rawTime: Long,
 )
-/** 同一张图（按消息里的 MD5，[originId]）的一个家族键（[family]），或消息另记的一条路径（[path]）；两者有且只有一个 */
+/** 同一张图（[originId]）涉及的一个家族（[family]）或一条路径（[path]），两者有且只有一个 */
 data class QqPictureEdge(val originId: String, val family: Long?, val path: String?)
-/** 家族出现过的会话 / 发送人组合（会话与发送人键用 char(31) 连起来）中最小和最大的一个 */
+/** 家族出现过的会话与发送人组合中最小和最大的一个 */
 data class QqFamilyContextRange(val family: Long, val low: String, val high: String)
 data class QqPathContextRange(val path: String, val low: String, val high: String)
 data class QqOriginDetails(
     val conversationName: String, val senderName: String, val memberName: String,
     val chatType: Int, val messageTime: Long, val messageCount: Int, val accountName: String,
-    /** 有消息是以「原图」发送的 */
+    /** 有消息以「原图」发送 */
     val sentOriginal: Boolean = false,
 )
 
-/** 浏览页内容：图片（chatimg / chatraw 等）或 QQ 缩略图（chatthumb） */
+/** 浏览内容：图片，或 QQ 缩略图 */
 enum class QqContent { IMAGES, THUMBNAILS }
 
-/** 浏览范围（分类 id）：两者都为空表示全部已关联图片 */
+/** 浏览范围（分类 id），都为空表示全部 */
 data class QqScopeIds(val conversationId: Long? = null, val senderId: Long? = null)
 
 /**
- * 引用家族 :families 或路径 :paths 的消息里，能把别的家族或路径带进同一张图的那些：还记了别的 MD5、或另记了路径的，
- * 以及把所查家族记成「别的 MD5」、把所查路径另记下来的。只引用所查家族本身的消息（绝大多数）不用取出来——它们带不进
- * 新东西；热门表情一个家族就有几千条，逐条取出再回表要多读两三倍的页、临时表占几十 MB。
+ * 能把别的家族或路径带进同一张图的消息：自己另记了家族或路径的，以及把所查的另记下来的。
+ * 热门表情的消息大多不在其列，不必逐条取出
  */
 private const val TOUCHED_ORIGINS = """SELECT o.id FROM qq_origins o WHERE o.family IN (:families)
         AND (EXISTS (SELECT 1 FROM qq_origin_families f WHERE f.origin_id = o.id)
@@ -122,7 +117,7 @@ private const val TOUCHED_ORIGINS = """SELECT o.id FROM qq_origins o WHERE o.fam
     UNION SELECT origin_id FROM qq_origin_families WHERE family IN (:families)
     UNION SELECT origin_id FROM qq_origin_paths WHERE path IN (:paths)"""
 
-/** 同一张图的标识：消息里的 MD5（重复引用合并成一行），MD5 无效的各算各的 */
+/** 同一张图的标识：消息里的 MD5，无效时各算各的 */
 private const val PICTURE_OF_ORIGIN = "CASE WHEN length(o.md5) = 32 THEN lower(o.md5) ELSE o.id END"
 
 private const val FACET_COLUMNS = """f.id AS id, f.`key` AS `key`, f.name AS name, '' AS alias,
@@ -130,8 +125,7 @@ private const val FACET_COLUMNS = """f.id AS id, f.`key` AS `key`, f.name AS nam
     f.chat_type AS chatType, f.latest_time AS latestTime,
     CASE WHEN f.chat_type = 3 THEN '全部账号' ELSE COALESCE(a.display_name, '') END AS accountName"""
 
-// 关联表在前、images 按主键查（CROSS JOIN 固定连接顺序）。否则规划器可能拿 status 索引做外层循环，
-// 让每条关联都扫一遍全部活跃图片——这正是旧版「按成员筛选」加载十几分钟的原因。
+// CROSS JOIN 固定连接顺序：先读关联表，再按主键查图片
 private const val CONTEXT_SUMS = """
     SUM(+i.status = 'active' AND +i.source_type <> 'chatthumb') AS count,
     SUM(CASE WHEN +i.status = 'active' AND +i.source_type <> 'chatthumb' THEN i.size ELSE 0 END) AS bytes,
@@ -140,10 +134,7 @@ private const val CONTEXT_SUMS = """
 
 @Dao
 interface QqSourceDao {
-    /**
-     * 删除规划：引用这些家族（[families]）或路径（[paths]）的消息里，同一张图（按 MD5 合并重复引用）还涉及的全部家族键
-     * （一张图有多个 MD5 时不止一个）与另记的（推不出家族键的）路径。只涉及所查家族本身的图不返回。
-     */
+    /** 删除规划：与这些家族、路径同属一张图的全部家族与路径；只涉及所查家族本身的不返回 */
     @Query("""WITH touched(origin_id) AS ($TOUCHED_ORIGINS)
         SELECT DISTINCT $PICTURE_OF_ORIGIN AS originId, o.family AS family, NULL AS path
         FROM touched t CROSS JOIN qq_origins o ON o.id = t.origin_id WHERE o.family IS NOT NULL
@@ -153,10 +144,7 @@ interface QqSourceDao {
         FROM touched t CROSS JOIN qq_origin_paths p ON p.origin_id = t.origin_id CROSS JOIN qq_origins o ON o.id = t.origin_id""")
     suspend fun pictureEdges(families: List<Long>, paths: List<String>): List<QqPictureEdge>
 
-    /**
-     * 删除规划判断「共用」：每个家族（[families]）出现过的会话 / 发送人组合里最小和最大的一个，两者不同就是出现在不止一个
-     * 组合里。只做聚合不去重：热门表情几万条消息也只是顺着家族索引读一遍。
-     */
+    /** 每个家族出现过的会话与发送人组合中最小和最大的一个，两者不同即为共用 */
     @Query("""SELECT family, MIN(pair) AS low, MAX(pair) AS high FROM (
             SELECT family, conversation_key || char(31) || sender_key AS pair FROM qq_origins WHERE family IN (:families)
             UNION ALL SELECT f.family, o.conversation_key || char(31) || o.sender_key FROM qq_origin_families f
@@ -164,13 +152,13 @@ interface QqSourceDao {
         GROUP BY family""")
     suspend fun familyContextRange(families: List<Long>): List<QqFamilyContextRange>
 
-    /** 同上，按消息另记的路径（推不出家族键的） */
+    /** 同上，按消息另记的路径 */
     @Query("""SELECT p.path AS path, MIN(o.conversation_key || char(31) || o.sender_key) AS low,
             MAX(o.conversation_key || char(31) || o.sender_key) AS high
         FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id WHERE p.path IN (:paths) GROUP BY p.path""")
     suspend fun pathContextRange(paths: List<String>): List<QqPathContextRange>
 
-    /** 限定来源删除时的「共用」：[families] 中也出现在范围之外的（会话不是 [groupKey]，或发送人不是 [senderKey]，为 null 的不限） */
+    /** [families] 中也出现在范围之外的；[groupKey]、[senderKey] 为 null 时不限 */
     @Query("""SELECT DISTINCT family FROM (
             SELECT family, conversation_key, sender_key FROM qq_origins WHERE family IN (:families)
             UNION ALL SELECT f.family, o.conversation_key, o.sender_key FROM qq_origin_families f
@@ -183,31 +171,28 @@ interface QqSourceDao {
           AND ((:groupKey IS NOT NULL AND o.conversation_key <> :groupKey) OR (:senderKey IS NOT NULL AND o.sender_key <> :senderKey))""")
     suspend fun pathsOutsideScope(paths: List<String>, groupKey: String?, senderKey: String?): List<String>
 
-    /** [ids] 中出现在不止一个会话 / 发送人组合里的（与删除时「共用」的判断一致） */
+    /** [ids] 中出现在不止一个会话与发送人组合里的 */
     @Query("""SELECT l.image_id FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
         WHERE l.image_id IN (:ids)
         GROUP BY l.image_id HAVING COUNT(DISTINCT o.conversation_key || char(31) || o.sender_key) > 1""")
     suspend fun idsInSeveralContexts(ids: List<Long>): List<Long>
 
-    /** [ids] 中也出现在范围之外的：会话不是 [groupKey]，或发送人不是 [senderKey]（为 null 的不限） */
+    /** [ids] 中也出现在范围之外的；[groupKey]、[senderKey] 为 null 时不限 */
     @Query("""SELECT DISTINCT l.image_id FROM image_qq_origins l CROSS JOIN qq_origins o ON o.id = l.origin_id
         WHERE l.image_id IN (:ids)
           AND ((:groupKey IS NOT NULL AND o.conversation_key <> :groupKey) OR (:senderKey IS NOT NULL AND o.sender_key <> :senderKey))""")
     suspend fun idsOutsideScope(ids: List<Long>, groupKey: String?, senderKey: String?): List<Long>
 
-    /**
-     * 同 [idsInSeveralContexts]，按去重投影算（每个会话 / 发送人组合一行）：热门表情一张就关联几千条消息，逐条翻要读
-     * 几十万页，投影里只是这张图的几行索引。只在投影与关联一致时用（见 QuarantineManager.deleteFacts）。
-     */
+    /** 同 [idsInSeveralContexts]，改查去重后的投影，热门表情快得多；投影与关联一致时才能用 */
     @Query("SELECT image_id FROM qq_image_contexts WHERE image_id IN (:ids) GROUP BY image_id HAVING COUNT(*) > 1")
     suspend fun idsInSeveralProjectedContexts(ids: List<Long>): List<Long>
 
-    /** 同 [idsOutsideScope]，按投影算：会话不是 [conversationId]，或发送人不是 [senderId]（为 null 的不限） */
+    /** 同 [idsOutsideScope]，改查去重后的投影 */
     @Query("""SELECT DISTINCT image_id FROM qq_image_contexts WHERE image_id IN (:ids)
           AND ((:conversationId IS NOT NULL AND conversation_id <> :conversationId) OR (:senderId IS NOT NULL AND sender_id <> :senderId))""")
     suspend fun idsOutsideProjectedScope(ids: List<Long>, conversationId: Long?, senderId: Long?): List<Long>
 
-    // ---- 统计缓存（增量维护；标脏后由仓库分段重建，见 QqSourceStatsSql） ----
+    // ---- 统计缓存（见 QqSourceStatsSql） ----
 
     @Query("SELECT dirty FROM qq_source_cache WHERE id = 1")
     fun observeCacheDirty(): Flow<Boolean?>
@@ -218,7 +203,7 @@ interface QqSourceDao {
     @Query("SELECT COALESCE((SELECT dirty FROM qq_source_cache WHERE id = 1), 1)")
     suspend fun cacheDirty(): Boolean
 
-    /** 只在同一事务里撤销自己刚标的脏（改名、改账号名称：统计由读取后的增量更新补上） */
+    /** 只用来撤销同一事务里刚标的脏 */
     @Query("UPDATE qq_source_cache SET dirty = 0 WHERE id = 1")
     suspend fun markClean()
 
@@ -226,10 +211,7 @@ interface QqSourceDao {
         thumb_bytes AS thumbBytes, dirty FROM qq_source_cache WHERE id = 1""")
     fun observeSummary(): Flow<QqSourceSummary?>
 
-    /**
-     * 分类列表。[chatType] < 0 不限会话类型；[order]：0 占用空间、1 数量、2 最近、3 名称。
-     * 图片与缩略图都已清空的分类不再列出。
-     */
+    /** 分类列表，没有图的不列出。[chatType] 小于 0 时不限；[order]：0 占用空间、1 数量、2 最近、3 名称 */
     @Query("""SELECT $FACET_COLUMNS
         FROM qq_source_facets f LEFT JOIN qq_source_accounts a ON a.account_key = f.account_key
         WHERE f.kind = :kind AND (:chatType < 0 OR f.chat_type = :chatType OR (:chatType = 2 AND f.chat_type = 3))
@@ -245,7 +227,7 @@ interface QqSourceDao {
         WHERE image_count + thumb_count > 0 GROUP BY kind, chat_type""")
     fun observeFacetKindCounts(): Flow<List<QqFacetKindCount>>
 
-    /** 浏览页标题与总量：按键查分类（统计直接取缓存值） */
+    /** 浏览页的标题与总量 */
     @Query("""SELECT $FACET_COLUMNS
         FROM qq_source_facets f LEFT JOIN qq_source_accounts a ON a.account_key = f.account_key
         WHERE f.kind = :kind AND f.`key` = :key""")
@@ -254,9 +236,10 @@ interface QqSourceDao {
     @Query("SELECT id FROM qq_source_facets WHERE kind = :kind AND `key` = :key")
     suspend fun facetId(kind: Int, key: String): Long?
 
-    // ---- 浏览页的二级筛选（按会话 / 发送人在关联表上的索引范围聚合，沿索引顺序分组：先按图片排序会快些，但几百万行的大群放不进内存） ----
+    // ---- 浏览页的二级筛选 ----
+    // 沿索引顺序分组，不排序：大群的几百万行放不进内存
 
-    /** 会话里的成员：群里优先显示群名片，昵称作为补充名称 */
+    /** 会话里的成员，优先显示群名片 */
     @Query("""SELECT * FROM (
         SELECT f.id AS id, f.`key` AS `key`,
             CASE WHEN COALESCE(m.card, '') <> '' THEN m.card ELSE f.name END AS name,
@@ -287,7 +270,7 @@ interface QqSourceDao {
     ) WHERE count + thumbCount > 0 ORDER BY bytes + thumbBytes DESC, count + thumbCount DESC""")
     fun observeSenderConversations(senderId: Long): Flow<List<QqSourceFacet>>
 
-    // ---- 范围内的图片（SQL 由 QqScopeSql 按范围 / 内容拼出） ----
+    // ---- 范围内的图片（SQL 见 QqScopeSql） ----
 
     @RawQuery
     suspend fun queryIds(query: SupportSQLiteQuery): List<Long>
@@ -309,11 +292,11 @@ interface QqSourceDao {
     @Upsert
     suspend fun putAccount(account: QqSourceAccountEntity)
 
-    /** 账号还没有时先建上（来源引用它）；名称与张数读完再写 */
+    /** 来源引用账号，所以先建上；名称读完再写 */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addAccount(account: QqSourceAccountEntity)
 
-    /** 返回每条的 rowid，已有的（以前读过的消息）为 -1 */
+    /** 返回每条的行号，已有的为 -1 */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertOrigins(origins: List<QqOriginEntity>): List<Long>
 
@@ -323,34 +306,31 @@ interface QqSourceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertFamilies(families: List<QqOriginFamilyEntity>)
 
-    /**
-     * 这次读取又见到了这些消息：记下读取时间，返回其中以前读过的条数。只改这一列——图片类型在家族索引里，一起写的话每条来源都要把索引项
-     * 删掉重插一遍（哪怕值没变），完整读取一次就把整个索引重写一遍。图片属性另由 [updatePictureInfo] 补。
-     */
+    /** 更新读取时间，返回其中以前读过的条数。只改这一列：图片类型在索引里，一起写会把整个索引重写一遍 */
     @Query("UPDATE qq_origins SET seen_at = :seenAt WHERE id IN (:ids)")
     suspend fun markSeen(ids: List<String>, seenAt: Long): Int
 
-    /** 这些消息的图片属性与这次读到的不一样的（v23 以前没有、解析规则更新后变了）补上；一样的不写 */
+    /** 补上与这次读到的不一样的图片属性 */
     @Query("""UPDATE qq_origins SET pic_type = :picType, pic_sub_type = :picSubType, sent_original = :original
         WHERE id IN (:ids) AND (pic_type <> :picType OR pic_sub_type <> :picSubType OR sent_original <> :original)""")
     suspend fun updatePictureInfo(ids: List<String>, picType: Int, picSubType: Int, original: Boolean)
 
-    /** [accounts] 的消息表里，最早的一次从头读取的开始时间（没有水位时为 null） */
+    /** [accounts] 各消息表中最早的一次完整读取时间，没有时为 null */
     @Query("SELECT MIN(full_read_at) FROM qq_read_marks WHERE account_key IN (:accounts)")
     suspend fun oldestFullRead(accounts: List<String>): Long?
 
-    /** 完整读取（所有账号、没有读不了的记录）的时间：在这之后还在的消息都见到过 */
+    /** 最近一次完整读取的时间；之后没再见到的消息已在 QQ 里删除 */
     @Query("UPDATE qq_source_cache SET complete_read_at = :at WHERE id = 1 AND complete_read_at <> :at")
     suspend fun setCompleteReadAt(at: Long)
 
     @Query("SELECT COALESCE((SELECT complete_read_at FROM qq_source_cache WHERE id = 1), 0)")
     fun observeCompleteReadAt(): Flow<Long>
 
-    /** 诊断：来源总数与这次读取没再见到的（完整读取后即消息已删） */
+    /** 来源总数，以及这次没再见到的条数 */
     @Query("SELECT COUNT(*) AS total, COALESCE(SUM(seen_at < :readStart), 0) AS stale FROM qq_origins")
     suspend fun seenSummary(readStart: Long): QqSeenSummary
 
-    /** 只改名字变了的行（大群有几十万条来源，原样重写会很慢）；返回改了几行 */
+    /** 只写名称变了的行，返回改了几行 */
     @Query("""UPDATE qq_origins SET conversation_name = :name
         WHERE account_key = :accountKey AND conversation_key = :key AND :name <> '' AND conversation_name <> :name""")
     suspend fun updateConversationName(accountKey: String, key: String, name: String): Int
@@ -365,34 +345,26 @@ interface QqSourceDao {
         COALESCE((SELECT MAX(rowid) FROM image_qq_origins), 0) AS links""")
     suspend fun readBaseline(): QqReadBaseline
 
-    /**
-     * 行号在 (afterRowid, upToRowid] 的消息：按家族键关联已入库的图片（原图、预览图、缩略图、带后缀的别名、Temp 转码图）。
-     * 按图片排好再写：写入的主键索引按图片排，顺着写快近一倍。
-     */
+    /** 按家族键关联行号在 (afterRowid, upToRowid] 的消息与已入库的图片；按图片排好再写，顺着索引快近一倍 */
     @Query("""INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id)
         SELECT i.id, o.id FROM qq_origins o CROSS JOIN images i ON i.variant_group = o.family
         WHERE o.rowid > :afterRowid AND o.rowid <= :upToRowid AND o.family IS NOT NULL AND i.status NOT IN ('deleted', 'quarantined')
         ORDER BY i.id""")
     suspend fun linkOrigins(afterRowid: Long, upToRowid: Long)
 
-    /** 同上，消息里其他 MD5 的家族键 */
+    /** 同上，消息里其他 MD5 的家族 */
     @Query("""INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id)
         SELECT i.id, f.origin_id FROM qq_origin_families f CROSS JOIN images i ON i.variant_group = f.family
         WHERE f.rowid > :afterRowid AND f.rowid <= :upToRowid AND i.status NOT IN ('deleted', 'quarantined')""")
     suspend fun linkFamilies(afterRowid: Long, upToRowid: Long)
 
-    /** 同上，消息另记的推不出家族键的路径 */
+    /** 同上，消息另记的路径 */
     @Query("""INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id)
         SELECT i.id, p.origin_id FROM qq_origin_paths p CROSS JOIN images i ON i.path = p.path
         WHERE p.rowid > :afterRowid AND p.rowid <= :upToRowid AND i.status NOT IN ('deleted', 'quarantined')""")
     suspend fun linkPaths(afterRowid: Long, upToRowid: Long)
 
-    /**
-     * 读取来源后补关联：只看 [baseline] 之后新增的消息、家族与路径，不必把全部图片与消息对一遍。按行号分段，每段一条语句
-     * （自成一个短事务）：清除索引后第一次读取要关联上千万条，一个事务会长时间占住写锁、写前日志涨到几个 GB。
-     * 中途退出也不要紧，读取位置还没清掉，下次从同一位置再关联一遍（已有的跳过）。读取期间入库的图由 images 上的触发器关联。
-     * [onProgress]（已处理的行数, 总行数）每段报告一次。
-     */
+    /** 关联 [baseline] 之后新增的消息。分段提交，中途退出时下次从同一位置再来，已有的跳过 */
     suspend fun linkAfter(baseline: QqReadBaseline, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
         val last = readBaseline()
         val total = (last.origins - baseline.origins) + (last.families - baseline.families) + (last.paths - baseline.paths)
@@ -413,10 +385,8 @@ interface QqSourceDao {
     }
 
     /**
-     * 发送图片缓存的候选：[senders]（各账号自己）发的图的 chatraw，配上修改时间比它早 [after] 毫秒到晚 [before] 毫秒内、
-     * 还没核对过（或文件变了）、也没关联任何消息的 chatimg（按消息 MD5 命名、QQ 显示用的都关联得上）。
-     * 从自己发的消息出发，花费只随自己发的图涨；从 chatimg 出发要把时间挨着的每张原图的全部消息翻一遍，
-     * 表情包多、成批下载的大号上一张热门表情就关联几千条消息，手机上要十几分钟。
+     * 待核对的预览：还没关联任何消息的 chatimg，修改时间比 [senders] 自己发的原图早 [after] 毫秒到晚 [before] 毫秒。
+     * 从自己发的消息查起，数量少；反过来查，一张热门表情就要翻几千条消息
      */
     @Query("""WITH sent(family) AS (
             SELECT o.family FROM qq_origins o INDEXED BY index_qq_origins_sender_key WHERE o.sender_key IN (:senders)
@@ -435,7 +405,7 @@ interface QqSourceDao {
     @Upsert
     suspend fun putPreviewChecks(checks: List<QqPreviewCheckEntity>)
 
-    /** 发送图片缓存还不在原图那一家里的（图库合并显示用）：预览、它现在的家族键、原图的家族键 */
+    /** 还没并进原图那一家的预览，以及两边的家族键 */
     @Query("""SELECT i.id AS id, i.variant_group AS fromGroup, r.variant_group AS toGroup
         FROM qq_preview_checks k CROSS JOIN images i ON i.path = k.path CROSS JOIN images r ON r.path = k.raw_path
         WHERE k.raw_path IS NOT NULL AND i.size = k.size AND r.variant_group IS NOT NULL
@@ -454,7 +424,7 @@ interface QqSourceDao {
         GROUP BY o.conversation_key, o.sender_key ORDER BY messageTime DESC""")
     fun observeImageOrigins(imageId: Long): Flow<List<QqOriginDetails>>
 
-    // ---- 读取水位（增量读取） ----
+    // ---- 读取位置（增量读取） ----
 
     @Query("SELECT * FROM qq_read_marks WHERE account_key = :accountKey")
     suspend fun readMarks(accountKey: String): List<QqReadMarkEntity>
@@ -462,11 +432,11 @@ interface QqSourceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putReadMarks(marks: List<QqReadMarkEntity>)
 
-    /** 这次没读完整的表去掉水位，下次从头读 */
+    /** 没读完整的表，下次从头读 */
     @Query("DELETE FROM qq_read_marks WHERE account_key = :accountKey AND table_name IN (:tables)")
     suspend fun deleteReadMarks(accountKey: String, tables: Collection<String>)
 
-    /** 读取过来源（有水位）的账号数；后台自动读取只在读过一次之后进行 */
+    /** 读取过的账号数；后台自动读取只在读过一次之后进行 */
     @Query("SELECT COUNT(DISTINCT account_key) FROM qq_read_marks")
     suspend fun markedAccounts(): Int
 
@@ -485,12 +455,9 @@ interface QqSourceDao {
     suspend fun autoArchiveEntries(): List<QqAutoArchiveEntity>
 }
 
-/**
- * 浏览范围的 SQL。分类范围先从关联表按索引取出图片 id，再按主键回表（状态条件加 `+` 禁用索引，
- * 避免规划器改走 status 索引扫全库）；「全部」范围则沿用 images 上的状态 / 时间索引，逐行核对是否有关联。
- */
+/** 浏览范围的 SQL。分类范围从关联表取图片 id 再查图片；「全部」走图片表的索引，再核对有没有关联 */
 object QqScopeSql {
-    /** 超过这么多张时，扫一遍统计索引比逐张按 id 取快 */
+    /** 超过这么多张时，扫一遍统计索引比逐张查快 */
     private const val MANY_PICTURES = 1_000
 
     private fun content(content: QqContent, indexed: Boolean): String {
@@ -504,7 +471,6 @@ object QqScopeSql {
     private fun contents(set: Set<QqContent>, indexed: Boolean): String =
         set.joinToString(" OR ", prefix = "(", postfix = ")") { content(it, indexed) }
 
-    /** 范围条件与参数 */
     private fun scope(ids: QqScopeIds): Pair<String, List<Any>> = when {
         ids.conversationId != null && ids.senderId != null ->
             "i.id IN (SELECT image_id FROM qq_image_contexts WHERE conversation_id = ? AND sender_id = ?)" to
@@ -524,16 +490,13 @@ object QqScopeSql {
 
     private fun query(sql: String, args: List<Any>) = SimpleSQLiteQuery(sql, args.toTypedArray())
 
-    /**
-     * 浏览网格的有序清单。[stacked] 时同一张图只留代表图、大小按整组合计（只对图片生效，缩略图本就各自独立）。
-     * 全部来源、以及图多的范围（[count] 是范围里的张数）从统计索引里挑，不翻图片表；图少的直接按 id 取。
-     */
+    /** 浏览网格的清单。[stacked] 时同一张图只留代表图、按整组合计；[count] 是范围里的张数，图多时走统计索引 */
     fun index(ids: QqScopeIds, content: QqContent, sort: SourceSort, stacked: Boolean, count: Int = 0): SupportSQLiteQuery {
         val all = ids.conversationId == null && ids.senderId == null
         val many = all || count > MANY_PICTURES
         val (scopeSql, args) = scope(ids)
         val merged = stacked && content == QqContent.IMAGES
-        // `+image_id`：先把有来源的 id 取成一个集合，不逐张到关联表里找
+        // `+image_id` 先取成集合，不逐张查关联表
         val scoped = if (all) "i.id IN (SELECT +image_id FROM qq_image_contexts)" else if (many) "+$scopeSql" else scopeSql
         return gridQuery(
             "images i WHERE ${content(content, indexed = many)} AND $scoped" + if (merged) " AND +i.variant_hidden = 0" else "", args, sort,
@@ -541,7 +504,7 @@ object QqScopeSql {
         )
     }
 
-    /** 也出现在范围之外（其他会话或其他发送人）的图片 */
+    /** 也出现在范围之外的图片 */
     private fun shared(ids: QqScopeIds): Pair<String, List<Any>> {
         val terms = ArrayList<String>()
         val args = ArrayList<Any>()
@@ -553,11 +516,11 @@ object QqScopeSql {
 
     private const val PROTECTED = "i.is_protected = 1"
 
-    /** 只清理文件时间早于 [before] 的（null 不限） */
+    /** [before] 为 null 时不限 */
     private fun olderThan(where: Pair<String, List<Any>>, before: Long?): Pair<String, List<Any>> =
         if (before == null) where else "${where.first} AND +i.mtime < ?" to where.second + before
 
-    /** 按范围清理前的统计：共用与归档（受保护）的图片分别计数；[before] 见 [olderThan] */
+    /** 按范围清理前的统计，共用的与归档的分别计数 */
     fun counts(ids: QqScopeIds, set: Set<QqContent>, includeShared: Boolean, before: Long? = null): SupportSQLiteQuery {
         val (w, whereArgs) = olderThan(where(ids, set), before)
         val (sharedSql, sharedArgs) = shared(ids)
@@ -567,11 +530,11 @@ object QqScopeSql {
             COALESCE(SUM(CASE WHEN $removable THEN 1 ELSE 0 END), 0) AS removable,
             COALESCE(SUM(CASE WHEN $removable THEN i.size ELSE 0 END), 0) AS removableBytes
             FROM images i WHERE $w"""
-        // 参数按出现顺序：shared、removable 两次（各含 shared）、where
+        // 参数按出现顺序排列
         return query(sql, sharedArgs + sharedArgs + sharedArgs + whereArgs)
     }
 
-    /** 连同其他版本清理时会移走的大小：[counts] 里可清理的图加上同一张图的其他版本，每个文件只算一次 */
+    /** 连同其他版本会移走的大小，每个文件只算一次 */
     fun linkedBytes(ids: QqScopeIds, set: Set<QqContent>, includeShared: Boolean, before: Long? = null): SupportSQLiteQuery {
         val (w, whereArgs) = olderThan(where(ids, set), before)
         val (sharedSql, sharedArgs) = shared(ids)
@@ -585,7 +548,7 @@ object QqScopeSql {
         )
     }
 
-    /** 按范围归档前的统计（见 [QqArchiveCounts]）；共用的照样归档，只是告诉用户有多少 */
+    /** 按范围归档前的统计（见 [QqArchiveCounts]） */
     fun archiveCounts(ids: QqScopeIds): SupportSQLiteQuery {
         val (w, whereArgs) = where(ids, setOf(QqContent.IMAGES, QqContent.THUMBNAILS))
         val (sharedSql, sharedArgs) = shared(ids)
@@ -599,7 +562,7 @@ object QqScopeSql {
         return query(sql, sharedArgs + whereArgs)
     }
 
-    /** 按范围归档的图片 id：范围里还没归档的全部图片与缩略图（含共用的、文件暂时不在的），keyset 分页 */
+    /** 按范围归档的图片 id，按 id 分页 */
     fun archiveIds(ids: QqScopeIds, afterId: Long, limit: Int): SupportSQLiteQuery {
         val (scopeSql, args) = scope(ids)
         return query(
@@ -609,7 +572,7 @@ object QqScopeSql {
         )
     }
 
-    /** 可清理的图片 id（keyset 分页） */
+    /** 可清理的图片 id，按 id 分页 */
     fun removableIds(
         ids: QqScopeIds,
         set: Set<QqContent>,
