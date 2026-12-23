@@ -29,42 +29,6 @@ Examples:
 EOF
 }
 
-java_major() {
-  local java_bin="$1"
-  local version
-
-  version="$("$java_bin" -version 2>&1 | awk -F '"' '/version/ { print $2; exit }')"
-  if [[ "$version" == 1.* ]]; then
-    awk -F '.' '{ print $2 }' <<<"$version"
-  else
-    awk -F '.' '{ print $1 }' <<<"$version"
-  fi
-}
-
-select_java_home() {
-  local java_bin=""
-  local major=""
-
-  if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
-    java_bin="$JAVA_HOME/bin/java"
-  else
-    java_bin="$(command -v java || true)"
-  fi
-
-  if [[ -n "$java_bin" ]]; then
-    major="$(java_major "$java_bin" || true)"
-  fi
-
-  if [[ -z "${JAVA_HOME:-}" && -x "$ANDROID_STUDIO_JBR/bin/java" ]]; then
-    export JAVA_HOME="$ANDROID_STUDIO_JBR"
-    return
-  fi
-
-  if [[ -n "$major" && "$major" -ge 25 && -x "$ANDROID_STUDIO_JBR/bin/java" ]]; then
-    export JAVA_HOME="$ANDROID_STUDIO_JBR"
-  fi
-}
-
 COMMAND="${1:-debug}"
 if [[ $# -gt 0 ]]; then
   shift
@@ -101,8 +65,10 @@ case "$COMMAND" in
     ;;
 esac
 
-select_java_home
-
+# 没有指定 JAVA_HOME 时用 Android Studio 自带的
+if [[ -z "${JAVA_HOME:-}" && -x "$ANDROID_STUDIO_JBR/bin/java" ]]; then
+  export JAVA_HOME="$ANDROID_STUDIO_JBR"
+fi
 if [[ -n "${JAVA_HOME:-}" ]]; then
   echo "[build] JAVA_HOME=$JAVA_HOME"
 fi

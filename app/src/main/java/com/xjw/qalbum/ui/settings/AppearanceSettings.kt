@@ -40,12 +40,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -328,8 +328,8 @@ private val HUE_STOPS = listOf(
 @SuppressLint("RestrictedApi")
 @Composable
 private fun CustomColorDialog(initial: Int, style: PaletteStyle, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
-    var hue by remember { mutableFloatStateOf(Hct.fromInt(initial).hue.toFloat()) }
-    val seed = remember(hue) { hueSeed(hue) }
+    val hue = rememberSliderState(Hct.fromInt(initial).hue.toFloat(), trackRange = 0f..360f)
+    val seed = remember(hue.value) { hueSeed(hue.value) }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
@@ -347,9 +347,8 @@ private fun CustomColorDialog(initial: Int, style: PaletteStyle, onDismiss: () -
                         drawRoundRect(Brush.horizontalGradient(HUE_STOPS), cornerRadius = CornerRadius(size.height / 2))
                     }
                     Slider(
-                        value = hue,
-                        onValueChange = { hue = it },
-                        valueRange = 0f..360f,
+                        state = hue,
+                        onValueChange = { hue.value = it },
                         colors = SliderDefaults.colors(
                             activeTrackColor = Color.Transparent,
                             inactiveTrackColor = Color.Transparent,

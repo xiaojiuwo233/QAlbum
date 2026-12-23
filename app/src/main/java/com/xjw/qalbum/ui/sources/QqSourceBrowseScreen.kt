@@ -67,7 +67,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -104,6 +103,7 @@ import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
 import com.xjw.qalbum.ui.components.DeleteImagesDialog
 import com.xjw.qalbum.ui.components.EmptyState
+import com.xjw.qalbum.ui.components.rememberFullSheetState
 import com.xjw.qalbum.ui.components.FloatingActionToolbar
 import com.xjw.qalbum.ui.components.FullScreenImagePager
 import com.xjw.qalbum.ui.components.LoadingState
@@ -603,7 +603,7 @@ private fun ContentToggle(
                 onCheckedChange = { onSelect(option) },
                 enabled = enabled,
                 shapes = if (index == 0) ButtonGroupDefaults.connectedLeadingButtonShapes() else ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                colors = ToggleButtonDefaults.toggleButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
                 modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
             ) {
                 if (checked) {
@@ -702,8 +702,7 @@ private fun FilterSheet(
     onDismiss: () -> Unit,
 ) {
     val optionKind = if (kind == SourceKind.SENDER) SourceKind.CONVERSATION else SourceKind.SENDER
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFullSheetState()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text("按${noun}筛选", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp))
             Text(

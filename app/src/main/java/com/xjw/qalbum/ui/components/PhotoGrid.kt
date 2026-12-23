@@ -362,7 +362,7 @@ fun PhotoGrid(
                         val key = sectionKey(item)
                         val members = sectionMembers[key]
                         if (selectable && selectionMode && members == null) {
-                            LaunchedEffect(key) { sectionIds?.let { query -> sectionMembers[key] = query(item.section).toSet() } }
+                            LaunchedEffect(key) { sectionMembers[key] = sectionIds(item.section).toSet() }
                         }
                         PhotoSectionHeader(
                             label = item.label,

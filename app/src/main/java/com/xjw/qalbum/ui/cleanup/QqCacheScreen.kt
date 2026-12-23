@@ -262,9 +262,6 @@ private fun CacheEntryRow(
                     Checkbox(checked = checked && entry.clearable, onCheckedChange = { onToggle() }, enabled = entry.clearable)
                 },
                 overlineContent = { Text(location, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                headlineContent = {
-                    Text(title, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
                 supportingContent = { Text(subtitle) },
                 trailingContent = if (entry.state == QqCacheCleaner.State.PRESENT) {
                     {
@@ -276,7 +273,9 @@ private fun CacheEntryRow(
                 } else {
                     null
                 },
-            )
+            ) {
+                Text(title, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             AnimatedVisibility(
                 visible = expanded,
                 enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),

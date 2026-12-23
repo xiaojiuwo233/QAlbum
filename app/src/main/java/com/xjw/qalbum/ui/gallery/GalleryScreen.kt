@@ -50,7 +50,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +83,7 @@ import com.xjw.qalbum.ui.components.BackButton
 import com.xjw.qalbum.ui.components.ConnectedChoiceRow
 import com.xjw.qalbum.ui.components.DeleteImagesDialog
 import com.xjw.qalbum.ui.components.EmptyState
+import com.xjw.qalbum.ui.components.rememberFullSheetState
 import com.xjw.qalbum.ui.components.FloatingActionToolbar
 import com.xjw.qalbum.ui.components.LoadingState
 import com.xjw.qalbum.ui.components.PhotoBadges
@@ -474,8 +474,7 @@ private fun GalleryPreferenceSheet(
     onThreshold: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFullSheetState()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

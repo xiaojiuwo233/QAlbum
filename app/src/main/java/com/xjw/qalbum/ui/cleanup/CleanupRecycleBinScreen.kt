@@ -486,7 +486,7 @@ private fun BinContentToggle(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
                 shapes = if (index == 0) ButtonGroupDefaults.connectedLeadingButtonShapes() else ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                colors = ToggleButtonDefaults.toggleButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
                 modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
             ) {
                 if (checked) {

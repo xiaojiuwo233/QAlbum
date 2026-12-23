@@ -1,59 +1,63 @@
 [versions]
-# 构建工具链
-agp = "8.7.3"
-kotlin = "2.0.21"
-ksp = "2.0.21-1.0.28"
+# 构建工具链。AGP 9.2 是 Android Studio 2025.3.4 能打开的最高版本
+agp = "9.2.1"
+kotlin = "2.4.21"
+ksp = "2.3.16"
 
 # Android SDK
 minSdk = "26"
-targetSdk = "35"
-compileSdk = "35"
+targetSdk = "37"
+# Compose 1.13 要求 37.1
+compileSdk = "37"
+compileSdkMinor = "1"
 
 # AndroidX 基础
-coreKtx = "1.15.0"
-lifecycle = "2.8.7"
-activityCompose = "1.9.3"
-navigationCompose = "2.8.5"
-work = "2.10.0"
-paging = "3.3.5"
-datastore = "1.1.2"
+coreKtx = "1.20.0"
+lifecycle = "2.11.1"
+activityCompose = "1.13.1"
+navigationCompose = "2.10.2"
+work = "2.12.0"
+paging = "3.5.3"
+datastore = "1.3.0"
 
 # Compose
-# 用 alpha 通道：Expressive 接口在 material3 1.4.0 里不公开，1.5.0-alpha19 起又要求 AGP 9 与 compileSdk 37。
-# 不要单独升级，等 AGP 9 时一并换回稳定通道
-composeBom = "2025.12.00"
-material = "1.12.0"
+composeBom = "2026.12.00"
+material = "1.14.0"
 
 # Room
-room = "2.6.1"
+room = "2.8.5"
+
+# 读取 QQ 数据库
+sqlcipher = "4.22.0"
+protobuf = "4.37.1"
 
 # Coil
-coil = "3.0.4"
+coil = "3.7.0"
 
 # Shizuku
 shizuku = "13.1.5"
 
 # libsu (Root)
-libsu = "5.2.2"
+libsu = "6.0.0"
 
 # 序列化 / 协程
-kotlinxSerialization = "1.7.3"
-kotlinxCoroutines = "1.9.0"
+kotlinxSerialization = "1.13.0"
+kotlinxCoroutines = "1.11.0"
 
 # DI
-koin = "4.0.0"
+koin = "4.2.2"
 
 # 日志
 timber = "5.0.1"
 
 # Firebase
-firebaseBom = "34.10.0"
-googleServices = "4.5.0"
+firebaseBom = "35.3.0"
+googleServices = "4.6.0"
 firebaseCrashlyticsPlugin = "3.0.8"
 
 # 测试
 junit = "4.13.2"
-androidxTestExt = "1.2.1"
+androidxTestExt = "1.3.0"
 espresso = "3.7.0"
 
 [libraries]
@@ -70,7 +74,7 @@ androidx-paging-runtime-ktx = { group = "androidx.paging", name = "paging-runtim
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 
 # Compose（版本由 BOM 管理）
-androidx-compose-bom = { group = "androidx.compose", name = "compose-bom-alpha", version.ref = "composeBom" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
@@ -87,6 +91,10 @@ androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = 
 androidx-room-paging = { group = "androidx.room", name = "room-paging", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-room-testing = { group = "androidx.room", name = "room-testing", version.ref = "room" }
+
+# 读取 QQ 数据库
+sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
+protobuf-javalite = { group = "com.google.protobuf", name = "protobuf-javalite", version.ref = "protobuf" }
 
 # Coil
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }

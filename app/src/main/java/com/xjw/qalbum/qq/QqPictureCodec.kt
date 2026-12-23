@@ -56,8 +56,8 @@ data class QqCipherHeader(val random: String, val hmac: String, val kdf: String)
                     if (value in setOf("PBKDF2_HMAC_SHA1", "PBKDF2_HMAC_SHA256", "PBKDF2_HMAC_SHA512")) kdf = value
                 } else if (!input.skipField(tag)) break
             }
-            require(!random.isNullOrBlank() && random!!.length <= 64) { "QQ 数据库密钥参数缺失" }
-            return QqCipherHeader(random!!, hmac, kdf)
+            require(!random.isNullOrBlank() && random.length <= 64) { "QQ 数据库密钥参数缺失" }
+            return QqCipherHeader(random, hmac, kdf)
         }
     }
 }

@@ -53,6 +53,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -331,6 +332,8 @@ private fun ProgressBar(state: PlayerState) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = state.duration.coerceAtLeast(1L)
     val fraction = dragging ?: (state.position.toFloat() / duration).coerceIn(0f, 1f)
+    val slider = remember { SliderState() }
+    slider.value = fraction
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -342,7 +345,7 @@ private fun ProgressBar(state: PlayerState) {
         Text(formatClock((fraction * duration).toLong()), style = MaterialTheme.typography.labelMedium, color = Color.White)
         Spacer(Modifier.width(10.dp))
         Slider(
-            value = fraction,
+            state = slider,
             onValueChange = { dragging = it },
             onValueChangeFinished = {
                 dragging?.let { state.seekTo((it * duration).toLong()) }

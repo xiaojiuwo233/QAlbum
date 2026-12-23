@@ -50,7 +50,7 @@ fun <T> ConnectedChoiceRow(
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
                 // 默认底色与卡片相同，提高一级才看得出
-                colors = ToggleButtonDefaults.toggleButtonColors(
+                colors = ToggleButtonDefaults.colors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ),
                 contentPadding = ButtonDefaults.ExtraSmallContentPadding,

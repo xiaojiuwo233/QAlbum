@@ -272,7 +272,7 @@ class VideoLibrary(
                     }
                 }
                 uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext false
-                val target = uri!!
+                val target = uri
                 context.contentResolver.openOutputStream(target)?.use { out -> stream.copyTo(out) }
                     ?: throw IOException("openOutputStream returned null for $target")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

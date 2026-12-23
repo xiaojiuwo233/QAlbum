@@ -145,10 +145,6 @@ class ImageTileSources internal constructor(
             }
             @Suppress("DEPRECATION")
             val decoder = if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(file) else BitmapRegionDecoder.newInstance(fd, false)
-            if (decoder == null) {
-                file.close()
-                return null
-            }
             return RegionTileSource(decoder, file, IntSize(decoder.width, decoder.height), orientation)
         } catch (t: Throwable) {
             runCatching { file.close() }

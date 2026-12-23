@@ -40,12 +40,15 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.contentColorFor
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -160,16 +163,15 @@ fun SegmentedListItem(
     val contentColor = contentColorFor(targetColor).takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.onSurface
     Surface(shape = shape, color = color, contentColor = contentColor, modifier = modifier.fillMaxWidth()) {
         ListItem(
-            headlineContent = headline,
             supportingContent = supporting,
             leadingContent = leading,
             trailingContent = trailing,
             colors = ListItemDefaults.colors(
                 containerColor = Color.Transparent,
-                headlineColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
-                leadingIconColor = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                trailingIconColor = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                supportingColor = if (selected) contentColor.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
+                leadingContentColor = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                trailingContentColor = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                supportingContentColor = if (selected) contentColor.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
             ),
             modifier = if (onClick != null) {
                 Modifier.clickable(
@@ -181,6 +183,7 @@ fun SegmentedListItem(
             } else {
                 Modifier
             },
+            content = headline,
         )
     }
 }
@@ -397,6 +400,13 @@ fun WavyProgress(fraction: Float?, modifier: Modifier = Modifier) {
         )
     }
 }
+
+/** 底部弹窗直接展开到内容高度，不停在半开 */
+@Composable
+fun rememberFullSheetState(): SheetState = rememberBottomSheetState(
+    initialValue = SheetValue.Hidden,
+    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+)
 
 /** 确认对话框，危险操作的确认按钮用错误色 */
 @Composable

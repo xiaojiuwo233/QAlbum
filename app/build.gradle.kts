@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -75,7 +74,11 @@ val gitVersionCode: Int = gitText("log", "-1", "--format=%ct")?.toLongOrNull()
 
 android {
     namespace = "com.xjw.qalbum"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.compileSdkMinor.get().toInt()
+        }
+    }
 
     defaultConfig {
         applicationId = "com.xjw.qalbum"
@@ -128,18 +131,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf(
-            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
-            // Material 3 Expressive 仍是实验接口
-            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
-            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
-            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
-            "-opt-in=kotlinx.coroutines.FlowPreview",
-        )
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -162,6 +153,19 @@ android {
 
     sourceSets.getByName("androidTest") {
         assets.srcDir("$projectDir/schemas")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        optIn.addAll(
+            "androidx.compose.material3.ExperimentalMaterial3Api",
+            // Material 3 Expressive 仍是实验接口
+            "androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+            "androidx.compose.foundation.ExperimentalFoundationApi",
+            "kotlinx.coroutines.ExperimentalCoroutinesApi",
+            "kotlinx.coroutines.FlowPreview",
+        )
     }
 }
 
@@ -201,8 +205,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     // 只用来读取 QQ 数据库的私有副本
-    implementation("net.zetetic:sqlcipher-android:4.10.0@aar")
-    implementation("com.google.protobuf:protobuf-javalite:3.25.5")
+    implementation(libs.sqlcipher.android)
+    implementation(libs.protobuf.javalite)
 
     // ---- 图片加载 ----
     implementation(libs.coil.compose)
