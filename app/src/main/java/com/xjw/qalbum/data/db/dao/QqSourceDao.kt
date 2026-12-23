@@ -324,11 +324,11 @@ interface QqSourceDao {
     suspend fun insertFamilies(families: List<QqOriginFamilyEntity>)
 
     /**
-     * 这次读取又见到了这些消息：记下读取时间。只改这一列——图片类型在家族索引里，一起写的话每条来源都要把索引项
+     * 这次读取又见到了这些消息：记下读取时间，返回其中以前读过的条数。只改这一列——图片类型在家族索引里，一起写的话每条来源都要把索引项
      * 删掉重插一遍（哪怕值没变），完整读取一次就把整个索引重写一遍。图片属性另由 [updatePictureInfo] 补。
      */
     @Query("UPDATE qq_origins SET seen_at = :seenAt WHERE id IN (:ids)")
-    suspend fun markSeen(ids: List<String>, seenAt: Long)
+    suspend fun markSeen(ids: List<String>, seenAt: Long): Int
 
     /** 这些消息的图片属性与这次读到的不一样的（v23 以前没有、解析规则更新后变了）补上；一样的不写 */
     @Query("""UPDATE qq_origins SET pic_type = :picType, pic_sub_type = :picSubType, sent_original = :original
@@ -365,10 +365,14 @@ interface QqSourceDao {
         COALESCE((SELECT MAX(rowid) FROM image_qq_origins), 0) AS links""")
     suspend fun readBaseline(): QqReadBaseline
 
-    /** 行号在 (afterRowid, upToRowid] 的消息：按家族键关联已入库的图片（原图、预览图、缩略图、带后缀的别名、Temp 转码图） */
+    /**
+     * 行号在 (afterRowid, upToRowid] 的消息：按家族键关联已入库的图片（原图、预览图、缩略图、带后缀的别名、Temp 转码图）。
+     * 按图片排好再写：写入的主键索引按图片排，顺着写快近一倍。
+     */
     @Query("""INSERT OR IGNORE INTO image_qq_origins(image_id, origin_id)
         SELECT i.id, o.id FROM qq_origins o CROSS JOIN images i ON i.variant_group = o.family
-        WHERE o.rowid > :afterRowid AND o.rowid <= :upToRowid AND o.family IS NOT NULL AND i.status NOT IN ('deleted', 'quarantined')""")
+        WHERE o.rowid > :afterRowid AND o.rowid <= :upToRowid AND o.family IS NOT NULL AND i.status NOT IN ('deleted', 'quarantined')
+        ORDER BY i.id""")
     suspend fun linkOrigins(afterRowid: Long, upToRowid: Long)
 
     /** 同上，消息里其他 MD5 的家族键 */

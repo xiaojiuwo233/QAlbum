@@ -98,6 +98,8 @@ object QqPictureCodec {
     const val SUMMARY_FIELD = 45815
     private val STICKER_SUMMARY = "[动画表情]".toByteArray()
 
+    private const val FORWARD_APP = "com.tencent.multimsg"
+
     /** 解析规则的版本：子类型等新读出的字段要重新完整读取一次，旧来源才补得上 */
     const val PARSE_VERSION = 2
 
@@ -110,7 +112,8 @@ object QqPictureCodec {
             val tag = input.readTag()
             if (tag == 0) break
             // 9.2.66 实测是重复 40800 消息段；旧版资料中也有 48000，均直接包含 MsgElement。
-            if (WireFormat.getTagFieldNumber(tag) in setOf(40800, 48000) && WireFormat.getTagWireType(tag) == 2) {
+            val field = WireFormat.getTagFieldNumber(tag)
+            if ((field == 40800 || field == 48000) && WireFormat.getTagWireType(tag) == 2) {
                 val element = decodeElementInfo(input.readByteArray())
                 element.picture?.let(pictures::add)
                 hasForward = hasForward || element.hasForward
@@ -157,9 +160,9 @@ object QqPictureCodec {
                 field == 47901 && WireFormat.getTagWireType(tag) == 2 -> {
                     // 新式合并转发可使用 Ark 卡片；只匹配 app 标识，忽略卡片中的展示正文。
                     val metadata = input.readByteArray().toString(Charsets.UTF_8)
-                    forwardApp = try {
+                    forwardApp = FORWARD_APP in metadata && try {
                         val app = (Json.parseToJsonElement(metadata) as? JsonObject)?.get("app") as? JsonPrimitive
-                        app?.content == "com.tencent.multimsg"
+                        app?.content == FORWARD_APP
                     } catch (_: IllegalArgumentException) { false }
                 }
                 else -> if (!input.skipField(tag)) break

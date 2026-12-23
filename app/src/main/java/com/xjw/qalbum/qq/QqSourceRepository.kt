@@ -243,7 +243,7 @@ class QqSourceRepository(
                                 .filter { readStart - it.fullReadAt < FULL_READ_INTERVAL_MS }
                                 .associate { it.tableName to it.maxRowid }
                             if (startAfter.isNotEmpty()) fullPass = false
-                            val result = QqSourceImporter(db).import(snapshot, account, index + 1, root, readStart, startAfter, allPaths = reparse) { done, total ->
+                            val result = QqSourceImporter(db).import(snapshot, account, index + 1, root, readStart, startAfter, reparse) { done, total ->
                                 _progress.value = QqSourceProgress("关联账号 ${index + 1}/${accounts.size} 的图片来源 · 已检查 $done 条记录", done.toLong(), total.toLong())
                             }
                             importMs += System.currentTimeMillis() - importStarted

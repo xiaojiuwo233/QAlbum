@@ -53,12 +53,14 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
             currentCoroutineContext().ensureActive()
             return try {
                 // 强制走表，避免 QQ 历史索引异常影响本来可读的图片记录；不重建任何索引。
+                // 行号是连着取的，按范围读不必逐条查找；只剩一条时按等号读，不碰后面的坏页
+                val range = if (ids.size == 1) "rowid = ?" else "rowid BETWEEN ? AND ?"
                 val sql = "SELECT $select, CASE WHEN length([40800]) <= ${QqPictureCodec.MAX_MESSAGE_BYTES} THEN [40800] ELSE NULL END, " +
                     "CASE WHEN $forwardCandidate AND length($cache) <= $INLINE_CACHE_BYTES THEN $cache ELSE NULL END, length($cache), length([40800]), rowid " +
-                    "FROM $table NOT INDEXED WHERE rowid IN (${ids.joinToString(",") { "?" }}) AND $candidates ORDER BY rowid"
+                    "FROM $table NOT INDEXED WHERE $range AND $candidates ORDER BY rowid"
                 val rows = mutableListOf<QqMessageRecord>()
                 var skipped = 0
-                database.rawQuery(sql, ids.map { it.toString() }.toTypedArray()).use { cursor ->
+                database.rawQuery(sql, setOf(ids.first(), ids.last()).map { it.toString() }.toTypedArray()).use { cursor ->
                     while (cursor.moveToNext()) {
                         currentCoroutineContext().ensureActive()
                         val decoded = if (cursor.isNull(10)) {
@@ -141,7 +143,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
                 before?.let { conditions += "rowid < ?"; args += it.toString() }
                 val where = if (conditions.isEmpty()) "" else " WHERE " + conditions.joinToString(" AND ")
                 val ids: List<Long> = try {
-                    database.rawQuery("SELECT rowid FROM $table NOT INDEXED$where ORDER BY rowid DESC LIMIT $BATCH_SIZE", args.toTypedArray()).use { cursor ->
+                    database.rawQuery("SELECT rowid FROM $table NOT INDEXED$where ORDER BY rowid DESC LIMIT $TAIL_BATCH", args.toTypedArray()).use { cursor ->
                         buildList<Long> { while (cursor.moveToNext()) add(cursor.getLong(0)) }
                     }
                 } catch (_: SQLiteDatabaseCorruptException) { return stats.copy(incompleteTable = true) }
@@ -219,7 +221,10 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
     )
 
     private companion object {
-        const val BATCH_SIZE = 128
+        const val BATCH_SIZE = 512
+
+        /** 从末尾往前读到坏页为止，坏页所在的一批读不到，所以每批小一些 */
+        const val TAIL_BATCH = 128
 
         /** 从索引取行号一次最多这么多（一个 CursorWindow 装得下，不会重新执行查询） */
         const val MAX_DETOUR = 16_384

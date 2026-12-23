@@ -123,10 +123,10 @@ class QqSourceImporterTest {
 
         // QQ 里删掉 Alice 那条消息，再完整读取一次：那张图成了「聊天记录已删除」
         messages { it.execSQL("DELETE FROM group_msg_table WHERE \"40001\" = 1") }
-        // 像旧版本读到的那样没有图片属性：再读到的消息补上，没再读到的不动
+        // 像旧版本读到的那样没有图片属性：解析规则更新后从头读，再读到的消息补上，没再读到的不动
         db.exec("UPDATE qq_origins SET pic_type = 0, pic_sub_type = 7, sent_original = 0")
         val second = now - day
-        assertEquals(3, import(second).pictures)
+        assertEquals(3, import(second, reparse = true).pictures)
         db.qqSourceDao().setCompleteReadAt(second)
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at < $second"))
         assertEquals(2, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $second AND pic_type = 1000 AND pic_sub_type = -1"))
@@ -253,7 +253,7 @@ class QqSourceImporterTest {
         assertEquals(0, db.int("SELECT COUNT(*) FROM qq_origin_families"))
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $now"))
         assertTrue(again.renamed.isEmpty() && first.renamed.isEmpty())
-        importWith(now + 1, allPaths = true)
+        importWith(now + 1, reparse = true)
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origin_families"))
     }
 
@@ -383,12 +383,12 @@ class QqSourceImporterTest {
     }
 
     /** 读取一次；[link] 时像读取结束那样把来源与已入库的图片关联起来 */
-    private suspend fun import(readStart: Long, startAfter: Map<String, Long> = emptyMap(), link: Boolean = true): QqImportResult =
-        importWith(readStart, startAfter).also { if (link) db.qqSourceDao().reconcileLinks() }
+    private suspend fun import(readStart: Long, startAfter: Map<String, Long> = emptyMap(), link: Boolean = true, reparse: Boolean = false): QqImportResult =
+        importWith(readStart, startAfter, reparse).also { if (link) db.qqSourceDao().reconcileLinks() }
 
-    private suspend fun importWith(readStart: Long, startAfter: Map<String, Long> = emptyMap(), allPaths: Boolean = false): QqImportResult {
+    private suspend fun importWith(readStart: Long, startAfter: Map<String, Long> = emptyMap(), reparse: Boolean = false): QqImportResult {
         val snapshot = QqDatabaseSnapshot(directory, mapOf("nt_msg.db" to QqCopiedDatabase(File(directory, "nt_msg.db"), header)))
-        return QqSourceImporter(db).import(snapshot, account, 1, root, readStart, startAfter, allPaths) { _, _ -> }
+        return QqSourceImporter(db).import(snapshot, account, 1, root, readStart, startAfter, reparse) { _, _ -> }
     }
 
     private fun message(
