@@ -265,7 +265,7 @@ fun QqSourcesScreen(
     if (clearConfirm) {
         ConfirmDialog(
             title = "清除来源索引？",
-            text = "只清除 QAlbum 里的来源关联，不动图片和 QQ 数据，可随时重新读取。",
+            text = "仅清除 QAlbum 中的来源关联，不影响图片和 QQ 数据，可随时重新读取。",
             confirmLabel = "清除",
             destructive = true,
             onConfirm = { clearConfirm = false; viewModel.clearIndex() },
@@ -277,7 +277,7 @@ fun QqSourcesScreen(
     if (forceStopOffer != null && progress == null) {
         ConfirmDialog(
             title = "强制停止 QQ？",
-            text = "QQ 运行时会一直写数据库，这次没能读取。强制停止 QQ 后再读一次，读完可以重新打开 QQ。",
+            text = "QQ 正在写入数据库，读取失败。强制停止 QQ 后将重新读取，完成后可再次打开 QQ。",
             confirmLabel = "强制停止并读取",
             onConfirm = viewModel::forceStopAndRefresh,
             onDismiss = viewModel::dismissForceStop,
@@ -294,7 +294,7 @@ private fun AutoArchiveDialog(entries: List<QqAutoArchiveEntity>, onRemove: (QqA
         title = { Text("自动归档名单") },
         text = {
             if (entries.isEmpty()) {
-                Text("还没有。在群或人的页面里「归档」时勾选「以后的新图也自动归档」。")
+                Text("名单为空。归档群聊或发送人的图片时，可勾选「自动归档之后的新图片」。")
             } else {
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(entries, key = { it.conversationKey + "\u0000" + it.senderKey }) { entry ->
@@ -366,10 +366,10 @@ private fun IntroCard(canRead: Boolean, onRefresh: () -> Unit) {
                 size = 64.dp,
                 iconSize = 30.dp,
             )
-            Text("还没有读取聊天来源", style = MaterialTheme.typography.titleLargeEmphasized)
+            Text("尚未读取聊天来源", style = MaterialTheme.typography.titleLargeEmphasized)
             Text(
-                if (canRead) "读取 QQ 数据库的副本，把图片关联到群聊、私聊和发送人。不会改动 QQ 的任何数据。"
-                else "读取聊天记录要用 Root 模式。",
+                if (canRead) "读取 QQ 数据库的副本，将图片关联到群聊、私聊和发送人，不会改动 QQ 数据。"
+                else "读取聊天记录需要 Root 权限。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -404,8 +404,8 @@ private fun RunningCard(progress: QqSourceProgress, onCancel: () -> Unit) {
                 fraction = if (progress.total > 0) progress.done.toFloat() / progress.total else null,
             )
             Text(
-                if (progress.label == "整理来源统计") "读取新来源后要整理一次，之后统计自动更新。"
-                else "可离开本页，后台继续。",
+                if (progress.label == "整理来源统计") "读取新来源后需整理一次统计。"
+                else "在后台进行，可离开本页。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
             )
@@ -458,7 +458,7 @@ private fun SummaryCard(
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Text(
-                    "统计待整理，数字可能不是最新",
+                    "统计待整理，数据可能不是最新",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
@@ -476,7 +476,7 @@ private fun SummaryCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "部分来源未能读取，筛选和清理只覆盖已关联的图片。",
+                        "部分来源未读取，筛选和清理仅包含已关联的图片。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -608,7 +608,7 @@ private fun EmptyFacets(searching: Boolean, tab: SourceTab, organizing: Boolean,
         )
         if (!searching && !organizing) {
             Text(
-                "QQ 有新消息后，点右上角的刷新重新读取",
+                "有新消息后，可点按右上角刷新重新读取",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

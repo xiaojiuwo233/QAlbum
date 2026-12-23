@@ -75,7 +75,7 @@ fun AccessSettingsScreen(
                     position = position,
                     selected = mode == AccessMode.SHIZUKU,
                     title = "Shizuku",
-                    subtitle = "不需要 Root，授权一次就能用",
+                    subtitle = "无需 Root，授权后即可使用",
                     onClick = { viewModel.setAccessMode(AccessMode.SHIZUKU) },
                 )
             }
@@ -84,7 +84,7 @@ fun AccessSettingsScreen(
                     position = position,
                     selected = mode == AccessMode.ROOT,
                     title = "Root",
-                    subtitle = "还可以开启高级功能，按群聊和发送人整理图片",
+                    subtitle = "可开启高级功能，按群聊和发送人整理图片",
                     onClick = { viewModel.setAccessMode(AccessMode.ROOT) },
                 )
             }
@@ -99,10 +99,7 @@ fun AccessSettingsScreen(
                 onInstallShizuku = { openUrl(context, SHIZUKU_SITE) },
             )
         }
-        SettingsNote(
-            if (mode == AccessMode.SHIZUKU) "手机重启后要在 Shizuku 里重新启动服务。"
-            else "在 Root 管理器（Magisk、KernelSU 等）里允许 QAlbum。",
-        )
+        if (mode == AccessMode.SHIZUKU) SettingsNote("设备重启后，需在 Shizuku 中重新启动服务。")
         // 只能在 Root 下开启；切到 Shizuku 后仍显示，以便关闭
         if (mode == AccessMode.ROOT || advanced) {
             SegmentedGroup(header = "高级功能") {
@@ -192,25 +189,25 @@ internal fun SegmentedGroupScope.accessStatusItems(
     onInstallShizuku: () -> Unit,
 ) {
     if (state == null || state.checking) {
-        item("checking") { position -> StatusItem(position, StatusTone.BUSY, "检测中…") }
+        item("checking") { position -> StatusItem(position, StatusTone.BUSY, "正在检测…") }
         return
     }
     val shizuku = state.shizuku
     when {
         shizuku?.state == ShizukuState.NotInstalled -> item("permission") { position ->
-            StatusItem(position, StatusTone.ERROR, "没有安装 Shizuku", "安装后启动服务，再回来授权", "去下载", onInstallShizuku)
+            StatusItem(position, StatusTone.ERROR, "未安装 Shizuku", "安装并启动服务后，返回授权", "下载", onInstallShizuku)
         }
         shizuku?.state == ShizukuState.NotRunning -> item("permission") { position ->
-            StatusItem(position, StatusTone.WARNING, "Shizuku 没有运行", "在 Shizuku 里用无线调试或 Root 启动服务", "打开", onOpenShizuku)
+            StatusItem(position, StatusTone.WARNING, "Shizuku 未运行", "请在 Shizuku 中通过无线调试或 Root 启动服务", "打开", onOpenShizuku)
         }
         shizuku?.state == ShizukuState.PermissionDenied -> item("permission") { position ->
-            StatusItem(position, StatusTone.WARNING, "还没有授权", "允许 QAlbum 使用 Shizuku", "授权", onRequestShizuku)
+            StatusItem(position, StatusTone.WARNING, "未授权", "允许 QAlbum 使用 Shizuku", "授权", onRequestShizuku)
         }
         state.granted == false -> item("permission") { position ->
             if (state.mode == AccessMode.ROOT) {
-                StatusItem(position, StatusTone.ERROR, "没有 Root 权限", "在 Root 管理器里允许 QAlbum 后重试", "重试", onRetry)
+                StatusItem(position, StatusTone.ERROR, "未获得 Root 权限", "请在 Magisk、KernelSU 等 Root 管理器中允许 QAlbum", "重试", onRetry)
             } else {
-                StatusItem(position, StatusTone.ERROR, "连不上 Shizuku", "在 Shizuku 里重新启动服务后重试", "重试", onRetry)
+                StatusItem(position, StatusTone.ERROR, "无法连接 Shizuku", "请在 Shizuku 中重新启动服务后重试", "重试", onRetry)
             }
         }
         else -> item("permission") { position ->
@@ -220,12 +217,12 @@ internal fun SegmentedGroupScope.accessStatusItems(
     if (state.granted == true) {
         item("folder") { position: SegmentPosition ->
             when {
-                state.folderFound != true -> StatusItem(position, StatusTone.WARNING, "找不到 QQ 图片目录", "确认装了 QQ，或在「扫描」里改目录")
-                state.folderReadable == true -> StatusItem(position, StatusTone.GOOD, "能读取 QQ 图片目录", shortPath(path))
+                state.folderFound != true -> StatusItem(position, StatusTone.WARNING, "未找到 QQ 图片目录", "请确认已安装 QQ，或在「扫描」中修改目录")
+                state.folderReadable == true -> StatusItem(position, StatusTone.GOOD, "可以读取 QQ 图片目录", shortPath(path))
                 else -> StatusItem(
-                    position, StatusTone.ERROR, "没有图片目录的读取权限",
-                    if (state.mode == AccessMode.SHIZUKU) "Shizuku 已授权，但 QQ 目录拒绝访问；已 Root 的设备可切换到 Root 方式"
-                    else "当前权限无法读取目录，请检查目录权限与路径",
+                    position, StatusTone.ERROR, "无权读取图片目录",
+                    if (state.mode == AccessMode.SHIZUKU) "QQ 目录拒绝 Shizuku 访问，已 Root 的设备可切换到 Root 方式"
+                    else "请检查目录权限与路径",
                 )
             }
         }

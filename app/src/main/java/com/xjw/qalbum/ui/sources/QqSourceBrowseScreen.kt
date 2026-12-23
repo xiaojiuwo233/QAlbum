@@ -261,13 +261,13 @@ fun QqSourceBrowseScreen(
                                     }
                                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                         DropdownMenuItem(
-                                            text = { Text(if (filter == null) "归档这里的全部图片…" else "归档当前筛选的图片…") },
+                                            text = { Text(if (filter == null) "归档全部图片…" else "归档当前筛选的图片…") },
                                             leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
                                             enabled = progress == null && deleteProgress == null && base != null,
                                             onClick = { menuOpen = false; viewModel.requestScopeArchive() },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text(if (filter == null) "清理这里的全部图片…" else "清理当前筛选的图片…") },
+                                            text = { Text(if (filter == null) "清理全部图片…" else "清理当前筛选的图片…") },
                                             leadingIcon = { Icon(Icons.Outlined.CleaningServices, contentDescription = null) },
                                             enabled = progress == null && deleteProgress == null && base != null,
                                             onClick = { menuOpen = false; viewModel.requestScopeTrash() },
@@ -328,8 +328,8 @@ fun QqSourceBrowseScreen(
                     found == null -> LoadingState()
                     found.facet == null && target.kind != SourceKind.ALL -> EmptyState(
                         icon = Icons.Outlined.HourglassTop,
-                        title = if (progress != null) "来源统计整理中" else "没有找到这个来源",
-                        message = if (progress != null) "整理完成后会自动显示" else "可能已被清除，请返回来源列表重新进入",
+                        title = if (progress != null) "来源统计整理中" else "未找到此来源",
+                        message = if (progress != null) "整理完成后会自动显示" else "可能已被清除，请返回来源列表",
                     )
                     items.loadState.refresh is LoadState.Loading && items.itemCount == 0 -> LoadingState()
                     items.loadState.refresh is LoadState.Error && items.itemCount == 0 -> EmptyState(
@@ -377,7 +377,7 @@ fun QqSourceBrowseScreen(
                                         EmptyState(
                                             icon = Icons.Outlined.ImageNotSupported,
                                             title = "没有$noun",
-                                            message = if (filter != null) "换一个${filterNoun}看看" else "这里的${noun}可能已被清理或尚未扫描",
+                                            message = if (filter != null) "可选择其他${filterNoun}" else "可能已被清理或尚未扫描",
                                         )
                                     }
                                 }
@@ -707,7 +707,7 @@ private fun FilterSheet(
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text("按${noun}筛选", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp))
             Text(
-                if (kind == SourceKind.SENDER) "只看此人在某个会话里发的图片" else "只看某位${noun}发的图片，占用空间按去重后的图片计算",
+                if (kind == SourceKind.SENDER) "仅显示此人在所选会话中发送的图片" else "仅显示所选${noun}发送的图片，占用空间按去重后的图片计算",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -767,7 +767,7 @@ private fun FilterSheet(
                         TextButton(onClick = { onOpenSender(current) }, modifier = Modifier.padding(top = 8.dp)) {
                             Text(
                                 if (kind == SourceKind.SENDER) "打开「${facetDisplayName(current, optionKind)}」的全部图片"
-                                else "查看「${facetDisplayName(current, optionKind)}」在所有会话里的图片",
+                                else "查看「${facetDisplayName(current, optionKind)}」在所有会话中的图片",
                             )
                         }
                     }
@@ -804,19 +804,19 @@ private fun ScopeArchiveDialog(
                 if (counts == null) {
                     WavyProgress(fraction = null)
                 } else if (counts.images + counts.thumbs == 0) {
-                    InfoLine("这里的图片都已归档")
+                    InfoLine("图片均已归档")
                 } else {
                     InfoLine(
                         "图片 ${formatCountExact(counts.images)} 张 · ${formatBytes(counts.imageBytes)}，" +
                             "QQ 缩略图 ${formatCountExact(counts.thumbs)} 张 · ${formatBytes(counts.thumbBytes)}",
                         MaterialTheme.colorScheme.primary,
                     )
-                    if (counts.shared > 0) InfoLine("其中 ${formatCountExact(counts.shared)} 张其他聊天也在用，一并归档")
+                    if (counts.shared > 0) InfoLine("其中 ${formatCountExact(counts.shared)} 张与其他聊天共用，将一并归档")
                 }
-                OptionRow(checked = auto, label = "以后的新图也自动归档", onChange = onAutoChange)
+                OptionRow(checked = auto, label = "自动归档之后的新图片", onChange = onAutoChange)
                 Text(
-                    "原图、预览图、缩略图一起归档，不会被清理" +
-                        if (hidden) "，之后只在「图库 → 归档」里显示。" else "。",
+                    "原图、预览图、缩略图一并归档，不会被清理" +
+                        if (hidden) "，仅在「图库 → 归档」中显示。" else "。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
@@ -861,7 +861,7 @@ private fun ScopeTrashDialog(
                         checked = checked,
                         label = buildString {
                             append(if (option == QqContent.IMAGES) "图片" else "QQ 缩略图")
-                            available?.let { append("（${formatCountExact(it.countOf(option))} 张 · ${formatBytes(it.bytesOf(option))}）") }
+                            available?.let { append(" · ${formatCountExact(it.countOf(option))} 张 · ${formatBytes(it.bytesOf(option))}") }
                         },
                         onChange = { on -> onChange { it.copy(contents = if (on) it.contents + option else it.contents - option) } },
                     )
@@ -880,12 +880,12 @@ private fun ScopeTrashDialog(
                 }
                 OptionRow(
                     checked = request.includeShared,
-                    label = "也清理其他聊天共用的图片",
+                    label = "包含其他聊天共用的图片",
                     onChange = { on -> onChange { it.copy(includeShared = on) } },
                 )
                 OptionRow(
                     checked = request.linkedVersions,
-                    label = "连同原图、预览图、缩略图等其他版本",
+                    label = "连同原图、缩略图等其他版本",
                     onChange = { on -> onChange { it.copy(linkedVersions = on) } },
                 )
                 Spacer(Modifier.height(4.dp))
@@ -895,14 +895,14 @@ private fun ScopeTrashDialog(
                     InfoLine("可清理 ${formatCountExact(counts.removable)} 张 · ${formatBytes(counts.removableBytes)}", MaterialTheme.colorScheme.primary)
                     if (counts.shared > 0) {
                         InfoLine(
-                            "${formatCountExact(counts.shared)} 张也出现在其他会话或发送人中" +
+                            "${formatCountExact(counts.shared)} 张与其他聊天共用" +
                                 if (request.includeShared) "，将一并清理" else "，将跳过",
                         )
                     }
                     if (counts.protectedCount > 0) InfoLine("${formatCountExact(counts.protectedCount)} 张已归档，将跳过")
                 }
                 Text(
-                    "移入回收站，到期前可恢复。删除后 QQ 里的图片可能要重新下载，过期的就看不了了。",
+                    "到期前可从回收站恢复。QQ 可能需要重新下载这些图片，已过期的无法再查看。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),

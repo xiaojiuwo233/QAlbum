@@ -134,7 +134,7 @@ internal fun PhotoDetailsSheet(
                         item(key = "source-none") {
                             SegmentedCard(SegmentPosition.Single) {
                                 Text(
-                                    "未关联聊天记录。读取聊天来源后可看到发送人和会话。",
+                                    "未关联聊天记录，读取聊天来源后显示发送人和会话。",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -171,7 +171,7 @@ private fun CompressionBlock(record: OriginalBackupEntity?, onRestore: () -> Uni
     SegmentedCard(SegmentPosition.Single, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (record == null) {
             Text(
-                "已压缩，没有压缩记录。",
+                "已压缩，无压缩记录。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -183,12 +183,12 @@ private fun CompressionBlock(record: OriginalBackupEntity?, onRestore: () -> Uni
         if (record.originalMime == "image/png") InfoRow("格式", "PNG → JPEG")
         InfoRow("压缩前", "${formatBytes(record.originalSize)}" + dims(record.originalWidth, record.originalHeight))
         InfoRow("压缩后", "${formatBytes(record.compressedSize)}" + dims(record.compressedWidth, record.compressedHeight))
-        InfoRow("省下", "${formatBytes(saved)}（-$percent%）")
+        InfoRow("节省", "${formatBytes(saved)} · $percent%")
         InfoRow("压缩时间", formatDateTime(record.createdAt))
         InfoRow(
             "原图",
-            if (record.backupPath != null) "保留到 ${formatDateTime(record.expiresAt)}，可以还原"
-            else "没有保留，无法还原",
+            if (record.backupPath != null) "保留至 ${formatDateTime(record.expiresAt)}，可还原"
+            else "未保留，无法还原",
         )
         if (record.backupPath != null && canRestore) {
             OutlinedButton(onClick = onRestore, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(top = 8.dp)) {

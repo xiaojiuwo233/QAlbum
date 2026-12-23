@@ -48,7 +48,7 @@ class IncrementalScanWorker(
         is ScanProgress.Done -> (if (progress.total > 0) "新增或更新 ${progress.total} 张" else "没有新图片") + progress.skippedNote
         is ScanProgress.Failed -> "失败：${progress.reason}"
         ScanProgress.Cancelled -> "已取消"
-        else -> "没有完成"
+        else -> "未完成"
     }
 
     companion object {

@@ -65,7 +65,7 @@ fun DeleteImagesDialog(
                 Text(
                     buildString {
                         if (current != null) append(formatBytes(current.bytes(options))).append(" · ")
-                        append(if (includeArchived) "移入回收站后可恢复，恢复后仍在归档" else "移入回收站后可恢复")
+                        append(if (includeArchived) "可从回收站恢复，恢复后仍为归档" else "可从回收站恢复")
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -80,14 +80,14 @@ fun DeleteImagesDialog(
                 if (current != null && current.shared > 0) {
                     OptionRow(
                         checked = options.includeShared,
-                        label = if (count == 1) "其他聊天也在用，仍然删除" else "包括其他聊天也在用的 ${current.shared} 张",
+                        label = if (count == 1) "包含其他聊天共用的图片" else "包含其他聊天共用的 ${current.shared} 张",
                         onChange = { options = options.copy(includeShared = it) },
                     )
                 }
                 val hint = when {
                     current == null -> null
                     current.accessError != null -> current.accessError
-                    current.protectedCount >= count -> if (count == 1) "已归档，不会删除" else "都已归档，不会删除"
+                    current.protectedCount >= count -> if (count == 1) "已归档，不会删除" else "均已归档，不会删除"
                     current.protectedCount > 0 -> "已归档的 ${current.protectedCount} 张不会删除"
                     else -> null
                 }

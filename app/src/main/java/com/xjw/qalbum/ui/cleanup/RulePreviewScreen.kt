@@ -230,7 +230,11 @@ fun RulePreviewScreen(
                         if (items.itemCount == 0 && items.loadState.refresh is LoadState.NotLoading) {
                             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().height(320.dp)) {
-                                    EmptyState(icon = Icons.Outlined.CheckCircle, title = "没有可处理的图片", message = "换个条件试试")
+                                    EmptyState(
+                                        icon = Icons.Outlined.CheckCircle,
+                                        title = "没有可处理的图片",
+                                        message = if (rule.options.size > 1) "可选择其他条件" else null,
+                                    )
                                 }
                             }
                         }
@@ -376,7 +380,7 @@ private fun RuleHeader(
         }
         if (showHint) {
             Text(
-                "长按选择，可拖动连选；点分组标题选整组。",
+                "长按可选择并拖动连选，点按分组标题可选择整组。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),

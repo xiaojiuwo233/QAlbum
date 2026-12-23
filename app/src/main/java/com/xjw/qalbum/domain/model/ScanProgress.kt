@@ -10,7 +10,7 @@ sealed class ScanProgress {
 
     /** [skipped] 是读不了而跳过的目录数，它们的索引不变 */
     data class Done(val total: Int, val skipped: Int = 0) : ScanProgress() {
-        val skippedNote: String get() = if (skipped > 0) "，跳过 $skipped 个读不了的目录" else ""
+        val skippedNote: String get() = if (skipped > 0) "，跳过 $skipped 个无法读取的目录" else ""
     }
 
     /** [code] 是统计用的原因代码，出异常时为异常类名 */

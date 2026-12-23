@@ -126,7 +126,7 @@ class QuarantineManager(
 
     /** 文件访问没就绪时返回原因 */
     suspend fun fileAccessError(): String? = withContext(Dispatchers.IO) {
-        if (accessManager.current().isAvailable()) null else "文件访问未授权，先在「设置 → 文件访问」里授权"
+        if (accessManager.current().isAvailable()) null else "文件访问未授权，请前往「设置 → 文件访问」"
     }
 
     /** [onProgress]：已处理的所选张数与总数。[from] 是入口，供统计用；分批调用的自己汇总，不传 */

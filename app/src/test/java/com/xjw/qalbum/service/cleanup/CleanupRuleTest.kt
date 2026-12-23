@@ -28,7 +28,7 @@ class CleanupRuleTest {
     fun `时间段规则的 id 带上起止与标题 标题里有冒号也能还原`() {
         val range = CleanupRule.TimeRange(1_000, 2_000, "2024 年 3 月 12:00")
         assertEquals(range, CleanupRule.byId(range.id))
-        assertEquals("这段时间", (CleanupRule.byId("range:1:2:") as CleanupRule.TimeRange).label)
+        assertEquals("所选时间", (CleanupRule.byId("range:1:2:") as CleanupRule.TimeRange).label)
         assertNull(CleanupRule.byId("range:x:2:标题"))
         assertNull(CleanupRule.byId("range:1"))
     }

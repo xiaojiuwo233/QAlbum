@@ -232,7 +232,7 @@ class ImageDetailViewModel(
         val trashed = quarantineManager.quarantinePictures(
             listOf(image.id), PictureDeleteOptions(linkedVersions = whole, includeArchived = archiveOnly), "保存后移入回收站",
         ).selectedProcessed > 0
-        _toast.value = if (trashed) "已保存并移入回收站" else "已保存（移入回收站失败）"
+        _toast.value = if (trashed) "已保存并移入回收站" else "已保存，移入回收站失败"
         trashed
     }
 
@@ -242,7 +242,7 @@ class ImageDetailViewModel(
         viewModelScope.launch {
             val target = imageFileManager.prepareExternalView(image.id)
             if (target == null) {
-                _toast.value = "无法打开第三方应用"
+                _toast.value = "无法使用其他应用打开"
                 onReady(null)
             } else {
                 onReady(ExternalOpenTarget(target.uri, target.mimeType))

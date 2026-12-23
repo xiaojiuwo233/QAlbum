@@ -55,7 +55,7 @@ fun DatabaseUpgradeDialog() {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (current) {
                     is DatabaseUpgrade.State.Running -> {
-                        Text("新版本要整理图片索引，图片越多越久。切到后台也会继续，别关掉 QAlbum。")
+                        Text("正在整理图片索引，图片较多时需要较长时间。可切换到后台，请勿强行停止应用。")
                         if (current.total > 0) {
                             LinearWavyProgressIndicator(
                                 progress = { (current.done.toFloat() / current.total).coerceIn(0f, 1f) },
@@ -72,7 +72,7 @@ fun DatabaseUpgradeDialog() {
                         )
                     }
                     is DatabaseUpgrade.State.Failed -> {
-                        Text("索引没有改动，可以重试。一直失败请在「设置 → 日志」导出日志反馈。")
+                        Text("索引未改动，可以重试。若持续失败，请在「设置 → 日志」中导出日志并反馈。")
                         Text(current.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

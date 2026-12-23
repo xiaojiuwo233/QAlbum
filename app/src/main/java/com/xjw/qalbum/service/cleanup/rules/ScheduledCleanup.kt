@@ -24,9 +24,9 @@ class ScheduledCleanup(
     data class Summary(val moved: Int, val bytes: Long, val parts: List<String>, val skipped: String? = null) {
         val text: String
             get() = when {
-                skipped != null -> "没执行：$skipped"
-                moved == 0 -> "没有要清理的图"
-                else -> "移入回收站 $moved 张（约 ${formatBytes(bytes)}）：" + parts.joinToString("、")
+                skipped != null -> "未执行：$skipped"
+                moved == 0 -> "没有符合条件的图片"
+                else -> "移入回收站 $moved 张，约 ${formatBytes(bytes)}：" + parts.joinToString("、")
             }
     }
 

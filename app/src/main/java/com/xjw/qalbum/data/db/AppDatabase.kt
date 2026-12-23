@@ -190,7 +190,7 @@ abstract class AppDatabase : RoomDatabase() {
         /** 在升级弹窗里显示升到哪一版 */
         private fun reporting(migration: Migration): Migration = object : Migration(migration.startVersion, migration.endVersion) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                DatabaseUpgrade.report("升级数据库（$startVersion → $endVersion）")
+                DatabaseUpgrade.report("升级数据库 $startVersion → $endVersion")
                 migration.migrate(db)
             }
         }

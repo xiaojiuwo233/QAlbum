@@ -107,7 +107,7 @@ fun QqCacheScreen(
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             when {
                 ui.loading && ui.entries.isEmpty() -> LoadingState(label = "正在统计…")
-                ui.unavailable -> EmptyState(icon = Icons.Outlined.FolderOff, title = "需要文件访问", message = "在「设置 → 文件访问」里授权")
+                ui.unavailable -> EmptyState(icon = Icons.Outlined.FolderOff, title = "需要文件访问", message = "请前往「设置 → 文件访问」授权")
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 112.dp),
@@ -138,7 +138,7 @@ fun QqCacheScreen(
                         item(key = "legacy-header") {
                             val paths = ui.legacy.map { it.path }
                             val all = ui.selected.containsAll(paths)
-                            SectionHeader("旧版清理的目录") {
+                            SectionHeader("旧版 QQ 清理的目录") {
                                 TextButton(onClick = { viewModel.setGroup(paths, !all) }) { Text(if (all) "全不选" else "全选") }
                             }
                         }
@@ -157,7 +157,7 @@ fun QqCacheScreen(
                     }
                     item(key = "note") {
                         Text(
-                            "按 QQ 9.3.60「清理缓存」的固定目录整理；新版 QQ 还会按服务器下发的名单删别的文件，这部分复刻不了。长按一行复制路径。",
+                            "依据 QQ 9.3.60「清理缓存」的固定目录，不含服务器下发的清理项。长按可复制路径。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
@@ -184,7 +184,7 @@ fun QqCacheScreen(
             ConfirmDialog(
                 icon = Icons.Outlined.CleaningServices,
                 title = "清理 ${chosen.size} 个目录？",
-                text = "共 ${String.format(Locale.ROOT, "%,d", chosen.sumOf { it.files })} 个文件（${formatBytes(chosenBytes)}），删除后无法恢复。QQ 用到时会重新下载或生成。",
+                text = "共 ${String.format(Locale.ROOT, "%,d", chosen.sumOf { it.files })} 个文件，${formatBytes(chosenBytes)}。删除后无法恢复，QQ 需要时会重新下载或生成。",
                 confirmLabel = "清理",
                 destructive = true,
                 onDismiss = { confirm = false },
@@ -241,10 +241,10 @@ private fun CacheEntryRow(
     val title = target.relative.substringAfterLast('/') + if (target.file) "" else "/"
     val parent = target.relative.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }?.let { "$it/" }
     val detail = when (entry.state) {
-        QqCacheCleaner.State.PRESENT -> if (entry.files > 0) "${String.format(Locale.ROOT, "%,d", entry.files)} 个文件" else "是空的"
-        QqCacheCleaner.State.MISSING -> "没有这个目录"
-        QqCacheCleaner.State.DENIED -> "没有权限"
-        QqCacheCleaner.State.ERROR -> "读取出错"
+        QqCacheCleaner.State.PRESENT -> if (entry.files > 0) "${String.format(Locale.ROOT, "%,d", entry.files)} 个文件" else "空目录"
+        QqCacheCleaner.State.MISSING -> "目录不存在"
+        QqCacheCleaner.State.DENIED -> "无权限"
+        QqCacheCleaner.State.ERROR -> "读取失败"
     }
     val location = listOfNotNull(area, parent).joinToString(" · ")
     val subtitle = listOfNotNull(target.owner.takeIf { !target.system }, detail).joinToString(" · ")
@@ -297,7 +297,7 @@ private fun CacheEntryRow(
                     }
                     when {
                         children == null -> LoadingIndicator(modifier = Modifier.size(32.dp).padding(4.dp))
-                        children.isEmpty() -> Text("里面没有东西", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        children.isEmpty() -> Text("没有内容", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else -> children.forEach { child -> ChildRow(child) }
                     }
                     if (children != null && children.isNotEmpty() && entry.bytes > 0) {

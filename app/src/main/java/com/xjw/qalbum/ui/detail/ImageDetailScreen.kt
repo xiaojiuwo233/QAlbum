@@ -133,7 +133,7 @@ fun ImageDetailScreen(
                         runCatching {
                             context.startActivity(Intent.createChooser(intent, "打开图片"))
                         }.onFailure {
-                            Toast.makeText(context, "没有可用的第三方应用", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "未找到可打开图片的应用", Toast.LENGTH_SHORT).show()
                         }
                     }
                 },

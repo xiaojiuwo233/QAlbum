@@ -113,7 +113,7 @@ fun AppearanceSettingsScreen(
                     position = position,
                     icon = Icons.Outlined.Contrast,
                     title = "纯黑背景",
-                    subtitle = if (theme.mode == ThemeMode.LIGHT) "深色时生效" else "深色时背景纯黑",
+                    subtitle = if (theme.mode == ThemeMode.LIGHT) "仅在深色模式下生效" else "深色模式使用纯黑背景",
                     checked = theme.pureBlack,
                     onCheckedChange = viewModel::setPureBlack,
                 )
@@ -127,7 +127,7 @@ fun AppearanceSettingsScreen(
                         position = position,
                         icon = Icons.Outlined.Wallpaper,
                         title = "跟随壁纸",
-                        subtitle = "用壁纸的颜色",
+                        subtitle = "使用壁纸颜色",
                         checked = theme.dynamicColor,
                         onCheckedChange = viewModel::setDynamicColor,
                     )
@@ -158,7 +158,7 @@ fun AppearanceSettingsScreen(
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
-            SettingsNote("「原色」最接近选的颜色；其他风格按 Material 规则调和出整套配色。")
+            SettingsNote("「原色」最接近所选颜色，其他风格按 Material 规则生成配色。")
         }
     }
 

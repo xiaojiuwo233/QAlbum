@@ -103,11 +103,11 @@ class OriginalCompressor(
 
     /** 不能压缩的原因，能压缩时为 null */
     fun unsupportedReason(image: ImageEntity): String? = when {
-        image.status != "active" && image.status != "archived" -> "图片已不在图库里"
-        image.sourceType == "chatthumb" -> "缩略图不压缩"
-        image.isAnimated || image.mime == "image/gif" -> "动图不压缩"
-        image.mime != "image/jpeg" && image.mime != "image/png" -> "只能压缩 JPEG 和 PNG"
-        image.optimized == COMPRESSED -> "已经压缩过"
+        image.status != "active" && image.status != "archived" -> "图片已不在图库"
+        image.sourceType == "chatthumb" -> "不支持缩略图"
+        image.isAnimated || image.mime == "image/gif" -> "不支持动图"
+        image.mime != "image/jpeg" && image.mime != "image/png" -> "仅支持 JPEG 和 PNG"
+        image.optimized == COMPRESSED -> "已压缩过"
         else -> null
     }
 
@@ -132,7 +132,7 @@ class OriginalCompressor(
                         prepareOne(bound, image, quality, maxSide)
                     } catch (e: OutOfMemoryError) {
                         Timber.w(e, "Compress: out of memory preparing ${image.id}")
-                        Preview.Unavailable(image, "图片太大，内存不够")
+                        Preview.Unavailable(image, "图片过大，内存不足")
                     }
                     onProgress(index + 1)
                 }
@@ -233,12 +233,12 @@ class OriginalCompressor(
     private suspend fun prepareOne(bound: BoundFileOps, image: ImageEntity, quality: Int, maxSide: Int): Preview {
         unsupportedReason(image)?.let { return Preview.Unavailable(image, it) }
         diskStamp(bound, image) ?: return Preview.Unavailable(image, CHANGED)
-        val original = readAll(bound, image.path) ?: return Preview.Unavailable(image, "读不到原图")
+        val original = readAll(bound, image.path) ?: return Preview.Unavailable(image, "无法读取原图")
         if (original.size.toLong() != image.size) return Preview.Unavailable(image, CHANGED)
         var problem: Problem? = null
         val encoded = encode(original, quality, maxSide) { problem = it }
             ?: return Preview.Unavailable(image, (problem ?: Problem.UNDECODABLE).text, worthless = true)
-        if (encoded.bytes.size >= image.size) return Preview.Unavailable(image, "压缩后没有变小", worthless = true)
+        if (encoded.bytes.size >= image.size) return Preview.Unavailable(image, "压缩后未变小", worthless = true)
         val file = File(File(workDir, "preview").apply { mkdirs() }, "${image.id}-q$quality-${System.nanoTime()}.jpg")
         file.writeBytes(encoded.bytes)
         return Preview.Ready(
@@ -503,8 +503,8 @@ class OriginalCompressor(
     /** 不能压缩的原因 */
     internal enum class Problem(val text: String) {
         UNDECODABLE("无法解码"),
-        ANIMATED("动图不压缩"),
-        TRANSPARENT("透明 PNG 不压缩"),
+        ANIMATED("不支持动图"),
+        TRANSPARENT("不支持透明 PNG"),
     }
 
     companion object {
@@ -516,8 +516,8 @@ class OriginalCompressor(
         private const val MAX_RATIO = 0.9
 
         private const val JPEG = "image/jpeg"
-        private const val NO_ACCESS = "文件访问未授权，先在「设置 → 文件访问」里授权"
-        private const val CHANGED = "文件已变化，重新扫描后再试"
+        private const val NO_ACCESS = "文件访问未授权，请前往「设置 → 文件访问」"
+        private const val CHANGED = "文件已变化，请重新扫描"
 
         private const val STATE_PENDING = "pending"
         private const val STATE_READY = "ready"

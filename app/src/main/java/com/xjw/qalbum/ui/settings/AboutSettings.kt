@@ -157,7 +157,7 @@ fun AboutSettingsScreen(
                     position = position,
                     leading = { ShapeIcon(Icons.Outlined.Slideshow) },
                     title = "演示模式",
-                    subtitle = "截图用：显示示意图和虚构的名称，不能改动图片",
+                    subtitle = "显示示意图和虚构名称，用于截图，期间无法改动图片",
                     checked = demoOn,
                     onCheckedChange = { on -> scope.launch { demo.set(on) } },
                 )
@@ -169,7 +169,7 @@ fun AboutSettingsScreen(
                     position = position,
                     leading = { ShapeIcon(Icons.Outlined.Insights) },
                     title = "匿名统计",
-                    subtitle = "我们使用Google Analytics来匿名的收集应用使用情况，帮助我们优化与改进应用。",
+                    subtitle = "使用 Google Analytics 匿名收集使用情况，用于改进应用。",
                     checked = usageOn,
                     onCheckedChange = analytics::setUsageEnabled,
                 )
@@ -179,7 +179,7 @@ fun AboutSettingsScreen(
                     position = position,
                     leading = { ShapeIcon(Icons.Outlined.BugReport) },
                     title = "自动上传崩溃日志",
-                    subtitle = "闪退或出错时上传错误信息，帮助我们快速定位问题并修复。",
+                    subtitle = "崩溃或出错时上传错误信息，用于定位和修复问题。",
                     checked = crashOn,
                     onCheckedChange = analytics::setCrashEnabled,
                 )
@@ -202,7 +202,7 @@ fun AboutSettingsScreen(
                     onClick = onOpenGuide,
                     leading = { ShapeIcon(Icons.Outlined.School) },
                     headline = { Text("新手引导") },
-                    supporting = { Text("再看一遍第一次打开时的引导") },
+                    supporting = { Text("重新查看首次使用引导") },
                     trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null) },
                 )
             }

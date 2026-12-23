@@ -84,16 +84,16 @@ fun StorageSettingsScreen(
                         database.freeBytes >= MIN_SLIM_BYTES -> {
                             SettingsBlurb("空闲 ${formatBytes(database.freeBytes)}。")
                             Button(onClick = viewModel::slim, shapes = ButtonDefaults.shapes()) {
-                                Text("精简数据库，约省 ${formatBytes(database.freeBytes)}")
+                                Text("精简数据库，可节省约 ${formatBytes(database.freeBytes)}")
                             }
                         }
-                        else -> SettingsBlurb("已经很精简了。")
+                        else -> SettingsBlurb("无需精简。")
                     }
                 }
             }
         }
         if (progress != null || (database?.freeBytes ?: 0) >= MIN_SLIM_BYTES) {
-            SettingsNote(if ((database?.sources ?: 0) > 0) "精简时不能读取聊天来源，离开页面也会继续。" else "精简在后台进行，离开页面也会继续。")
+            SettingsNote(if ((database?.sources ?: 0) > 0) "精简在后台进行，可离开本页，期间无法读取聊天来源。" else "精简在后台进行，可离开本页。")
         }
 
         SegmentedGroup(header = "缓存与日志") {
@@ -116,7 +116,7 @@ fun StorageSettingsScreen(
                 )
             }
         }
-        SettingsNote("图片缓存是网格小图和视频封面，清除后浏览时重新生成。")
+        SettingsNote("图片缓存包含网格小图和视频封面，清除后会重新生成。")
     }
 }
 

@@ -54,7 +54,7 @@ fun CleanupSettingsScreen(
                 )
             }
         }
-        SettingsNote("只对之后移入的图生效。压缩时保留的原图也按这个天数删除。")
+        SettingsNote("仅对之后移入的图片生效，压缩时保留的原图同样适用。")
 
         SegmentedGroup(header = "每周自动清理") {
             scheduledRules.forEach { (rule, option) ->
@@ -71,7 +71,7 @@ fun CleanupSettingsScreen(
             }
         }
         SettingsNote(
-            "每周把选中规则的图移入回收站，条件用规则页上选的。" + (scheduledLast?.let { "\n上次：$it" } ?: ""),
+            "每周将符合所选规则的图片移入回收站，条件与规则页一致。" + (scheduledLast?.let { "\n上次：$it" } ?: ""),
         )
 
         confirming?.let { (rule, option) ->
@@ -82,10 +82,10 @@ fun CleanupSettingsScreen(
                 title = "开启每周自动清理？",
                 text = stats.let { found ->
                     when {
-                        found == null -> "正在统计${name}现在有多少张…"
-                        found.count == 0 -> "${name}现在没有图，开启后每周检查一次。"
-                        else -> "${name}现在有 ${formatCountExact(found.count)} 张（${formatBytes(found.bytes)}），" +
-                            "开启一天后全部移入回收站，之后每周一次。"
+                        found == null -> "正在统计${name}…"
+                        found.count == 0 -> "${name}当前没有符合条件的图片，开启后每周检查一次。"
+                        else -> "${name}当前有 ${formatCountExact(found.count)} 张，共 ${formatBytes(found.bytes)}，" +
+                            "将在一天后移入回收站，之后每周执行一次。"
                     }
                 },
                 confirmLabel = "开启",

@@ -196,8 +196,8 @@ private fun FirstRunGuideCard(onOpenGuide: () -> Unit, onOpenAccess: () -> Unit)
                 )
                 Spacer(Modifier.width(14.dp))
                 Column {
-                    Text("还没有图片", style = MaterialTheme.typography.titleLargeEmphasized)
-                    Text("授权文件访问，再扫描一次 QQ 图片目录", style = MaterialTheme.typography.bodyMedium)
+                    Text("暂无图片", style = MaterialTheme.typography.titleLargeEmphasized)
+                    Text("授权文件访问后，扫描 QQ 图片目录", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -526,7 +526,7 @@ private fun ScanCard(
         Text(
             when {
                 running || progress != null -> statusText(running, progress, automatic)
-                else -> "增量扫描只看有变化的目录，几秒完成；全量扫描核对全部文件，能发现已删除的。"
+                else -> "增量扫描仅检查有变化的目录；全量扫描核对全部文件，并识别已删除的图片。"
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -574,8 +574,8 @@ internal fun statusText(running: Boolean, progress: ScanProgress?, automatic: Bo
         is ScanProgress.Done -> "完成，新增或更新 ${progress.total} 张${progress.skippedNote}"
         is ScanProgress.Indexing -> "正在扫描目录 ${progress.processed}/${progress.total}"
         is ScanProgress.Enumerating ->
-            if (progress.total > 0) "正在比对目录… 已发现 ${progress.total}" else "正在比对目录…"
-        null -> if (running) "启动中…" else ""
+            if (progress.total > 0) "正在比对目录，已发现 ${progress.total} 个" else "正在比对目录…"
+        null -> if (running) "正在启动…" else ""
     }
     return if (automatic && text.isNotEmpty()) "自动扫描 · $text" else text
 }

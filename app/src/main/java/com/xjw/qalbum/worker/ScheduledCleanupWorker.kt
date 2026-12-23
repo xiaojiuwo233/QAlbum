@@ -67,7 +67,7 @@ class ScheduledCleanupWorker(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
                     NotificationChannel(CHANNEL_ID, "定时清理", NotificationManager.IMPORTANCE_LOW).apply {
-                        description = "每周自动清理后告诉你移入了多少"
+                        description = "每周自动清理后通知结果"
                     },
                 )
             }

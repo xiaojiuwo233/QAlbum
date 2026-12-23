@@ -160,7 +160,7 @@ class TaskForegroundService : Service() {
                 .setContentIntent(open)
             val first = list.firstOrNull()
             if (first == null) {
-                return builder.setContentTitle("QAlbum").setContentText("正在收尾…").build()
+                return builder.setContentTitle("QAlbum").setContentText("即将完成…").build()
             }
             builder.setContentTitle(if (list.size == 1) first.title else "${list.size} 个任务进行中")
             builder.setContentText(

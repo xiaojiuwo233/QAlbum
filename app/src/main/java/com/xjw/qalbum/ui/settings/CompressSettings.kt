@@ -52,21 +52,21 @@ fun CompressSettingsScreen(
                 }
             }
         }
-        SettingsNote("越低越省空间，也越模糊。推荐 80%，60% 以下放大能看出色块。")
+        SettingsNote("质量越低，占用越小，画面越模糊。推荐 80%，低于 60% 时放大可见色块。")
 
         SegmentedGroup(header = "方式") {
             item("max-side") { position ->
                 ChoiceCard(
                     position = position,
                     title = "压缩后的长边",
-                    description = "2560 足够看清手机照片",
+                    description = "推荐 2560 像素",
                     icon = Icons.Outlined.PhotoSizeSelectLarge,
                     options = MAX_SIDE_OPTIONS,
                     selected = maxSide.takeIf { it in MAX_SIDE_OPTIONS },
                     label = { if (it == 0) "不缩小" else "$it" },
                     onSelect = { side ->
                         viewModel.setCompressMaxSide(side)
-                        notify(if (side == 0) "只重新编码，不缩小" else "长边缩到 $side 像素")
+                        notify(if (side == 0) "仅重新编码，不缩小尺寸" else "长边缩小至 $side 像素")
                     },
                 )
             }
@@ -75,7 +75,7 @@ fun CompressSettingsScreen(
                     position = position,
                     icon = Icons.AutoMirrored.Outlined.CompareArrows,
                     title = "先对比再替换",
-                    subtitle = if (compare) "看过前后对比和省下的空间再替换" else "压缩后直接替换，省不到一成的不换",
+                    subtitle = if (compare) "确认压缩效果后再替换原图" else "压缩后直接替换，节省不足 10% 的保持不变",
                     checked = compare,
                     onCheckedChange = viewModel::setCompressCompare,
                 )
@@ -85,7 +85,7 @@ fun CompressSettingsScreen(
                     position = position,
                     icon = Icons.Outlined.Restore,
                     title = "保留原图",
-                    subtitle = if (keepOriginal) "原图暂存回收站，到期前能还原" else "压缩后马上释放空间，不能还原",
+                    subtitle = if (keepOriginal) "原图暂存于回收站，到期前可还原" else "压缩后立即释放空间，无法还原",
                     checked = keepOriginal,
                     onCheckedChange = viewModel::setCompressKeepOriginal,
                 )

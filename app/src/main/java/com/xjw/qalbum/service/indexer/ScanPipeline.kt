@@ -95,12 +95,12 @@ class ScanPipeline(
         // 末尾多一个 '/'，拼出的路径就与库里的全对不上，会把整个库重复插入一遍
         val root = chatpicRoot.trim().trimEnd('/')
         if (root.isBlank()) {
-            send(ScanProgress.Failed("图片目录为空，先在「设置 → 扫描」里填写", "no_path"))
+            send(ScanProgress.Failed("未设置图片目录，请前往「设置 → 扫描」", "no_path"))
             return
         }
         val transport = openTransport()
         if (transport == null) {
-            send(ScanProgress.Failed("文件访问未就绪，先在「设置 → 文件访问」里授权", "no_access"))
+            send(ScanProgress.Failed("文件访问未授权，请前往「设置 → 文件访问」", "no_access"))
             return
         }
         val connection = Connection(transport)
@@ -135,15 +135,15 @@ class ScanPipeline(
                 val rootChildren = connection.use { it.listSubdirs(root) }
                 when {
                     rootChildren.isEmpty() -> {
-                        send(ScanProgress.Failed("图片目录读不到或为空：$root（索引未改动）", "root_unreadable"))
+                        send(ScanProgress.Failed("图片目录为空或无法读取，索引未改动：$root", "root_unreadable"))
                         return
                     }
                     rootChildren.none { it.path.substringAfterLast('/') in SOURCE_DIRS } -> {
-                        send(ScanProgress.Failed("这里没有 chatimg、chatraw 等子目录，检查一下图片目录", "no_source_dirs"))
+                        send(ScanProgress.Failed("图片目录中没有 chatimg、chatraw 等子目录，请检查目录设置", "no_source_dirs"))
                         return
                     }
                     snapshots.isNotEmpty() -> {
-                        send(ScanProgress.Failed("这次没读到任何图片目录，已中止扫描（索引未改动）", "nothing_listed"))
+                        send(ScanProgress.Failed("未读取到图片目录，扫描已中止，索引未改动", "nothing_listed"))
                         return
                     }
                     // 有来源目录但还没有图片，是正常的空库
@@ -166,7 +166,7 @@ class ScanPipeline(
                     if (back || !connection.transport.reportsUnreadable) {
                         send(
                             ScanProgress.Failed(
-                                "$vanished/${snapshots.size} 个目录这次读不到，已中止扫描（索引未改动）",
+                                "$vanished/${snapshots.size} 个目录无法读取，扫描已中止，索引未改动",
                                 "vanished",
                             ),
                         )
@@ -232,8 +232,8 @@ class ScanPipeline(
             val denied = e.errno == OsConstants.EACCES || e.errno == OsConstants.EPERM
             send(
                 ScanProgress.Failed(
-                    if (denied) "当前访问方式没有图片目录的读取权限，请在「设置 → 文件访问」更换方式：${e.path}"
-                    else "读取图片目录失败（errno=${e.errno}）：${e.path}",
+                    if (denied) "当前方式无权读取图片目录，请在「设置 → 文件访问」更换：${e.path}"
+                    else "读取图片目录失败，错误码 ${e.errno}：${e.path}",
                     if (denied) "permission_denied" else "directory_io",
                 ),
             )
@@ -244,7 +244,7 @@ class ScanPipeline(
                 // 重连后仍连不上特权服务，下次扫描再试
                 Timber.w(t, "ScanPipeline[$mode] transport failed via ${connection.transport.name}")
                 val detail = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-                send(ScanProgress.Failed("文件访问服务出错了，再扫一次试试（$detail）", t.javaClass.simpleName))
+                send(ScanProgress.Failed("文件访问服务出错，请重新扫描：$detail", t.javaClass.simpleName))
             } else {
                 Timber.e(t, "ScanPipeline[$mode] failed")
                 send(ScanProgress.Failed(t.message ?: "未知错误", t.javaClass.simpleName))

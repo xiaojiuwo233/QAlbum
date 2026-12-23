@@ -325,7 +325,7 @@ class QqSourceBrowseViewModel(
             _message.value = buildString {
                 append("已保存 ${saved.size} 张")
                 if (alsoTrash) append("，移入回收站 $trashed 张")
-                if (failed > 0) append("；$failed 张保存失败（未移入回收站）")
+                if (failed > 0) append("；$failed 张保存失败，未移入回收站")
             }
             withContext(Dispatchers.Main) { onDone(saved.size) }
         }
@@ -421,7 +421,7 @@ class QqSourceBrowseViewModel(
         val current = scope.value
         appScope.launch {
             dao.removeAutoArchive(current.groupKey.orEmpty(), current.senderKey.orEmpty())
-            _message.value = "已停止自动归档，已归档的图不变"
+            _message.value = "已停止自动归档，已归档的图片不变"
         }
     }
 
@@ -437,10 +437,10 @@ class QqSourceBrowseViewModel(
             }
             val done = withDeleteProgress("正在归档…") { progress -> archive.archiveScope(request.ids, progress) }
             _message.value = when {
-                done == 0 && request.auto -> "以后这里的新图会自动归档"
+                done == 0 && request.auto -> "之后的新图片将自动归档"
                 else -> "已归档 ${formatCountExact(done)} 张" +
-                    (if (settings.archiveVisible.first()) "，不会被清理" else "，不会被清理，之后只在「图库 → 归档」里显示") +
-                    (if (request.auto) "；以后的新图也会自动归档" else "")
+                    (if (settings.archiveVisible.first()) "，不会被清理" else "，不会被清理，仅在「图库 → 归档」中显示") +
+                    (if (request.auto) "；之后的新图片将自动归档" else "")
             }
         }
     }

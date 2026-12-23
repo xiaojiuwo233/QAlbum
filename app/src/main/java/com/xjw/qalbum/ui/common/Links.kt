@@ -10,7 +10,7 @@ fun openUrl(context: Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure {
-        Toast.makeText(context, "没有可以打开网页的应用", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "未找到可打开网页的应用", Toast.LENGTH_SHORT).show()
     }
 }
 

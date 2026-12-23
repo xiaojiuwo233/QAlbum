@@ -193,8 +193,8 @@ fun GalleryScreen(
                     LoadingState(Modifier.padding(top = topInset, bottom = contentPadding.calculateBottomPadding()))
                 items.itemCount == 0 -> EmptyState(
                     icon = Icons.Outlined.PhotoLibrary,
-                    title = "还没有图片",
-                    message = "到「概览」点「全量扫描」导入 QQ 聊天图片",
+                    title = "暂无图片",
+                    message = "请在「概览」中执行全量扫描",
                     modifier = Modifier.padding(top = topInset, bottom = contentPadding.calculateBottomPadding()),
                 )
                 else -> RefreshableGrid(items = items, topInset = topInset) {
@@ -337,7 +337,7 @@ private fun SelectionDialogs(
 
 /** 说明失败的张数，它们不会移入回收站 */
 private fun saveResultMessage(saved: Int, failed: Int): String =
-    if (failed > 0) "已保存 $saved 张，$failed 张保存失败（未移入回收站）" else "已保存 $saved 张"
+    if (failed > 0) "已保存 $saved 张，$failed 张保存失败，未移入回收站" else "已保存 $saved 张"
 
 /** 归档页。归档的图只能在这里删除 */
 @Composable
@@ -405,8 +405,8 @@ fun ArchiveScreen(
                 items.loadState.refresh is LoadState.Loading && items.itemCount == 0 -> LoadingState()
                 items.itemCount == 0 -> EmptyState(
                     icon = Icons.Outlined.Archive,
-                    title = "还没有归档的图片",
-                    message = "归档的图不会被清理，默认也不在图库里显示。在图库、看图页或聊天来源里点「归档」即可。",
+                    title = "暂无归档图片",
+                    message = "归档的图片不会被清理，默认不在图库中显示。可在图库、看图页或聊天来源中归档。",
                 )
                 else -> PhotoGrid(
                     items = items,
@@ -461,7 +461,7 @@ fun ArchiveScreen(
 
 /** 不在图库显示时，提示去哪里找 */
 internal fun archivedText(count: Int, visible: Boolean): String =
-    if (visible) "已归档 $count 张，不会被清理" else "已归档 $count 张，可在「归档」里查看"
+    if (visible) "已归档 $count 张，不会被清理" else "已归档 $count 张，可在「归档」中查看"
 
 /** 图库的显示与排序 */
 @Composable
@@ -506,7 +506,7 @@ private fun GalleryPreferenceSheet(
                 onSelect = onSort,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-            SectionHeader("大图标记（超过时显示「MB+」）")
+            SectionHeader("大图标记阈值")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

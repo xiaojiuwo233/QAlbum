@@ -57,8 +57,8 @@ fun GallerySettingsScreen(
                 SegmentedSwitchItem(
                     position = position,
                     icon = Icons.Outlined.Layers,
-                    title = "合并同一张图的版本",
-                    subtitle = "原图、预览图、缩略图合成一张，一起删除",
+                    title = "合并同一图片的版本",
+                    subtitle = "原图、缩略图等合并显示，一起删除",
                     checked = stackVariants,
                     onCheckedChange = viewModel::setGalleryStackVariants,
                 )
@@ -68,7 +68,7 @@ fun GallerySettingsScreen(
                     position = position,
                     icon = Icons.Outlined.UnfoldMore,
                     title = "快速滚动条",
-                    subtitle = "滚动时右侧出现把手，拖动快速定位",
+                    subtitle = "滚动时显示，拖动可快速定位",
                     checked = fastScroll,
                     onCheckedChange = viewModel::setFastScrollEnabled,
                 )
@@ -77,8 +77,8 @@ fun GallerySettingsScreen(
                 SegmentedSwitchItem(
                     position = position,
                     icon = Icons.Outlined.Archive,
-                    title = "图库里显示归档的图",
-                    subtitle = if (archiveVisible) "归档的图照常显示，不会被清理" else "只在「图库 → 归档」里显示",
+                    title = "在图库中显示归档图片",
+                    subtitle = if (archiveVisible) "归档图片正常显示，不会被清理" else "仅在「图库 → 归档」中显示",
                     checked = archiveVisible,
                     onCheckedChange = viewModel::setArchiveVisible,
                 )
@@ -88,7 +88,7 @@ fun GallerySettingsScreen(
                     position = position,
                     icon = Icons.Outlined.Animation,
                     title = "优雅动画",
-                    subtitle = "打开图片时从缩略图放大，返回时缩回格子",
+                    subtitle = "打开图片时从缩略图放大，返回时缩回",
                     checked = sharedTransition,
                     onCheckedChange = viewModel::setDetailSharedTransition,
                 )
@@ -107,7 +107,7 @@ fun GallerySettingsScreen(
                             IconButton(
                                 onClick = {
                                     viewModel.removeExportSubdir(dir)
-                                    notify("已删除「$dir」，已保存的图不受影响")
+                                    notify("已删除「$dir」，已保存的图片不受影响")
                                 },
                                 shapes = IconButtonDefaults.shapes(),
                             ) { Icon(Icons.Outlined.Delete, contentDescription = "删除目录") }
@@ -127,7 +127,7 @@ fun GallerySettingsScreen(
                         )
                     },
                     headline = { Text("新建目录") },
-                    supporting = { Text("保存图片时可以选，保存弹窗里也能新建") },
+                    supporting = { Text("保存图片时可选择，也可在保存时新建") },
                 )
             }
         }

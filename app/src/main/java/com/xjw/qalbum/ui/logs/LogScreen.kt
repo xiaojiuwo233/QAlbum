@@ -127,10 +127,10 @@ fun LogScreen(
         when (target) {
             LogExport.SHARE -> viewModel.export { uri ->
                 if (uri == null) notify("导出失败")
-                else runCatching { context.startActivity(shareLogChooser(context, uri)) }.onFailure { notify("没有能接收日志的应用") }
+                else runCatching { context.startActivity(shareLogChooser(context, uri)) }.onFailure { notify("未找到可接收日志的应用") }
             }
             LogExport.DOWNLOADS -> viewModel.saveToDownloads { name ->
-                notify(if (name == null) "保存失败" else "已保存到 下载/${AppLog.DOWNLOADS_FOLDER}/$name")
+                notify(if (name == null) "保存失败" else "已保存到「下载/${AppLog.DOWNLOADS_FOLDER}/$name」")
             }
         }
     }
@@ -243,8 +243,8 @@ fun LogScreen(
             if (ui.entries.isEmpty()) {
                 EmptyState(
                     icon = if (ui.totalCount == 0) Icons.AutoMirrored.Outlined.Article else Icons.Outlined.SearchOff,
-                    title = if (ui.totalCount == 0) "还没有日志" else "没有符合的日志",
-                    message = if (ui.totalCount == 0) null else "换个级别或关键字试试",
+                    title = if (ui.totalCount == 0) "暂无日志" else "没有匹配的日志",
+                    message = if (ui.totalCount == 0) null else "可调整级别或关键字",
                 )
             } else {
                 LazyColumn(
@@ -271,7 +271,7 @@ fun LogScreen(
         ConfirmDialog(
             icon = Icons.Outlined.Visibility,
             title = "开启详细日志？",
-            text = "日志会原样记录 uid、QQ 数据库路径等信息，仅限开发调试时开启！",
+            text = "日志将完整记录 uid、QQ 数据库路径等信息，仅供开发调试使用。",
             confirmLabel = "开启",
             onDismiss = { confirmDetailed = false },
             onConfirm = {
@@ -284,7 +284,7 @@ fun LogScreen(
         ConfirmDialog(
             icon = Icons.Outlined.IosShare,
             title = "导出详细日志？",
-            text = "详细日志导出的内容包含 uid、QQ 数据库路径等信息，请不要在公共场合发送！",
+            text = "导出内容包含 uid、QQ 数据库路径等信息，请勿公开发送。",
             confirmLabel = "导出",
             onDismiss = { confirmExport = null },
             onConfirm = {
@@ -297,7 +297,7 @@ fun LogScreen(
         ConfirmDialog(
             icon = Icons.Outlined.DeleteSweep,
             title = "清空日志？",
-            text = "包括保存在手机上的日志文件，清空后不能恢复。",
+            text = "包含已保存的日志文件，清空后无法恢复。",
             confirmLabel = "清空",
             destructive = true,
             onDismiss = { confirmClear = false },

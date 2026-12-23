@@ -233,9 +233,9 @@ private fun WelcomePage(onNext: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(32.dp))
-        Feature(Icons.Outlined.PhotoLibrary, "看遍缓存里的图", "按时间浏览 QQ 存下的所有图片")
-        Feature(Icons.Outlined.CleaningServices, "成批清理", "缩略图、旧图、表情包按规则一键处理，原图还能压缩")
-        Feature(Icons.Outlined.RestoreFromTrash, "删错能恢复", "删除先进回收站，到期才真正删掉")
+        Feature(Icons.Outlined.PhotoLibrary, "浏览缓存图片", "按时间查看 QQ 缓存的全部图片")
+        Feature(Icons.Outlined.CleaningServices, "批量清理", "处理缩略图、旧图和表情包，可压缩原图")
+        Feature(Icons.Outlined.RestoreFromTrash, "支持恢复", "删除的图片先移入回收站，到期后永久删除")
     }
 }
 
@@ -292,7 +292,7 @@ fun AgreementUpdateScreen(onAgreed: () -> Unit, viewModel: SettingsViewModel = k
                     onAgreed()
                 },
                 title = "用户协议已更新",
-                subtitle = "新增了匿名统计与崩溃日志的说明，可随时在「设置 → 关于」里关闭。",
+                subtitle = "新增匿名统计与崩溃日志说明，可随时在「设置 → 关于」中关闭。",
             )
         }
     }
@@ -384,7 +384,7 @@ private fun AccessPage(viewModel: SettingsViewModel, onBack: () -> Unit, onNext:
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("上一步") }
             Spacer(Modifier.weight(1f))
-            Button(onClick = onNext, shapes = ButtonDefaults.shapes()) { Text(if (ready) "下一步" else "稍后再授权") }
+            Button(onClick = onNext, shapes = ButtonDefaults.shapes()) { Text(if (ready) "下一步" else "稍后授权") }
         }
     }) {
         Spacer(Modifier.height(8.dp))
@@ -397,14 +397,14 @@ private fun AccessPage(viewModel: SettingsViewModel, onBack: () -> Unit, onNext:
             iconSize = 30.dp,
         )
         Spacer(Modifier.height(20.dp))
-        PageTitle("文件访问", "QQ 的图片存在它自己的目录里，要通过 Shizuku 或 Root 才能读取。")
+        PageTitle("文件访问", "QQ 图片保存在其专属目录中，需通过 Shizuku 或 Root 读取。")
         SegmentedGroup {
             item("shizuku") { position ->
                 RadioOptionItem(
                     position = position,
                     selected = mode == AccessMode.SHIZUKU,
-                    title = "Shizuku（推荐）",
-                    subtitle = "不需要 Root，授权一次就能用",
+                    title = "Shizuku · 推荐",
+                    subtitle = "无需 Root，授权后即可使用",
                     onClick = { viewModel.setAccessMode(AccessMode.SHIZUKU) },
                 )
             }
@@ -413,7 +413,7 @@ private fun AccessPage(viewModel: SettingsViewModel, onBack: () -> Unit, onNext:
                     position = position,
                     selected = mode == AccessMode.ROOT,
                     title = "Root",
-                    subtitle = "之后可在设置里开启高级功能，按聊天整理图片",
+                    subtitle = "可在设置中开启高级功能，按聊天整理图片",
                     onClick = { viewModel.setAccessMode(AccessMode.ROOT) },
                 )
             }
@@ -454,7 +454,7 @@ private fun ScanPage(viewModel: SettingsViewModel, onBack: () -> Unit, onFinish:
             Row(Modifier.fillMaxWidth()) {
                 TextButton(onClick = onBack) { Text("上一步") }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { onFinish(false) }) { Text("以后再说") }
+                TextButton(onClick = { onFinish(false) }) { Text("暂不扫描") }
             }
         }
     }) {
@@ -468,7 +468,7 @@ private fun ScanPage(viewModel: SettingsViewModel, onBack: () -> Unit, onFinish:
             iconSize = 30.dp,
         )
         Spacer(Modifier.height(20.dp))
-        PageTitle("建立索引", "扫描一遍 QQ 图片目录。图片多的话要几分钟，在后台进行，可以先去别的页面。")
+        PageTitle("建立索引", "扫描 QQ 图片目录，图片较多时需要几分钟。扫描在后台进行，可离开本页。")
         SegmentedGroup(header = "图片目录") {
             item("path") { position ->
                 SegmentedListItem(
@@ -486,10 +486,10 @@ private fun ScanPage(viewModel: SettingsViewModel, onBack: () -> Unit, onFinish:
         Text(
             when {
                 checking -> "正在检查图片目录…"
-                ready -> "TIM、国际版 QQ 的目录不一样，点上面修改。"
-                access?.folderFound == true && access?.folderReadable == false -> "目录存在，但当前方式没有读取权限。请回上一步更换访问方式。"
-                granted -> "找不到这个目录。确认装了 QQ，TIM、国际版 QQ 点上面修改。"
-                else -> "还不能读取图片目录，先回上一步授权。"
+                ready -> "TIM 与国际版 QQ 的目录不同，请手动修改。"
+                access?.folderFound == true && access?.folderReadable == false -> "当前方式无权读取该目录，请返回上一步更换访问方式。"
+                granted -> "未找到该目录。请确认已安装 QQ，TIM 与国际版 QQ 需手动修改目录。"
+                else -> "无法读取图片目录，请返回上一步授权。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (checking || ready) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,

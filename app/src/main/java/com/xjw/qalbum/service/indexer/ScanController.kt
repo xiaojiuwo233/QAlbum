@@ -95,7 +95,7 @@ class ScanController(
                                 last = p
                                 setProgressIfCurrent(self, p)
                                 when (p) {
-                                    is ScanProgress.Enumerating -> handle.update("正在比对目录… 已发现 ${p.total} 个")
+                                    is ScanProgress.Enumerating -> handle.update("正在比对目录，已发现 ${p.total} 个")
                                     is ScanProgress.Indexing -> handle.update("已扫描 ${p.processed} / ${p.total} 个目录", p.processed.toLong(), p.total.toLong())
                                     else -> Unit
                                 }

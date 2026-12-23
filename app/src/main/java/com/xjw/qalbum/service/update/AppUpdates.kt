@@ -38,17 +38,17 @@ class UpdateChecker(private val currentVersionCode: Long = BuildConfig.VERSION_C
 
     suspend fun check(): UpdateResult = withContext(Dispatchers.IO) {
         try {
-            val release = fetchLatest() ?: return@withContext UpdateResult.Failed("还没有发布的版本")
+            val release = fetchLatest() ?: return@withContext UpdateResult.Failed("暂无发布版本")
             if (release.versionCode > currentVersionCode) UpdateResult.Available(release) else UpdateResult.UpToDate
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: HttpStatusException) {
             Timber.w(e, "检查更新失败")
             // 未登录时每小时限 60 次，超过后返回 403
-            UpdateResult.Failed(if (e.code == 403 || e.code == 429) "GitHub 限制了查询次数，过一会儿再试" else "GitHub 返回 ${e.code}")
+            UpdateResult.Failed(if (e.code == 403 || e.code == 429) "GitHub 查询次数已达上限，请稍后再试" else "GitHub 返回 ${e.code}")
         } catch (t: Throwable) {
             Timber.w(t, "检查更新失败")
-            UpdateResult.Failed(if (t is IOException) "连不上 GitHub" else t.message ?: "未知错误")
+            UpdateResult.Failed(if (t is IOException) "无法连接 GitHub" else t.message ?: "未知错误")
         }
     }
 

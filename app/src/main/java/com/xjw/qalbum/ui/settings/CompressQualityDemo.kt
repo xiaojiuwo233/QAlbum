@@ -78,11 +78,11 @@ internal fun CompressQualityDemo(result: CompressDemo.Result?) {
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { full = true }) { Text("放大看") }
+                TextButton(onClick = { full = true }) { Text("放大查看") }
             }
         }
         Text(
-            "拖动把手对比 · 照片 Mx. Granger（CC0）",
+            "拖动滑块对比 · 照片 Mx. Granger，CC0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -115,7 +115,7 @@ internal fun CompressQualityDemo(result: CompressDemo.Result?) {
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 Text(
-                    "拖动把手对比，双指或双击放大",
+                    "拖动滑块对比，双指或双击可放大",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.8f),
                     modifier = Modifier.align(Alignment.CenterHorizontally).navigationBarsPadding().padding(16.dp),
@@ -129,5 +129,5 @@ private fun sizeChange(result: CompressDemo.Result): String {
     val before = result.original.size.toLong()
     val after = result.compressed.size.toLong()
     val percent = if (before > 0) ((before - after) * 100.0 / before).roundToInt() else 0
-    return "${formatBytes(before)} → ${formatBytes(after)}（-$percent%）"
+    return "${formatBytes(before)} → ${formatBytes(after)}，节省 $percent%"
 }

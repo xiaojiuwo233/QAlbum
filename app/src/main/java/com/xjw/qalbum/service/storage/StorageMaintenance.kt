@@ -67,18 +67,18 @@ class StorageMaintenance(
                     }
                 }
                 _message.value = when {
-                    saved == null -> "正在读取聊天来源，读完再精简"
-                    saved > 0 -> "数据库小了 ${formatBytes(saved)}"
-                    else -> "已经很精简了"
+                    saved == null -> "正在读取聊天来源，请完成后再试"
+                    saved > 0 -> "数据库减小 ${formatBytes(saved)}"
+                    else -> "数据库无需精简"
                 }
                 analytics?.databaseSlimmed(if (saved == null) "busy" else "ok", saved ?: 0L, elapsedMs(started))
             } catch (e: CancellationException) {
                 analytics?.databaseSlimmed("cancelled", 0, elapsedMs(started))
-                _message.value = "已停止，空出来的空间下次接着释放"
+                _message.value = "已停止，再次精简可继续"
             } catch (e: Exception) {
                 Timber.w(e, "Database slimming failed")
                 analytics?.databaseSlimmed("failed", 0, elapsedMs(started))
-                _message.value = "精简没有完成，请稍后重试"
+                _message.value = "精简未完成，请稍后重试"
             } finally {
                 _progress.value = null
                 runCatching { refresh() }

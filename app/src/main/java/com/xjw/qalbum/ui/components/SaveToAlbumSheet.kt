@@ -82,7 +82,7 @@ fun SaveToAlbumSheet(
                     .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                DirectoryChip(label = "QAlbum（根目录）", selected = selected == null) { selected = null }
+                DirectoryChip(label = "QAlbum 根目录", selected = selected == null) { selected = null }
                 subdirs.forEach { dir ->
                     DirectoryChip(label = dir, selected = selected == dir) { selected = dir }
                 }
@@ -113,7 +113,7 @@ fun SaveToAlbumSheet(
                 SegmentedSwitchItem(
                     position = SegmentPosition.Single,
                     title = "保存后移入回收站",
-                    subtitle = "只处理保存成功的，可在回收站恢复",
+                    subtitle = "仅移动保存成功的图片",
                     checked = alsoTrash,
                     onCheckedChange = { alsoTrash = it },
                 )

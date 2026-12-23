@@ -97,7 +97,7 @@ fun UpdateDialog(release: AppRelease, onDismiss: () -> Unit, onDownload: () -> U
                 }
             }
         },
-        confirmButton = { Button(onClick = onDownload, shapes = ButtonDefaults.shapes()) { Text("去下载") } },
-        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("以后再说") } },
+        confirmButton = { Button(onClick = onDownload, shapes = ButtonDefaults.shapes()) { Text("前往下载") } },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("稍后") } },
     )
 }

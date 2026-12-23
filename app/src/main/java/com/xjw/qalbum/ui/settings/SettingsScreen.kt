@@ -268,13 +268,13 @@ private fun AccessStatusCard(
 }
 
 internal fun accessHeadline(access: AccessState?): String = when {
-    access == null || access.checking -> "检测中…"
-    access.shizuku?.state == ShizukuState.NotInstalled -> "没有安装 Shizuku"
-    access.shizuku?.state == ShizukuState.NotRunning -> "Shizuku 没有运行"
-    access.shizuku?.state == ShizukuState.PermissionDenied -> "还没有授权"
-    access.granted == false -> if (access.mode == AccessMode.ROOT) "没有 Root 权限" else "连不上 Shizuku"
-    access.folderFound == false -> "找不到图片目录"
-    access.folderReadable == false -> "没有目录读取权限"
+    access == null || access.checking -> "正在检测…"
+    access.shizuku?.state == ShizukuState.NotInstalled -> "未安装 Shizuku"
+    access.shizuku?.state == ShizukuState.NotRunning -> "Shizuku 未运行"
+    access.shizuku?.state == ShizukuState.PermissionDenied -> "未授权"
+    access.granted == false -> if (access.mode == AccessMode.ROOT) "未获得 Root 权限" else "无法连接 Shizuku"
+    access.folderFound == false -> "未找到图片目录"
+    access.folderReadable == false -> "无权读取目录"
     else -> "可以使用"
 }
 
@@ -282,7 +282,7 @@ internal fun scanSummary(path: String): String =
     if (path == SettingsRepository.DEFAULT_CHATPIC_PATH) "QQ 默认目录" else path.trimEnd('/').substringAfterLast('/').ifBlank { path }
 
 internal fun cleanupSummary(retentionDays: Int, scheduledRules: Int): String =
-    "回收站保留 $retentionDays 天 · " + if (scheduledRules > 0) "每周清理 $scheduledRules 项" else "不定时清理"
+    "回收站保留 $retentionDays 天 · " + if (scheduledRules > 0) "每周清理 $scheduledRules 项" else "未开启定时清理"
 
 internal fun appearanceSummary(theme: ThemeSettings): String =
     themeModeLabel(theme.mode) + " · " + if (theme.dynamicColor && supportsWallpaperColors) "壁纸配色" else "自选颜色"

@@ -106,7 +106,7 @@ class QqSourceRepository(
             // 失败后不自动重试，下次读取时再整理
             statsFailed = true
             logFailure(e, "stats_rebuild")
-            _message.value = "来源统计整理失败，可重新读取来源后重试"
+            _message.value = "来源统计整理失败，请重新读取来源"
         } finally {
             _progress.value = null
         }
@@ -219,7 +219,7 @@ class QqSourceRepository(
                         stage = "database_snapshot"
                         val copyStarted = System.currentTimeMillis()
                         reader.snapshot(bound, account) { done, total ->
-                            _progress.value = QqSourceProgress("读取账号 ${index + 1}/${accounts.size} 的只读副本", done, total)
+                            _progress.value = QqSourceProgress("复制账号 ${index + 1}/${accounts.size} 的数据库", done, total)
                         }.use { snapshot ->
                             qqRunning = snapshot.qqRunning
                             stage = "source_import"
@@ -231,7 +231,7 @@ class QqSourceRepository(
                                 .associate { it.tableName to it.maxRowid }
                             if (startAfter.isNotEmpty()) fullPass = false
                             val result = QqSourceImporter(db).import(snapshot, account, index + 1, root, readStart, startAfter, reparse) { done, total ->
-                                _progress.value = QqSourceProgress("关联账号 ${index + 1}/${accounts.size} 的图片来源 · 已检查 $done 条记录", done.toLong(), total.toLong())
+                                _progress.value = QqSourceProgress("读取账号 ${index + 1}/${accounts.size} 的聊天记录 · 已检查 $done 条", done.toLong(), total.toLong())
                             }
                             importMs += System.currentTimeMillis() - importStarted
                             renamed += result.renamed
@@ -268,7 +268,7 @@ class QqSourceRepository(
                     linksMs = previewsStarted - linksStarted
                     // 自己发的图留下的预览按 MD5 关联不上，另外处理
                     stage = "sent_previews"
-                    val label = "关联自己发的图的预览"
+                    val label = "关联发送图片的预览"
                     _progress.value = QqSourceProgress(label)
                     val ops = bound
                     QqSentPreviewLinker(db) { path ->
@@ -313,16 +313,16 @@ class QqSourceRepository(
                 val summary = if (successful == 0) failures.joinToString("；").ifBlank { "没有可读取的图片来源" } else
                     (if (fullPass) "已读取" else "已读取新消息：") + "$successful 个账号、$pictures 条图片来源" +
                         (if (failed > 0) "；$failed 个账号读取失败" else "") +
-                        (if (skipped > 0) "；$skipped 条记录未能解析" else "") +
-                        (if (unreadable > 0) "；$unreadable 条记录无法读取" else "") +
-                        (if (incompleteTables > 0) "；部分消息范围未能读取" else "") +
-                        (if (!complete) "；部分来源未能读取，共用统计可能有遗漏" else "") +
+                        (if (skipped > 0) "；$skipped 条无法解析" else "") +
+                        (if (unreadable > 0) "；$unreadable 条无法读取" else "") +
+                        (if (incompleteTables > 0) "；部分消息未读取" else "") +
+                        (if (!complete) "；部分来源未读取，共用统计可能不完整" else "") +
                         (if (failures.isNotEmpty()) "；" + failures.joinToString("；") else "")
                 // 弹窗已说明原因，不再提示
                 report(summary, snackbar = !(qqBusy && offersForceStop(automatic, forceStopQq)))
             } catch (_: CancellationException) {
                 outcome = "cancelled"
-                report("已停止读取；已完成的账号索引保留")
+                report("已停止读取，已完成的账号保留")
             } catch (e: Exception) {
                 outcome = "failed"
                 failedStage = stage
@@ -362,7 +362,7 @@ class QqSourceRepository(
     private companion object {
         /** 超过一周从头读一次，发现 QQ 里删掉的消息 */
         const val FULL_READ_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
-        const val DECRYPT_FAILED = "QQ 数据库副本无法解密，当前版本可能尚不兼容"
+        const val DECRYPT_FAILED = "QQ 数据库无法解密，可能不支持当前 QQ 版本"
     }
 
     private fun logFailure(error: Exception, stage: String) {
@@ -378,22 +378,22 @@ class QqSourceRepository(
     }
 
     private fun failureReason(error: Exception, stage: String): String {
-        if (error is QqDatabaseBusyException) return "QQ 正在写入数据库，没能读取；原有索引仍保留"
-        if (error is SQLiteDatabaseCorruptException) return "QQ 只读副本包含无法读取的数据页；已保留原有索引，请重新读取后重试"
+        if (error is QqDatabaseBusyException) return "QQ 正在写入数据库，读取失败，原有索引保留"
+        if (error is SQLiteDatabaseCorruptException) return "QQ 数据库副本已损坏，原有索引保留，请重新读取"
         return when (error.message) {
-            "未取得 QAlbum 的 Root 授权" -> "未取得 QAlbum 的 Root 授权，请在 Root 管理器中允许"
-            "Root 已授权，但文件服务未能启动" -> "Root 已授权，但文件服务未能启动，请重试"
-            "QQ 账号目录不可读" -> "Root 已授权，但 QQ 私有账号目录不可读，请重新启动 QAlbum 后重试"
-            "QQ 未缓存可读取的账号数据库" -> "本机没有可读取的 QQ 账号缓存"
+            "未取得 QAlbum 的 Root 授权" -> "未获得 Root 权限，请在 Root 管理器中允许 QAlbum"
+            "Root 已授权，但文件服务未能启动" -> "文件服务启动失败，请重试"
+            "QQ 账号目录不可读" -> "无法读取 QQ 账号目录，请重新启动应用后重试"
+            "QQ 未缓存可读取的账号数据库" -> "未找到可读取的 QQ 账号"
             "空间不足，无法创建 QQ 只读副本" -> "空间不足，无法创建 QQ 只读副本"
             DECRYPT_FAILED -> DECRYPT_FAILED
-            "尚不支持此 QQ 数据库格式", "QQ 图片来源字段尚不兼容", "QQ 消息表尚不兼容" -> "当前 QQ 数据库格式尚不兼容"
+            "尚不支持此 QQ 数据库格式", "QQ 图片来源字段尚不兼容", "QQ 消息表尚不兼容" -> "暂不支持当前 QQ 版本的数据库"
             else -> when (stage) {
                 "root_service" -> "Root 文件服务连接失败，请重试"
                 "account_catalog" -> "QQ 账号目录读取失败"
-                "database_snapshot" -> "QQ 只读副本创建失败；原有索引仍保留"
-                "source_import" -> "图片来源解析失败；原有索引仍保留"
-                else -> "转码图片关联失败，已读取的来源索引保留"
+                "database_snapshot" -> "QQ 数据库复制失败，原有索引保留"
+                "source_import" -> "聊天记录解析失败，原有索引保留"
+                else -> "图片关联失败，已读取的来源保留"
             }
         }
     }
@@ -425,7 +425,7 @@ class QqSourceRepository(
                     return@mirrored
                 }
                 val ids = scopeIds(scope) ?: run {
-                    _message.value = "来源统计还在整理，请稍后再试"
+                    _message.value = "来源统计正在整理，请稍后再试"
                     return@mirrored
                 }
                 val counts = dao.queryCounts(QqScopeSql.counts(ids, contents, includeShared, before))
@@ -446,7 +446,7 @@ class QqSourceRepository(
                     _progress.value = QqSourceProgress("移入回收站", processed, counts.removable.toLong(), false)
                     afterId = batch.last()
                 }
-                _message.value = "已移入回收站 $moved 张" + if (moved < counts.removable) "；部分图片因共用、保护或文件变化未移动" else ""
+                _message.value = "已移入回收站 $moved 张" + if (moved < counts.removable) "；部分图片因共用、归档或文件变化未移动" else ""
             } catch (e: CancellationException) {
                 outcome = "cancelled"
                 throw e
@@ -490,11 +490,11 @@ class QqSourceRepository(
                 analytics?.chatIndexCleared()
             } catch (e: CancellationException) {
                 Timber.i("QQ source index clear stopped after %d ms", System.currentTimeMillis() - started)
-                _message.value = "已停止，再清除一次会接着清"
+                _message.value = "已停止，再次清除可继续"
                 throw e
             } catch (e: Exception) {
                 logFailure(e, "index_clear")
-                _message.value = "来源索引清除未完成，可重试继续清除"
+                _message.value = "来源索引未全部清除，请重试"
             } finally { _progress.value = null }
         }
     }

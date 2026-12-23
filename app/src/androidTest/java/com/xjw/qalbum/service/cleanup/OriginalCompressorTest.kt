@@ -264,7 +264,7 @@ class OriginalCompressorTest {
         val compressor = compressor()
         val images = db.imageDao().getAnyByIds(listOf(transparentId, animatedId)).sortedBy { it.id }
         val reasons = compressor.prepare(images, QUALITY, MAX_SIDE).map { (it as OriginalCompressor.Preview.Unavailable).reason }
-        assertEquals(listOf("透明 PNG 不压缩", "动图不压缩"), reasons)
+        assertEquals(listOf("不支持透明 PNG", "不支持动图"), reasons)
         // 直接压缩时记为不划算，原文件不动
         val transparentBytes = transparent.readBytes()
         assertEquals(OriginalCompressor.Outcome(skipped = 2), compressor.compress(listOf(transparentId, animatedId), QUALITY, MAX_SIDE))
@@ -279,11 +279,11 @@ class OriginalCompressorTest {
         val compressor = compressor()
         val jpeg = db.imageDao().getById(jpegId)!!
         assertNull(compressor.unsupportedReason(jpeg))
-        assertEquals("动图不压缩", compressor.unsupportedReason(jpeg.copy(isAnimated = true, mime = "image/gif")))
+        assertEquals("不支持动图", compressor.unsupportedReason(jpeg.copy(isAnimated = true, mime = "image/gif")))
         assertNull(compressor.unsupportedReason(jpeg.copy(mime = "image/png")))
-        assertEquals("只能压缩 JPEG 和 PNG", compressor.unsupportedReason(jpeg.copy(mime = "image/webp")))
-        assertEquals("已经压缩过", compressor.unsupportedReason(jpeg.copy(optimized = OriginalCompressor.COMPRESSED)))
-        assertEquals("缩略图不压缩", compressor.unsupportedReason(jpeg.copy(sourceType = "chatthumb")))
+        assertEquals("仅支持 JPEG 和 PNG", compressor.unsupportedReason(jpeg.copy(mime = "image/webp")))
+        assertEquals("已压缩过", compressor.unsupportedReason(jpeg.copy(optimized = OriginalCompressor.COMPRESSED)))
+        assertEquals("不支持缩略图", compressor.unsupportedReason(jpeg.copy(sourceType = "chatthumb")))
         // 归档的图也能压缩（归档只是不会被删除）
         assertNull(compressor.unsupportedReason(jpeg.copy(isArchived = true, status = "archived")))
     }
@@ -444,7 +444,7 @@ class OriginalCompressorTest {
         val mixed = coordinator.awaitReview()
         assertEquals(1, mixed.skipped)
         val unavailable = mixed.entries.single { it.prepared == null }.preview as OriginalCompressor.Preview.Unavailable
-        assertEquals("动图不压缩", unavailable.reason)
+        assertEquals("不支持动图", unavailable.reason)
     }
 
     @Test

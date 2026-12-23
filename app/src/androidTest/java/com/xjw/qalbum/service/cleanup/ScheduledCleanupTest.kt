@@ -81,7 +81,7 @@ class ScheduledCleanupTest {
         val skipped = cleanup(accessError = "文件访问未授权").run(now)
         assertEquals("文件访问未授权", skipped.skipped)
         assertTrue(calls.isEmpty())
-        assertTrue(settings.scheduledCleanupLast.first()!!.endsWith("没执行：文件访问未授权"))
+        assertTrue(settings.scheduledCleanupLast.first()!!.endsWith("未执行：文件访问未授权"))
     }
 
     private fun family(): List<String> = familyPaths(md5(++families))

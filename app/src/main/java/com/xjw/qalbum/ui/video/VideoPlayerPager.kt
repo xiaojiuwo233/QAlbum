@@ -480,7 +480,7 @@ private class PlayerState(private val context: Context, video: VideoEntity) {
             abandonFocus()
         }
         mp.setOnErrorListener { _, what, extra ->
-            error = "无法播放这个视频（$what/$extra）"
+            error = "无法播放此视频，错误码 $what/$extra"
             playing = false
             true
         }
@@ -493,14 +493,14 @@ private class PlayerState(private val context: Context, video: VideoEntity) {
         val mp = player
         if (pfd == null || mp == null) {
             pfd?.close()
-            if (mp != null) error = "视频打不开：文件访问未就绪或文件已不在"
+            if (mp != null) error = "无法打开视频：文件访问未就绪或文件不存在"
             return
         }
         try {
             pfd.use { mp.setDataSource(it.fileDescriptor) }
             mp.prepareAsync()
         } catch (e: Exception) {
-            error = "无法播放这个视频"
+            error = "无法播放此视频"
         }
     }
 

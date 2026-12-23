@@ -74,7 +74,7 @@ fun ScanSettingsScreen(
                 )
             }
         }
-        SettingsNote("TIM、国际版 QQ 的目录不一样，点上面修改。")
+        SettingsNote("TIM 与国际版 QQ 的目录不同，请手动修改。")
 
         SegmentedGroup(header = "扫描") {
             item("scan") { position ->
@@ -83,7 +83,7 @@ fun ScanSettingsScreen(
                         ShapeIcon(Icons.Outlined.TravelExplore)
                         Text(
                             if (running || progress != null) statusText(running, progress, automatic)
-                            else "增量扫描只看有变化的目录，几秒完成；全量扫描核对全部文件，能发现删掉的。",
+                            else "增量扫描仅检查有变化的目录；全量扫描核对全部文件，并识别已删除的图片。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -111,7 +111,7 @@ fun ScanSettingsScreen(
                     position = position,
                     icon = Icons.Outlined.Schedule,
                     title = "自动扫描",
-                    subtitle = if (autoScan) "每 6 小时在后台增量扫描一次，打开 App 时也可能补上" else "只在手动点扫描时扫描",
+                    subtitle = if (autoScan) "每 6 小时在后台增量扫描一次" else "仅手动扫描",
                     checked = autoScan,
                     onCheckedChange = viewModel::setAutoScan,
                 )
@@ -123,7 +123,7 @@ fun ScanSettingsScreen(
                     onClick = { if (!running) viewModel.startDeepVerify() },
                     leading = { ShapeIcon(Icons.AutoMirrored.Outlined.FactCheck) },
                     headline = { Text("深度校验") },
-                    supporting = { Text("重读全部文件头，改正认错的格式。较慢") },
+                    supporting = { Text("重新读取全部文件头并更正格式，耗时较长") },
                 )
             }
         }

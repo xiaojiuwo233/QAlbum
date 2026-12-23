@@ -242,7 +242,7 @@ fun CleanupRecycleBinScreen(
                             Box(Modifier.fillMaxWidth().height(360.dp)) {
                                 EmptyState(
                                     icon = if (originals) Icons.Outlined.Compress else Icons.Outlined.Inventory2,
-                                    title = if (originals) "没有原图备份" else "回收站是空的",
+                                    title = if (originals) "没有原图备份" else "回收站为空",
                                 )
                             }
                         }
@@ -295,7 +295,7 @@ fun CleanupRecycleBinScreen(
             BinConfirm.PURGE_ALL -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteSweep,
                 title = "清空回收站？",
-                text = "永久删除 ${formatCountExact(deletedStats.count)} 张（${formatBytes(deletedStats.bytes)}），无法恢复。",
+                text = "将永久删除 ${formatCountExact(deletedStats.count)} 张图片，共 ${formatBytes(deletedStats.bytes)}，无法恢复。",
                 confirmLabel = "清空",
                 destructive = true,
                 onDismiss = dismiss,
@@ -308,7 +308,7 @@ fun CleanupRecycleBinScreen(
             BinConfirm.DELETE_ORIGINALS -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteForever,
                 title = "删除 ${formatCountExact(ids.size)} 张原图？",
-                text = "压缩后的图片保留，原图无法再还原。",
+                text = "保留压缩后的图片，删除后无法还原原图。",
                 confirmLabel = "删除原图",
                 destructive = true,
                 onDismiss = dismiss,
@@ -322,7 +322,7 @@ fun CleanupRecycleBinScreen(
                 ConfirmDialog(
                     icon = if (archive) Icons.Outlined.Archive else Icons.Outlined.Restore,
                     title = (if (archive) "恢复并归档 " else "恢复 ") + "${formatCountExact(ids.size)} 张？",
-                    text = if (archive) "放回原来的位置并归档，之后不会被清理。" else "放回原来的位置。",
+                    text = if (archive) "恢复到原位置并归档，不会再被清理。" else "恢复到原位置。",
                     confirmLabel = if (archive) "恢复并归档" else "恢复",
                     onDismiss = dismiss,
                     onConfirm = {
@@ -334,7 +334,7 @@ fun CleanupRecycleBinScreen(
             BinConfirm.RESTORE_ORIGINALS -> ConfirmDialog(
                 icon = Icons.Outlined.Restore,
                 title = "还原 ${formatCountExact(ids.size)} 张原图？",
-                text = "换回压缩前的原图。",
+                text = "替换为压缩前的原图。",
                 confirmLabel = "还原",
                 onDismiss = dismiss,
                 onConfirm = {
@@ -345,7 +345,7 @@ fun CleanupRecycleBinScreen(
             BinConfirm.DELETE_ALL_ORIGINALS -> ConfirmDialog(
                 icon = Icons.Outlined.DeleteSweep,
                 title = "删除全部原图？",
-                text = "删除 ${formatCountExact(originalStats.count)} 张原图（${formatBytes(originalStats.bytes)}），压缩后的图片保留。",
+                text = "将删除 ${formatCountExact(originalStats.count)} 张原图，共 ${formatBytes(originalStats.bytes)}，保留压缩后的图片。",
                 confirmLabel = "全部删除",
                 destructive = true,
                 onDismiss = dismiss,
@@ -363,9 +363,9 @@ fun CleanupRecycleBinScreen(
         ConfirmDialog(
             icon = Icons.Outlined.Restore,
             title = "原位置已有文件",
-            text = "${formatCountExact(pending.quarantineIds.size)} 张的原位置已经有 QQ 新下载的文件。用现有的文件，回收站里的副本就删掉。",
-            confirmLabel = "用现有文件",
-            dismissLabel = "先不恢复",
+            text = "${formatCountExact(pending.quarantineIds.size)} 张图片的原位置已有 QQ 重新下载的文件。保留现有文件将删除回收站中的副本。",
+            confirmLabel = "保留现有文件",
+            dismissLabel = "暂不恢复",
             onDismiss = viewModel::dismissConflict,
             onConfirm = { viewModel.keepExisting(pending) },
         )
@@ -404,13 +404,13 @@ fun CleanupRecycleBinScreen(
                         icon = if (archive) Icons.Outlined.Archive else Icons.Outlined.Restore,
                         title = when {
                             originals -> "还原这张原图？"
-                            archive -> "恢复并归档这张图？"
-                            else -> "恢复这张图？"
+                            archive -> "恢复并归档这张图片？"
+                            else -> "恢复这张图片？"
                         },
                         text = when {
-                            originals -> "换回压缩前的原图。"
-                            archive -> "放回原来的位置并归档，之后不会被清理。"
-                            else -> "放回原来的位置。"
+                            originals -> "替换为压缩前的原图。"
+                            archive -> "恢复到原位置并归档，不会再被清理。"
+                            else -> "恢复到原位置。"
                         },
                         confirmLabel = when {
                             originals -> "还原"
@@ -428,8 +428,8 @@ fun CleanupRecycleBinScreen(
                 pendingPurge?.let { target ->
                     ConfirmDialog(
                         icon = Icons.Outlined.DeleteForever,
-                        title = if (originals) "删除这张原图？" else "永久删除这张图？",
-                        text = if (originals) "压缩后的图片保留，原图无法再还原。" else "删除后无法恢复。",
+                        title = if (originals) "删除这张原图？" else "永久删除这张图片？",
+                        text = if (originals) "保留压缩后的图片，删除后无法还原原图。" else "删除后无法恢复。",
                         confirmLabel = if (originals) "删除原图" else "永久删除",
                         destructive = true,
                         onDismiss = { pendingPurge = null },
@@ -535,7 +535,7 @@ private fun ReasonChips(reasons: List<ReasonFilter>, selected: String?, total: I
 @Composable
 private fun TrashDetails(unit: TrashUnit) {
     SegmentedCard(SegmentPosition.Single, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-        TrashInfoRow("删除原因", unit.reason.ifBlank { "没有记录" })
+        TrashInfoRow("删除原因", unit.reason.ifBlank { "无记录" })
         TrashInfoRow("移入时间", formatQuarantineDate(unit.quarantinedAt))
         TrashInfoRow("自动删除", autoDeleteText(unit.expiresAt))
     }

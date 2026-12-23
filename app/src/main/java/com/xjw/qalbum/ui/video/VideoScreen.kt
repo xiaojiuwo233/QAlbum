@@ -155,7 +155,7 @@ fun VideoScreen(
                         actions = {
                             SourceSortMenuButton(sort = sort, onSort = viewModel::setSort)
                             IconButton(onClick = viewModel::refresh, enabled = !scanning, shapes = IconButtonDefaults.shapes()) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = "重新查找")
+                                Icon(Icons.Outlined.Refresh, contentDescription = "重新扫描")
                             }
                             IconButton(onClick = selectAll, enabled = shownCount > 0, shapes = IconButtonDefaults.shapes()) {
                                 Icon(Icons.Outlined.SelectAll, contentDescription = "全选")
@@ -226,9 +226,9 @@ fun VideoScreen(
                         item(key = "empty", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                             Box(Modifier.fillMaxWidth().height(400.dp)) {
                                 if (noAccess) {
-                                    EmptyState(icon = Icons.Outlined.FolderOff, title = "需要文件访问", message = "在「设置 → 文件访问」里授权")
+                                    EmptyState(icon = Icons.Outlined.FolderOff, title = "需要文件访问", message = "请前往「设置 → 文件访问」授权")
                                 } else {
-                                    EmptyState(icon = Icons.Outlined.VideoLibrary, title = "没有找到视频")
+                                    EmptyState(icon = Icons.Outlined.VideoLibrary, title = "未找到视频")
                                 }
                             }
                         }
@@ -301,7 +301,7 @@ private fun VideoMenu(includeFiles: Boolean, onIncludeFiles: (Boolean) -> Unit) 
                 text = {
                     Column {
                         Text("包含收到的文件")
-                        Text("QQfile_recv 里的视频", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("QQfile_recv 中的视频", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 trailingIcon = { Switch(checked = includeFiles, onCheckedChange = null) },

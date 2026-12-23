@@ -12,15 +12,15 @@ class SettingsSummaryTest {
 
     @Test
     fun `状态卡片按所选方式说下一步`() {
-        assertEquals("检测中…", accessHeadline(null))
-        assertEquals("检测中…", accessHeadline(AccessState(AccessMode.ROOT, checking = true)))
-        assertEquals("没有安装 Shizuku", accessHeadline(shizuku(ShizukuState.NotInstalled)))
-        assertEquals("Shizuku 没有运行", accessHeadline(shizuku(ShizukuState.NotRunning)))
-        assertEquals("还没有授权", accessHeadline(shizuku(ShizukuState.PermissionDenied)))
-        assertEquals("连不上 Shizuku", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = false)))
-        assertEquals("没有 Root 权限", accessHeadline(AccessState(AccessMode.ROOT, granted = false)))
-        assertEquals("找不到图片目录", accessHeadline(AccessState(AccessMode.ROOT, granted = true, folderFound = false)))
-        assertEquals("没有目录读取权限", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = true, folderFound = true, folderReadable = false)))
+        assertEquals("正在检测…", accessHeadline(null))
+        assertEquals("正在检测…", accessHeadline(AccessState(AccessMode.ROOT, checking = true)))
+        assertEquals("未安装 Shizuku", accessHeadline(shizuku(ShizukuState.NotInstalled)))
+        assertEquals("Shizuku 未运行", accessHeadline(shizuku(ShizukuState.NotRunning)))
+        assertEquals("未授权", accessHeadline(shizuku(ShizukuState.PermissionDenied)))
+        assertEquals("无法连接 Shizuku", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = false)))
+        assertEquals("未获得 Root 权限", accessHeadline(AccessState(AccessMode.ROOT, granted = false)))
+        assertEquals("未找到图片目录", accessHeadline(AccessState(AccessMode.ROOT, granted = true, folderFound = false)))
+        assertEquals("无权读取目录", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = true, folderFound = true, folderReadable = false)))
         assertEquals("可以使用", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = true, folderFound = true, folderReadable = true)))
     }
 
@@ -59,7 +59,7 @@ class SettingsSummaryTest {
 
     @Test
     fun `清理的副标题`() {
-        assertEquals("回收站保留 30 天 · 不定时清理", cleanupSummary(30, 0))
+        assertEquals("回收站保留 30 天 · 未开启定时清理", cleanupSummary(30, 0))
         assertEquals("回收站保留 7 天 · 每周清理 2 项", cleanupSummary(7, 2))
     }
 

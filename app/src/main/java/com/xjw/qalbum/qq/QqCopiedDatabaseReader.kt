@@ -62,7 +62,7 @@ internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqA
             db.rawQuery("SELECT count(*) FROM sqlite_master", emptyArray<String>()).use { check(it.moveToFirst()) }
         } catch (t: Throwable) {
             db.close()
-            error("QQ 数据库副本无法解密，当前版本可能尚不兼容")
+            error("QQ 数据库无法解密，可能不支持当前 QQ 版本")
         }
         opened[name] = db
         Timber.i("QQ snapshot opened: database=%s hmac=%s kdf=%s wal=%s", name,

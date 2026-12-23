@@ -203,12 +203,12 @@ class CleanupRunner(
     }
 
     private fun resultText(action: RuleAction, done: Int, processed: Int, saved: Long, stopped: Boolean): String {
-        val prefix = if (stopped) "已停止。" else ""
+        val prefix = if (stopped) "已停止，" else ""
         return when (action) {
             RuleAction.TRASH ->
                 prefix + "已移入回收站 $done 张" + if (done < processed) "；${processed - done} 张因归档或文件变化未处理" else ""
             RuleAction.COMPRESS ->
-                prefix + "已压缩 $done 张，省下 ${formatBytes(saved)}" + if (done < processed) "；${processed - done} 张不划算或未能处理" else ""
+                prefix + "已压缩 $done 张，节省 ${formatBytes(saved)}" + if (done < processed) "；${processed - done} 张无需压缩或处理失败" else ""
         }
     }
 

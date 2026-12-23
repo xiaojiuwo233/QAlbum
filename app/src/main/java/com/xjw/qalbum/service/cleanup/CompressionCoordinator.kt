@@ -102,7 +102,7 @@ class CompressionCoordinator(
         if (ids.isEmpty() || demo?.blocks() == true) return
         appScope.launch {
             if (_session.value != null) {
-                _messages.tryEmit("先处理完上一组压缩")
+                _messages.tryEmit("请先完成当前的压缩对比")
                 return@launch
             }
             val images = load(ids)
@@ -110,8 +110,8 @@ class CompressionCoordinator(
             val eligible = images.filter { compressor.unsupportedReason(it) == null }
             if (eligible.isEmpty()) {
                 _messages.tryEmit(
-                    unavailable.singleOrNull()?.let { "不能压缩：${it.reason}" }
-                        ?: "选中的图都不能压缩（只支持没压缩过的 JPEG、PNG 原图）",
+                    unavailable.singleOrNull()?.let { "无法压缩：${it.reason}" }
+                        ?: "所选图片均无法压缩，仅支持未压缩过的 JPEG、PNG 原图",
                 )
                 return@launch
             }
@@ -280,11 +280,11 @@ class CompressionCoordinator(
 
     private fun applyText(outcome: OriginalCompressor.Outcome, chosen: Int, remaining: Int): String {
         val parts = ArrayList<String>()
-        if (outcome.compressed > 0) parts += "已压缩 ${outcome.compressed} 张，省下 ${formatBytes(outcome.savedBytes)}"
+        if (outcome.compressed > 0) parts += "已压缩 ${outcome.compressed} 张，节省 ${formatBytes(outcome.savedBytes)}"
         val missed = chosen - outcome.compressed
-        if (missed > 0) parts += "$missed 张未替换（文件已变化或无法访问）"
+        if (missed > 0) parts += "$missed 张因文件变化或无法访问未替换"
         if (remaining > 0) parts += "其余 $remaining 张在后台压缩"
-        return parts.joinToString("；").ifEmpty { "没有替换任何图片" }
+        return parts.joinToString("；").ifEmpty { "未替换任何图片" }
     }
 
     companion object {

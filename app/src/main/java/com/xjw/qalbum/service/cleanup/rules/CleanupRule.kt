@@ -35,7 +35,7 @@ sealed class CleanupRule(val id: String) {
 
     /** 确认框里说明会处理哪些文件 */
     open val trashNote: String
-        get() = if (scope == RuleScope.PICTURE) "原图、预览图、缩略图一起移入回收站。" else "只处理选中的文件。"
+        get() = if (scope == RuleScope.PICTURE) "原图、预览图、缩略图一起移入回收站。" else "仅处理所选文件。"
 
     /** [option] 是 [options] 里的 value；[now] 是打开页面的时间，翻页期间不变 */
     abstract fun where(option: Int, now: Long): SqlPart
@@ -48,10 +48,10 @@ sealed class CleanupRule(val id: String) {
     /** QQ 缩略图：只删缩略图 */
     data object Thumbnails : CleanupRule("thumbs") {
         override val title = "QQ 缩略图"
-        override val description = "聊天里先显示的小图，刷过的群图都有一份。删后 QQ 改用本机的预览图或原图，" +
-            "都没有时重新下载，过期的就看不到了。"
+        override val description = "聊天中优先显示的小图。删除后 QQ 改用本机的预览图或原图，" +
+            "均不存在时重新下载，已过期的无法再查看。"
         override val scope = RuleScope.FILE
-        override val trashNote = "只删缩略图，预览图和原图保留。"
+        override val trashNote = "仅删除缩略图，保留预览图和原图。"
         override val options = days(7, 30, 90, 180) + RuleOption(0, "全部", "全部")
         override val defaultOption = 30
         override fun where(option: Int, now: Long) = olderThan(
@@ -62,11 +62,11 @@ sealed class CleanupRule(val id: String) {
     /** 原图瘦身：有预览图的只删原图 */
     data object SlimOriginals : CleanupRule("slim") {
         override val title = "原图瘦身"
-        override val description = "只删 1 MB 以上的原图，保留预览图，图片照样能看，只是没那么清晰。" +
-            "QQ 看大图时可能重新下载原图。舍不得删可以改为压缩。"
+        override val description = "删除 1 MB 以上的原图，保留预览图，查看时清晰度会降低。" +
+            "QQ 查看大图时可能重新下载原图。"
         override val scope = RuleScope.FILE
         override val compressible = true
-        override val trashNote = "只删原图，预览图和缩略图保留。"
+        override val trashNote = "仅删除原图，保留预览图和缩略图。"
         override val options = days(30, 90, 180, 365)
         override val defaultOption = 90
         override fun where(option: Int, now: Long) = olderThan(
@@ -82,12 +82,12 @@ sealed class CleanupRule(val id: String) {
     /** 原图压缩：较大的 JPEG 与 PNG 原图重新压缩，原地替换 */
     data object CompressOriginals : CleanupRule("compress") {
         override val title = "原图压缩"
-        override val description = "重新压缩 JPEG、PNG 原图，一般省一半以上，仍比预览图清晰，QQ 照常显示。" +
-            "先看对比再替换；PNG 会转成 JPEG，透明的跳过。原图可在回收站暂留，期间能还原。"
+        override val description = "重新压缩 JPEG、PNG 原图，通常可节省一半以上空间，QQ 正常显示。" +
+            "PNG 将转为 JPEG，透明图片除外。原图可暂存于回收站，到期前可还原。"
         override val scope = RuleScope.FILE
         override val action = RuleAction.COMPRESS
         override val compressible = true
-        override val trashNote = "删除原图（不是压缩），预览图和缩略图保留。"
+        override val trashNote = "将直接删除原图，不进行压缩，保留预览图和缩略图。"
         override val options = listOf(
             RuleOption(300, "300 KB 以上", "300 KB 以上"),
             RuleOption(500, "500 KB 以上", "500 KB 以上"),
@@ -106,8 +106,8 @@ sealed class CleanupRule(val id: String) {
     /** 动图和表情包，可以只看其中一种 */
     data object Stickers : CleanupRule("stickers") {
         override val title = "动图和表情包"
-        override val description = "动图，以及边长 512 以内、近似正方形、小于 200 KB 的小图（多是表情包）。" +
-            "只看尺寸，可能混进头像等小图，删前看一眼。"
+        override val description = "动图，以及边长 512 以内、接近正方形、小于 200 KB 的小图。" +
+            "小图按尺寸判断，可能包含头像等图片，删除前请检查。"
         override val scope = RuleScope.PICTURE
         override val options = listOf(
             RuleOption(ALL, "全部", ""),
@@ -132,13 +132,13 @@ sealed class CleanupRule(val id: String) {
     /** 旧图片：N 年前的整张图 */
     data object OldPictures : CleanupRule("old") {
         override val title = "旧图片"
-        override val description = "原图、预览图、缩略图一起删，私聊照片也算在内，想留的先归档。"
+        override val description = "删除原图、预览图和缩略图，包含私聊图片。需要保留的请先归档。"
         override val scope = RuleScope.PICTURE
         override val compressible = true
         override val options = listOf(
-            RuleOption(1, "1 年前", "一年前"),
-            RuleOption(2, "2 年前", "两年前"),
-            RuleOption(3, "3 年前", "三年前"),
+            RuleOption(1, "1 年前", "1 年前"),
+            RuleOption(2, "2 年前", "2 年前"),
+            RuleOption(3, "3 年前", "3 年前"),
         )
         override val defaultOption = 2
         override fun where(option: Int, now: Long): SqlPart {
@@ -153,8 +153,8 @@ sealed class CleanupRule(val id: String) {
     /** 群聊旧图：每条消息都在群聊里且早于 N 个月的整张图；私聊或转发里也有的、最近又发过的都不算 */
     data object GroupOld : CleanupRule("group_old") {
         override val title = "群聊旧图"
-        override val description = "只在群里出现过、最近一次被发也在这之前的图，原图、预览图、缩略图一起删。" +
-            "私聊或转发里也有的不算。"
+        override val description = "仅在群聊中出现、且最近一次发送早于所选时间的图片，删除原图、预览图和缩略图。" +
+            "不含私聊或转发中出现过的图片。"
         override val scope = RuleScope.PICTURE
         override val compressible = true
         override val options = listOf(1, 3, 6, 12).map { RuleOption(it, monthsLabel(it), monthsLabel(it)) }
@@ -176,12 +176,12 @@ sealed class CleanupRule(val id: String) {
      */
     data object DeletedChats : CleanupRule("deleted_chats") {
         override val title = "聊天记录已删除"
-        override val description = "聊天记录删了、缓存还在的图，原图、预览图、缩略图一起删。" +
-            "以最近一次完整读取为准，频道等没读取的聊天里的图也会算进来。"
+        override val description = "聊天记录已删除、缓存仍在的图片，删除原图、预览图和缩略图。" +
+            "以最近一次完整读取为准，频道等未读取的聊天图片也会列入。"
         override val scope = RuleScope.PICTURE
         override val options = listOf(
             RuleOption(0, "全部", "全部"),
-            RuleOption(1, "读取后才删的", "读取后才删的"),
+            RuleOption(1, "读取后删除", "读取后删除"),
         )
         override val defaultOption = 0
         override fun where(option: Int, now: Long): SqlPart {
@@ -197,9 +197,9 @@ sealed class CleanupRule(val id: String) {
     /** 发送图片缓存：自己发图时 QQ 另存的预览，之后不会再读（见 QqSentPreviewLinker） */
     data object SentPreviews : CleanupRule("sent_previews") {
         override val title = "发送图片缓存"
-        override val description = "自己发图时 QQ 另存的一份预览，之后不会再用，删了不影响聊天里的图片。"
+        override val description = "发送图片时 QQ 另存的预览，之后不再使用，删除不影响聊天中的图片。"
         override val scope = RuleScope.FILE
-        override val trashNote = "只删这份缓存，原图和缩略图保留。"
+        override val trashNote = "仅删除该缓存，保留原图和缩略图。"
         override fun where(option: Int, now: Long) = SqlPart(
             "i.source_type = 'chatimg' AND i.status = 'active' AND i.is_protected = 0 AND ${sentPreview("i")}",
         )
@@ -208,7 +208,7 @@ sealed class CleanupRule(val id: String) {
     /** 按时间清理选中的一段：[from, until) */
     data class TimeRange(val from: Long, val until: Long, val label: String) : CleanupRule("range:$from:$until:$label") {
         override val title get() = label
-        override val description = "这段时间的整张图（原图、预览图、缩略图），想留的先归档。"
+        override val description = "删除该时间段内图片的原图、预览图和缩略图。需要保留的请先归档。"
         override val scope = RuleScope.PICTURE
         override val compressible = true
         override fun where(option: Int, now: Long) = SqlPart("$PICTURE AND i.mtime >= ? AND i.mtime < ?", listOf(from, until))
@@ -265,7 +265,7 @@ sealed class CleanupRule(val id: String) {
             val parts = it.split(':')
             val from = parts.getOrNull(1)?.toLongOrNull() ?: return null
             val until = parts.getOrNull(2)?.toLongOrNull() ?: return null
-            TimeRange(from, until, parts.drop(3).joinToString(":").ifBlank { "这段时间" })
+            TimeRange(from, until, parts.drop(3).joinToString(":").ifBlank { "所选时间" })
         }
 
         private fun days(vararg values: Int) = values.map { RuleOption(it, "$it 天前", "$it 天前") }

@@ -65,7 +65,7 @@ fun TimeCleanupScreen(
         when {
             list == null -> LoadingState(Modifier.padding(top = padding.calculateTopPadding()))
             list.isEmpty() -> Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-                EmptyState(icon = Icons.Outlined.CheckCircle, title = "没有可清理的图片", message = "扫描到的图片会按月份显示在这里")
+                EmptyState(icon = Icons.Outlined.CheckCircle, title = "没有可清理的图片", message = "扫描后按月份显示")
             }
             else -> {
                 val years = list.groupBy { it.year }.toList()

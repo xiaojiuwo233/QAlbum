@@ -137,9 +137,9 @@ class QqCacheViewModel(
                 CleanupOpState.purgeProgress.value = null
             }
             CleanupOpState.message.value = when {
-                report == null -> "文件访问未授权，先在「设置 → 文件访问」里授权"
+                report == null -> "文件访问未授权，请前往「设置 → 文件访问」"
                 report.failed > 0 || report.refused > 0 ->
-                    "已清理 ${formatBytes(report.bytes)}，${report.failed + report.refused} 项没删掉（QQ 正在用或没有权限）"
+                    "已清理 ${formatBytes(report.bytes)}，${report.failed + report.refused} 项因正在使用或无权限未删除"
                 else -> "已清理 ${formatBytes(report.bytes)}"
             }
             withContext(Dispatchers.Main) { refresh() }

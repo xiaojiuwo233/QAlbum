@@ -213,7 +213,7 @@ class RecycleBinViewModel(
             val failed = records.size - report.groups.size - report.occupied.size
             CleanupOpState.message.value = listOfNotNull(
                 restoredText(report.groups.size, thenArchive),
-                if (failed > 0) "$failed 张没能恢复，可稍后重试" else null,
+                if (failed > 0) "$failed 张恢复失败，请稍后重试" else null,
             ).joinToString("；").ifEmpty { null }
             if (report.occupied.isNotEmpty()) _conflict.value = RestoreConflict(report.occupied, thenArchive)
             onMain(onDone)
@@ -233,7 +233,7 @@ class RecycleBinViewModel(
             val failed = conflict.quarantineIds.size - report.groups.size
             CleanupOpState.message.value = listOfNotNull(
                 restoredText(report.groups.size, conflict.thenArchive),
-                if (failed > 0) "$failed 张没能恢复，可稍后重试" else null,
+                if (failed > 0) "$failed 张恢复失败，请稍后重试" else null,
             ).joinToString("；").ifEmpty { null }
         }
     }
@@ -252,7 +252,7 @@ class RecycleBinViewModel(
         count == 0 -> null
         !thenArchive -> "已恢复 $count 张"
         settings.archiveVisible.first() -> "已恢复并归档 $count 张"
-        else -> "已恢复并归档 $count 张，可在「归档」里查看"
+        else -> "已恢复并归档 $count 张，可在「归档」中查看"
     }
 
     fun purge(imageIds: Collection<Long>, onDone: () -> Unit = {}): Boolean {
@@ -273,7 +273,7 @@ class RecycleBinViewModel(
             }
             analytics?.trashPurged("selected", records.size, purged, records.sumOf { it.size }, elapsedMs(started))
             CleanupOpState.message.value =
-                if (purged == records.size) "已永久删除 $purged 张" else "已永久删除 $purged 张，${records.size - purged} 张没删掉，可稍后重试"
+                if (purged == records.size) "已永久删除 $purged 张" else "已永久删除 $purged 张，${records.size - purged} 张删除失败，请稍后重试"
             onMain(onDone)
         }
     }
@@ -321,7 +321,7 @@ class RecycleBinViewModel(
             }
             analytics?.originalsRestored("recycle_bin", ids.size, restored)
             CleanupOpState.message.value =
-                if (restored == ids.size) "已还原 $restored 张原图" else "已还原 $restored 张，${ids.size - restored} 张没能还原：文件已变化或无法访问"
+                if (restored == ids.size) "已还原 $restored 张原图" else "已还原 $restored 张，${ids.size - restored} 张还原失败：文件已变化或无法访问"
             onMain(onDone)
         }
     }

@@ -136,7 +136,7 @@ internal fun QualitySelector(selected: Int, onSelect: (Int) -> Unit, modifier: M
             onSelect = onSelect,
         )
         Text(
-            "越低越省空间，也越模糊",
+            "质量越低，占用越小，画面越模糊",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -146,7 +146,7 @@ internal fun QualitySelector(selected: Int, onSelect: (Int) -> Unit, modifier: M
 private fun subtitle(session: Session): String = when (session) {
     is Session.Preparing -> "正在压缩 ${session.done} / ${session.total} 张 · 质量 ${session.quality}%"
     is Session.Review -> when {
-        session.sampled -> "先压了 ${session.entries.count { it.prepared != null }} 张样张 · 共 ${formatCountExact(session.eligible)} 张"
+        session.sampled -> "已压缩 ${session.entries.count { it.prepared != null }} 张样张 · 共 ${formatCountExact(session.eligible)} 张"
         else -> "${session.entries.count { it.prepared != null }} 张 · 质量 ${session.quality}%"
     }
 }
@@ -166,7 +166,7 @@ private fun PreparingContent(session: Session.Preparing) {
         Text("正在压缩 ${session.done} / ${session.total} 张", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))
         Text(
-            "原图不动，看过效果再决定",
+            "确认前不会改动原图",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -191,7 +191,7 @@ private fun ReviewContent(review: Session.Review, onToggle: (Long) -> Unit, onOp
                 Text(savingText(prepared), style = MaterialTheme.typography.titleMedium)
                 Text(sizeLine(prepared), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    "拖动把手对比，双指或双击放大",
+                    "拖动滑块对比，双指或双击可放大",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -223,27 +223,27 @@ private fun Summary(review: Session.Review) {
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                if (chosen.isEmpty()) "没有勾选要替换的图片"
-                else "勾选的 ${chosen.size} 张：${formatBytes(before)} → ${formatBytes(after)}，省 ${formatBytes(before - after)}（-${percent(before - after, before)}%）",
+                if (chosen.isEmpty()) "未选择要替换的图片"
+                else "已选 ${chosen.size} 张：${formatBytes(before)} → ${formatBytes(after)}，节省 ${percent(before - after, before)}%",
                 style = MaterialTheme.typography.titleSmall,
             )
             if (review.sampled) {
                 val ready = review.entries.mapNotNull { it.prepared }
                 val ratio = ready.sumOf { it.savedBytes }.toDouble() / ready.sumOf { it.image.size }.coerceAtLeast(1)
                 Text(
-                    "按样张推算，全部 ${formatCountExact(review.eligible)} 张约省 ${formatBytes((review.eligibleBytes * ratio).toLong())}；" +
+                    "按样张估算，全部 ${formatCountExact(review.eligible)} 张可节省约 ${formatBytes((review.eligibleBytes * ratio).toLong())}；" +
                         "应用后其余 ${formatCountExact(review.remaining.size)} 张在后台压缩。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             if (review.skipped > 0) {
                 Text(
-                    "另有 ${formatCountExact(review.skipped)} 张不能压缩（动图、已压缩过等），跳过。",
+                    "另有 ${formatCountExact(review.skipped)} 张无法压缩，将跳过。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             Text(
-                "点开可对比前后；取消勾选的保持原样。",
+                "点按图片可对比效果，未勾选的保持原样。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
             )
@@ -280,7 +280,7 @@ private fun EntryRow(entry: Entry, onToggle: () -> Unit, onOpen: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.ErrorOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(4.dp))
-                        Text("不能压缩：$reason", style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                        Text("无法压缩：$reason", style = MaterialTheme.typography.titleSmall, maxLines = 2)
                     }
                 }
                 Text(
@@ -341,7 +341,7 @@ private fun FullCompare(entry: Entry, prepared: Prepared, onToggle: () -> Unit, 
                     onCheckedChange = { onToggle() },
                     colors = CheckboxDefaults.colors(uncheckedColor = Color.White),
                 )
-                Text(if (entry.checked) "应用这张" else "这张保持原样", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Text(if (entry.checked) "应用这张" else "不应用这张", color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -375,7 +375,7 @@ private fun ReviewActions(session: Session, onUndo: () -> Unit, onApply: () -> U
 private fun percent(part: Long, whole: Long): Int = if (whole <= 0) 0 else (part * 100.0 / whole).roundToInt()
 
 private fun savingText(prepared: Prepared): String =
-    "-${percent(prepared.savedBytes, prepared.image.size)}% · 省 ${formatBytes(prepared.savedBytes)}"
+    "-${percent(prepared.savedBytes, prepared.image.size)}% · 节省 ${formatBytes(prepared.savedBytes)}"
 
 private fun sizeLine(prepared: Prepared): String {
     val image = prepared.image

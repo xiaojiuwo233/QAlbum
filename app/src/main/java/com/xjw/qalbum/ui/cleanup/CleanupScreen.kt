@@ -358,7 +358,7 @@ private fun CleanupMainScreen(
                             position = position,
                             icon = Icons.Outlined.CalendarMonth,
                             title = "按时间清理",
-                            subtitle = "按月查看占用，整段清理",
+                            subtitle = "按月份查看占用并清理",
                             onClick = onOpenTime,
                         )
                     }
@@ -386,7 +386,7 @@ private fun CleanupMainScreen(
                             position = position,
                             icon = Icons.Outlined.FolderDelete,
                             title = "QQ 缓存",
-                            subtitle = "QQ「清理缓存」会清空的目录",
+                            subtitle = "QQ「清理缓存」涉及的目录",
                             onClick = onOpenQqCache,
                         )
                     }
@@ -403,7 +403,7 @@ internal fun ruleSubtitle(card: RuleCard, quality: Int): String {
     val detail = when {
         stats.count == 0 -> "没有可处理的图片"
         card.rule.action == RuleAction.COMPRESS ->
-            "${formatCountExact(stats.count)} 张 · ${formatBytes(stats.bytes)}，约省 ${formatBytes((stats.bytes * compressSaving(quality)).toLong())}"
+            "${formatCountExact(stats.count)} 张 · ${formatBytes(stats.bytes)}，可节省约 ${formatBytes((stats.bytes * compressSaving(quality)).toLong())}"
         else -> "${formatCountExact(stats.count)} 张 · ${formatBytes(stats.bytes)}"
     }
     return listOf(option, detail).filter { it.isNotBlank() }.joinToString(" · ")
@@ -432,7 +432,7 @@ internal fun ruleIcon(rule: CleanupRule): ImageVector = when (rule) {
 
 /** 按聊天的规则不能用的原因，可用时为 null */
 internal fun chatRuleBlocker(rule: CleanupRule, sources: SourcesState): String? = when {
-    !sources.read -> "先读取一次聊天来源"
+    !sources.read -> "需要先读取聊天来源"
     rule == CleanupRule.DeletedChats && sources.completeReadAt <= 0 -> "需要完整读取一次聊天来源"
     else -> null
 }
@@ -498,7 +498,7 @@ private fun StorageCard(storage: StorageOverview?, archived: Int) {
                 }
             }
             Text(
-                if (archived > 0) "已归档 ${formatCountExact(archived)} 张，清理不会动它们" else "要留的图先归档，清理不会动它们",
+                if (archived > 0) "已归档 ${formatCountExact(archived)} 张，不会被清理" else "需要保留的图片请先归档",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
