@@ -3,17 +3,32 @@ package com.xjw.qalbum.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -22,19 +37,28 @@ import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.CHATPIC
 import com.xjw.qalbum.imageRow
+import com.xjw.qalbum.ui.anim.LEAVE_GUARD_MS
+import com.xjw.qalbum.ui.anim.OPEN_GUARD_MS
+import com.xjw.qalbum.ui.anim.sharedContainer
+import com.xjw.qalbum.ui.anim.transitionTouches
+import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
 import com.xjw.qalbum.ui.components.PhotoGrid
@@ -50,7 +74,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 界面行为：看图手势、换窗口时停在当前图、网格删图后不越界、捏合改列数、进度对话框 */
+/** 界面行为：看图手势、换窗口时停在当前图、网格删图后不越界、捏合改列数、转场时的触摸、进度对话框 */
 @RunWith(AndroidJUnit4::class)
 class UiTest {
     @get:Rule val rule = createComposeRule()
@@ -214,6 +238,83 @@ class UiTest {
     }
 
     private fun photo(id: Long) = GalleryTimelineItem.Photo(imageRow("$CHATPIC/chatimg/${id % 1000}/Cache_$id", "chatimg").copy(id = id))
+
+    // ---- 页面转场 ----
+
+    /** 动画收尾很长，不等它结束：返回后离开的页面一淡出就能点到下面的页面；刚打开的页面不接连点的第二下 */
+    @Test
+    fun tapsDuringAPageTransitionGoToThePageOnScreen() {
+        val page = mutableStateOf("a")
+        val taps = mutableListOf<String>()
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            val saved = rememberSaveableStateHolder()
+            val transition = updateTransition(page.value, label = "pages")
+            transition.AnimatedContent(
+                // 与 NavHost 相同，返回时离开的页面盖在上面
+                transitionSpec = { ContentTransform(fadeIn(tween(900)), fadeOut(tween(900)), targetContentZIndex = targetState[0].code.toFloat()) },
+            ) { shown ->
+                saved.SaveableStateProvider(shown) {
+                    Box(Modifier.transitionTouches(transition, shown, popped = shown > page.value).fillMaxSize().clickable { taps += shown })
+                }
+            }
+        }
+
+        /** 切到 [target]，过 [ms] 毫秒点一下，返回点到的页面 */
+        fun tapAfter(target: String, ms: Long): List<String> {
+            rule.mainClock.advanceTimeBy(2_000)
+            taps.clear()
+            page.value = target
+            rule.mainClock.advanceTimeBy(ms)
+            rule.onRoot().performTouchInput { click() }
+            rule.mainClock.advanceTimeBy(100)
+            return taps.toList()
+        }
+        assertEquals(emptyList<String>(), tapAfter("b", LEAVE_GUARD_MS + 50L))
+        assertEquals(listOf("c"), tapAfter("c", OPEN_GUARD_MS + 50L))
+        assertEquals(emptyList<String>(), tapAfter("b", LEAVE_GUARD_MS / 2L))
+        assertEquals(listOf("a"), tapAfter("a", LEAVE_GUARD_MS + 50L))
+    }
+
+    /** 返回的动画还没结束就滑动，顶栏随之收起：入口紧跟着上一行走，不慢半拍 */
+    @Test
+    fun entryStaysInTheListWhenScrolledWhileReturning() {
+        val page = mutableStateOf("detail")
+        val topBar = mutableStateOf(120.dp)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            SharedTransitionLayout {
+                updateTransition(page.value, label = "pages").AnimatedContent(
+                    transitionSpec = { ContentTransform(fadeIn(tween(900)), fadeOut(tween(900))) },
+                ) { shown ->
+                    if (shown == "detail") {
+                        Box(Modifier.sharedContainer("entry", this@SharedTransitionLayout, this).fillMaxSize())
+                    } else {
+                        val scroll = rememberScrollState()
+                        val rowScope = this@SharedTransitionLayout.untilScrolled(scroll, this)
+                        Column(Modifier.fillMaxSize().padding(top = topBar.value).testTag("list").verticalScroll(scroll)) {
+                            Box(Modifier.testTag("above").fillMaxWidth().height(80.dp))
+                            Box(Modifier.sharedContainer("entry", rowScope, this@AnimatedContent).testTag("entry").fillMaxWidth().height(80.dp))
+                            Box(Modifier.height(4000.dp))
+                        }
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(100)
+        page.value = "list"
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithTag("list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -200f))
+        }
+        repeat(3) {
+            topBar.value -= 30.dp
+            rule.mainClock.advanceTimeBy(32)
+            val above = rule.onNodeWithTag("above").getUnclippedBoundsInRoot()
+            assertEquals(above.bottom.value, rule.onNodeWithTag("entry").getUnclippedBoundsInRoot().top.value, 0.5f)
+        }
+    }
 
     // ---- 进度对话框 ----
 

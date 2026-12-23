@@ -75,6 +75,7 @@ import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator
 import com.xjw.qalbum.ui.anim.aboveSharedImages
 import com.xjw.qalbum.ui.anim.sharedContainer
+import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
 import com.xjw.qalbum.ui.common.deleteResultText
 import com.xjw.qalbum.ui.components.BackButton
@@ -157,7 +158,7 @@ fun GalleryScreen(
                             IconButton(
                                 onClick = onOpenArchive,
                                 shapes = IconButtonDefaults.shapes(),
-                                modifier = Modifier.sharedContainer("archive-bar", sharedScope, animatedScope),
+                                modifier = Modifier.sharedContainer("archive-bar", sharedScope.untilScrolled(gridState, animatedScope), animatedScope),
                             ) { Icon(Icons.Outlined.Archive, contentDescription = "归档") }
                             if (chatAvailable) {
                                 IconButton(onClick = onOpenSources, shapes = IconButtonDefaults.shapes()) {

@@ -32,13 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
@@ -60,6 +60,7 @@ import com.xjw.qalbum.ui.anim.sharedAxisXEnter
 import com.xjw.qalbum.ui.anim.sharedAxisXExit
 import com.xjw.qalbum.ui.anim.sharedAxisXPopEnter
 import com.xjw.qalbum.ui.anim.sharedAxisXPopExit
+import com.xjw.qalbum.ui.anim.transitionTouches
 import com.xjw.qalbum.ui.cleanup.CleanupScreen
 import com.xjw.qalbum.ui.dashboard.DashboardScreen
 import com.xjw.qalbum.ui.detail.ImageDetailScreen
@@ -416,27 +417,18 @@ fun AppNavigation() {
     }
 }
 
-/**
- * 注册一个页面，转场期间不接收触摸：返回时旧页面仍铺满屏幕，会点到看不见的开关。
- * 是否在转场看 NavHost 那一层：预测性返回取消后，页面自己的状态会一直停在转场中
- */
+/** 注册一个页面。转场看 NavHost 那一层：预测性返回取消后，页面自己的状态会一直停在转场中 */
 private fun NavGraphBuilder.page(
     route: String,
     arguments: List<NamedNavArgument> = emptyList(),
     content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
 ) = composable(route, arguments) { entry ->
     val scope = this
-    val navTransition = transition.parentTransition ?: transition
-    val settled = navTransition.currentState == navTransition.targetState
-    Box(modifier = if (settled) Modifier else Modifier.blockTouches(), propagateMinConstraints = true) {
+    // 返回后离开的页面降到 CREATED，手势还没松开时不变
+    val lifecycle by entry.lifecycle.currentStateAsState()
+    val touches = Modifier.transitionTouches(transition.parentTransition ?: transition, entry, popped = lifecycle == Lifecycle.State.CREATED)
+    Box(modifier = touches, propagateMinConstraints = true) {
         scope.content(entry)
-    }
-}
-
-/** 拦下所有触摸 */
-private fun Modifier.blockTouches(): Modifier = pointerInput(Unit) {
-    awaitPointerEventScope {
-        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
     }
 }
 

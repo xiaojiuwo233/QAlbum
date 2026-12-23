@@ -3,6 +3,7 @@
 package com.xjw.qalbum.ui.anim
 
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -21,14 +22,17 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -111,6 +115,20 @@ fun Modifier.sharedContainer(
             boundsTransform = { _, _ -> boundsSpec },
         )
     }
+}
+
+/**
+ * 返回的转场还没结束就滑动 [list] 时变为 null，入口的 [sharedContainer] 随即撤下，变回列表里的一行；
+ * 留着的话，它会慢半拍去追列表，还盖在顶栏上面。转场结束后恢复
+ */
+@Composable
+fun SharedTransitionScope?.untilScrolled(list: ScrollableState, animatedScope: AnimatedVisibilityScope?): SharedTransitionScope? {
+    val page = animatedScope?.transition ?: return this
+    val nav = page.parentTransition ?: page
+    val returning = page.targetState == EnterExitState.Visible && nav.currentState != nav.targetState
+    var scrolled by remember(returning) { mutableStateOf(false) }
+    if (returning && list.isScrollInProgress) scrolled = true
+    return takeUnless { scrolled }
 }
 
 /**

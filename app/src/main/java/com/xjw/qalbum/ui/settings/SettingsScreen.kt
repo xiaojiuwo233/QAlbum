@@ -60,6 +60,7 @@ import com.xjw.qalbum.domain.model.ThemeSettings
 import com.xjw.qalbum.ui.anim.StaggeredEntrance
 import com.xjw.qalbum.ui.anim.pressScale
 import com.xjw.qalbum.ui.anim.sharedContainer
+import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.components.SegmentPosition
 import com.xjw.qalbum.ui.components.SegmentedGroup
@@ -128,11 +129,13 @@ fun SettingsScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { topBarPadding ->
+        val scroll = rememberScrollState()
+        val rowScope = sharedScope.untilScrolled(scroll, animatedScope)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = topBarPadding.calculateTopPadding())
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp)
                 .padding(top = 4.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp),
         ) {
@@ -142,7 +145,7 @@ fun SettingsScreen(
                     advanced = advanced,
                     access = access?.takeIf { it.mode == mode },
                     onClick = { onOpenCategory(SettingsCategory.ACCESS) },
-                    sharedScope = sharedScope,
+                    sharedScope = rowScope,
                     animatedScope = animatedScope,
                 )
             }
@@ -172,7 +175,7 @@ fun SettingsScreen(
                                     subtitle = subtitles[category],
                                     position = position,
                                     onClick = { onOpenCategory(category) },
-                                    sharedScope = sharedScope,
+                                    sharedScope = rowScope,
                                     animatedScope = animatedScope,
                                 )
                             }
