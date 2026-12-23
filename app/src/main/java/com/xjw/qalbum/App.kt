@@ -28,7 +28,6 @@ import com.xjw.qalbum.service.work.TaskForegroundService
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 import org.koin.android.ext.android.get
@@ -131,8 +130,11 @@ class App : Application() {
             settings.autoScan.distinctUntilChanged().collect { enabled -> IncrementalScanWorker.schedule(this@App, enabled) }
         }
         get<CoroutineScope>().launch {
-            settings.scheduledCleanupRules.map { it.isNotEmpty() }.distinctUntilChanged().collect { enabled ->
-                ScheduledCleanupWorker.schedule(this@App, enabled)
+            var before: Set<String>? = null
+            settings.scheduledCleanupRules.distinctUntilChanged().collect { rules ->
+                val added = before?.let { (rules - it).isNotEmpty() } == true
+                before = rules
+                ScheduledCleanupWorker.schedule(this@App, rules.isNotEmpty(), restart = added)
             }
         }
         // - 聊天来源：打开「每天自动读取」后每天充电时读一次新消息

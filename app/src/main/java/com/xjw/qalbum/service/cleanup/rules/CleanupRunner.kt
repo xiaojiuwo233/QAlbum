@@ -71,8 +71,7 @@ class CleanupRunner(
         enqueue(ruleId, "压缩原图", RuleAction.COMPRESS, ids.toList(), { totals, result, ms ->
             analytics?.compressed(from, ids.size, totals.done, totals.failed, totals.skipped, totals.saved, ms, quality, maxSide, null, result)
         }) { page, progress ->
-            // 一次一张，做完手上这张才停：中途停止时已经替换的都算进结果
-            val outcome = withContext(NonCancellable) { compressor.compress(page, quality, maxSide, progress) }
+            val outcome = compressor.compress(page, quality, maxSide, progress)
             Step(done = outcome.compressed, saved = outcome.savedBytes, skipped = outcome.skipped, failed = outcome.failed)
         }
     }
@@ -181,7 +180,8 @@ class CleanupRunner(
                     return@track done
                 }
                 val base = processed
-                val step = process(page) { n -> report(base + n) }
+                // 停止时做完手上这批（压缩是一张）：已经处理的都算进结果
+                val step = withContext(NonCancellable) { process(page) { n -> report(base + n) } }
                 done += step.done
                 saved += step.saved
                 totals.add(step)

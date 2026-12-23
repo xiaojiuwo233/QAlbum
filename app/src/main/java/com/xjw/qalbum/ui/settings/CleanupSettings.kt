@@ -85,7 +85,7 @@ fun CleanupSettingsScreen(
                         found == null -> "正在统计${name}现在有多少张…"
                         found.count == 0 -> "${name}现在没有图，开启后每周检查一次。"
                         else -> "${name}现在有 ${formatCountExact(found.count)} 张（${formatBytes(found.bytes)}），" +
-                            "开启后一天内会全部移入回收站，之后每周一次。"
+                            "开启一天后全部移入回收站，之后每周一次。"
                     }
                 },
                 confirmLabel = "开启",

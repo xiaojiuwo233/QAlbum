@@ -157,6 +157,25 @@ class PictureBatchDeleteTest {
     }
 
     @Test
+    fun deleteFactsSizeCountsOnlyWhatWillBeDeleted() = runBlocking {
+        val (families, ids) = seed(3)
+        // 第一张在两个会话里出现过，第二张已归档，第三张没有来源
+        db.addOrigins(qqOrigin("a1", md5(1), "group", "alice"), qqOrigin("a2", md5(1), "other", "bob"))
+        db.qqSourceDao().reconcileLinks()
+        db.imageDao().archive(listOf(ids[1]), hidden = false)
+        val own = families[0].raw.length()
+        // 高清缩略图还没入库，不算
+        val all = own + families[0].img.length() + families[0].thumb.length()
+        val manager = manager(testSettings.repository)
+        val facts = manager.deleteFacts(ids)
+        fun bytes(linked: Boolean, shared: Boolean) = facts.bytes(PictureDeleteOptions(linkedVersions = linked, includeShared = shared))
+        assertEquals(listOf(1, 1), listOf(facts.protectedCount, facts.shared))
+        assertEquals(listOf(own, all, 2 * own, 2 * all), listOf(bytes(false, false), bytes(true, false), bytes(false, true), bytes(true, true)))
+        // 归档页里删除：归档的也算
+        assertEquals(2 * all, manager.deleteFacts(ids, includeArchived = true).bytes(PictureDeleteOptions()))
+    }
+
+    @Test
     fun deleteFactsCountSharedPicturesFromTheProjectionOnceItIsCurrent() = runBlocking {
         val (_, ids) = seed(3)
         val shared = ids.first()

@@ -204,7 +204,7 @@ class RulePreviewViewModel(
     }
 
     /** 压缩选中的图（先对比，见 [CompressionCoordinator]） */
-    fun compress(ids: Collection<Long>) = compression.start(ids)
+    fun compress(ids: Collection<Long>) = compression.start(ids, rule.id)
 
     fun cancel() = runner.cancel()
 

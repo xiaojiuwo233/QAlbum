@@ -21,6 +21,7 @@ import com.xjw.qalbum.service.cleanup.CompressionCoordinator.Session
 import com.xjw.qalbum.service.cleanup.rules.CleanupRunner
 import com.xjw.qalbum.service.work.BackgroundTasks
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -57,6 +58,7 @@ class OriginalCompressorTest {
     private val backups = mutableListOf<File>()
     private var files = 0
     private var coordinator: CompressionCoordinator? = null
+    private lateinit var runner: CleanupRunner
 
     @Before
     fun setUp() = runBlocking {
@@ -461,6 +463,17 @@ class OriginalCompressorTest {
         assertEquals("动图不压缩", unavailable.reason)
     }
 
+    @Test
+    fun compressingWithoutReviewIsShownOnTheRulePageItCameFrom() = runBlocking {
+        val coordinator = coordinator()
+        settings.setCompressCompare(false)
+        val running = async { runner.running.filterNotNull().first() }
+        yield()
+        coordinator.start(listOf(original(1024, 768).second), ruleId = "compress")
+        assertEquals("compress", withTimeout(30_000) { running.await() }.ruleId)
+        assertNull(withTimeout(30_000) { runner.running.first { it == null } })
+    }
+
     private companion object {
         const val QUALITY = 80
         const val MAX_SIDE = 1024
@@ -478,7 +491,8 @@ class OriginalCompressorTest {
         val compressor = compressor(files)
         val tasks = BackgroundTasks(appContext)
         val quarantine = QuarantineManager(appContext, koin.get(), db, db.imageDao(), db.cleanupDao(), settings, koin.get(), ArchiveManager(db, settings, scope))
-        return CompressionCoordinator(db, compressor, CleanupRunner(quarantine, compressor, tasks, scope), settings, tasks, scope)
+        runner = CleanupRunner(quarantine, compressor, tasks, scope)
+        return CompressionCoordinator(db, compressor, runner, settings, tasks, scope)
             .also { coordinator = it }
     }
 

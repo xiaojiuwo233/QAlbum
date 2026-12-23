@@ -158,9 +158,10 @@ class QqSourceRepository(
         refresh(full, forceStopQq = true)
     }
 
-    /** 读取并等它结束（后台定时读取用）；已经在读时直接返回 */
+    /** 读取并等它结束（后台定时读取用），不等了（关掉定时读取、拔了充电器）就停下；已经在读时直接返回 */
     suspend fun refreshAndWait() {
-        refresh(automatic = true)?.join()
+        val read = refresh(automatic = true) ?: return
+        try { read.join() } finally { read.cancel() }
     }
 
     /**

@@ -14,17 +14,22 @@ data class PictureDeleteOptions(
 )
 
 /**
- * 删除确认弹窗用的事实（见 QuarantineManager.deleteFacts）。[bytes] 是所选文件自身大小，[versionBytes] 连同
- * 同一张图的其他版本；[shared] 只算未受保护的图片。[accessError] 不为 null 时文件访问未就绪。
+ * 删除确认弹窗用的事实（见 QuarantineManager.deleteFacts）。[shared] 只算未受保护的图片；[exclusiveSize] 是只在这里
+ * 出现的图、[size] 再加上共用的，都不含受保护的。[accessError] 不为 null 时文件访问未就绪。
  */
 data class PictureDeleteFacts(
-    val count: Int, val bytes: Long, val versionBytes: Long, val withVersions: Int,
-    val protectedCount: Int, val shared: Int, val accessError: String?,
+    val count: Int, val withVersions: Int, val protectedCount: Int, val shared: Int,
+    val exclusiveSize: Size, val size: Size, val accessError: String?,
 ) {
+    /** [own] 是所选文件自身大小，[linked] 连同同一张图的其他版本 */
+    data class Size(val own: Long, val linked: Long)
+
     /** 按当前选项会真正处理的张数 */
     fun removable(options: PictureDeleteOptions): Int = count - protectedCount - if (options.includeShared) 0 else shared
 
-    fun bytes(options: PictureDeleteOptions): Long = if (options.linkedVersions) versionBytes else bytes
+    /** 按当前选项会真正处理的大小 */
+    fun bytes(options: PictureDeleteOptions): Long =
+        (if (options.includeShared) size else exclusiveSize).let { if (options.linkedVersions) it.linked else it.own }
 }
 
 /** 批量删除各步骤累计用时（毫秒，并行的步骤按墙钟算），结束时写进日志，从用户日志里就能看出慢在哪一步 */

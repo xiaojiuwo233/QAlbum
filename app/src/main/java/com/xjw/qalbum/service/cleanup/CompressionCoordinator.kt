@@ -91,6 +91,7 @@ class CompressionCoordinator(
 
     private val lock = Any()
     private var plan: Plan? = null
+    private var ruleId: String? = null
     private var job: Job? = null
 
     /** 每次重新压缩（换质量）或结束对比都加一：过期的压缩结果不再显示、直接删掉 */
@@ -99,8 +100,8 @@ class CompressionCoordinator(
     /** 对比页上取消勾选的图：换个质量重新压缩后仍然不勾 */
     private var unchecked = emptySet<Long>()
 
-    /** 压缩这些图（只处理其中能压缩的） */
-    fun start(ids: Collection<Long>) {
+    /** 压缩这些图（只处理其中能压缩的）；[ruleId] 是从哪条规则的预览页发起的，后台压缩时那一页显示进度 */
+    fun start(ids: Collection<Long>, ruleId: String? = null) {
         if (ids.isEmpty() || demo?.blocks() == true) return
         appScope.launch {
             if (_session.value != null) {
@@ -120,7 +121,7 @@ class CompressionCoordinator(
             val quality = settings.compressQuality.first()
             val maxSide = settings.compressMaxSide.first()
             if (!settings.compressCompare.first()) {
-                runner.compress(eligible.map { it.id }, quality, maxSide, from = "direct")
+                runner.compress(eligible.map { it.id }, quality, maxSide, ruleId, from = "direct")
                 _messages.tryEmit(if (eligible.size == 1) "正在压缩…" else "正在后台压缩 ${eligible.size} 张")
                 return@launch
             }
@@ -142,6 +143,7 @@ class CompressionCoordinator(
                     skipped = unavailable.size,
                     maxSide = maxSide,
                 )
+                this@CompressionCoordinator.ruleId = ruleId
             }
             prepare(quality)
         }
@@ -193,7 +195,7 @@ class CompressionCoordinator(
                 "compare", chosen.size, outcome.compressed, outcome.failed, outcome.skipped, outcome.savedBytes, elapsedMs(started),
                 review.quality, review.maxSide, settings.compressKeepOriginal.first(),
             )
-            if (review.remaining.isNotEmpty()) runner.compress(review.remaining, review.quality, review.maxSide, from = "rest")
+            if (review.remaining.isNotEmpty()) runner.compress(review.remaining, review.quality, review.maxSide, ruleId, from = "rest")
             _messages.tryEmit(applyText(outcome, chosen.size, review.remaining.size))
         }
     }

@@ -93,7 +93,7 @@ class QuarantineManager(
     private val inFlight: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
     /**
-     * 删除确认弹窗用的事实（只查库，不碰文件，选得再多也很快）：所选图片自身大小、连同其他版本的大小、
+     * 删除确认弹窗用的事实（只查库，不碰文件，选得再多也很快）：会删掉的大小（自身的、连同其他版本的）、
      * 有其他版本的张数、归档（受保护）的张数、其他聊天也在用的张数，以及文件访问是否就绪。
      * 「共用」与执行时的判断一致：不限范围时出现在不止一个会话 / 发送人里，限定来源时出现在范围之外。
      * 实际删除时仍逐组核对文件与关联（见 [PictureFamilyPlanner]）。[includeArchived] 为归档页删除：归档不算保护。
@@ -103,8 +103,7 @@ class QuarantineManager(
             val rows = ids.distinct().chunked(SQL_CHUNK).flatMap { imageDao.deleteFactRows(it) }
             val members = rows.mapNotNullTo(HashSet()) { it.variantGroup }.chunked(SQL_CHUNK)
                 .flatMap { imageDao.familyMemberSizes(it, includeArchived) }
-            val familyIds = members.groupBy({ it.variantGroup }, { it.id })
-            val sizes = members.associate { it.id to it.size } + rows.associate { it.id to it.size }
+            val families = members.groupBy { it.variantGroup }
             fun protected(row: ImageDao.DeleteFactRow) = row.isArchived && !includeArchived
             val open = rows.filterNot(::protected)
             val sources = db.qqSourceDao()
@@ -117,13 +116,18 @@ class QuarantineManager(
                     else -> sources.idsOutsideProjectedScope(page, projected.conversationId, projected.senderId)
                 }
             }
+            fun sizeOf(selected: List<ImageDao.DeleteFactRow>) = PictureDeleteFacts.Size(
+                own = selected.sumOf { it.size },
+                linked = (selected.map { it.id to it.size } + selected.mapNotNullTo(HashSet()) { it.variantGroup }
+                    .flatMap { families[it].orEmpty() }.map { it.id to it.size }).toMap().values.sum(),
+            )
             PictureDeleteFacts(
                 count = rows.size,
-                bytes = rows.sumOf { it.size },
-                versionBytes = sizes.values.sum(),
-                withVersions = rows.count { row -> familyIds[row.variantGroup].orEmpty().any { it != row.id } },
+                withVersions = rows.count { row -> families[row.variantGroup].orEmpty().any { it.id != row.id } },
                 protectedCount = rows.count(::protected),
                 shared = open.count { it.id in sharedIds },
+                exclusiveSize = sizeOf(open.filterNot { it.id in sharedIds }),
+                size = sizeOf(open),
                 accessError = fileAccessError(),
             )
         }

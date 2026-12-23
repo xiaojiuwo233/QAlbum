@@ -49,8 +49,11 @@ class ScheduledCleanupWorker(
         private const val NOTIFICATION_ID = 1101
         private const val INTERVAL_DAYS = 7L
 
-        /** 有规则要定时执行就排一个每周任务（已有则保持），没有就撤掉 */
-        fun schedule(context: Context, enabled: Boolean) {
+        /**
+         * 有规则要定时执行就排一个每周任务，一天后第一次执行，没有就撤掉。已经排着的保持不变；
+         * [restart] 时（又开了一条规则）从现在重新算起，新规则不用等到下个星期。
+         */
+        fun schedule(context: Context, enabled: Boolean, restart: Boolean) {
             val work = WorkManager.getInstance(context)
             if (!enabled) {
                 work.cancelUniqueWork(NAME_UNIQUE)
@@ -60,7 +63,8 @@ class ScheduledCleanupWorker(
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
                 .setInitialDelay(1, TimeUnit.DAYS)
                 .build()
-            work.enqueueUniquePeriodicWork(NAME_UNIQUE, ExistingPeriodicWorkPolicy.KEEP, request)
+            val policy = if (restart) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.KEEP
+            work.enqueueUniquePeriodicWork(NAME_UNIQUE, policy, request)
         }
 
         private fun notify(context: Context, text: String) {
