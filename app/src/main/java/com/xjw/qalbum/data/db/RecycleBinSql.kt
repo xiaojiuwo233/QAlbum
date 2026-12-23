@@ -47,8 +47,9 @@ object RecycleBinSql {
     )
 
     fun backupUnits(imageIds: List<Long>): SupportSQLiteQuery = query(
-        "SELECT i.*, b.created_at AS b_created, b.expires_at AS b_expires, b.original_size AS b_size " +
-            "FROM original_backups b JOIN images i ON i.id = b.image_id WHERE b.image_id IN (${imageIds.joinToString(",")})",
+        "SELECT i.*, b.path AS b_path, b.backup_path AS b_file, b.created_at AS b_created, b.expires_at AS b_expires, b.original_size AS b_size " +
+            "FROM original_backups b JOIN images i ON i.id = b.image_id " +
+            "WHERE b.image_id IN (${imageIds.joinToString(",")}) AND b.backup_path IS NOT NULL",
         emptyList(),
     )
 }

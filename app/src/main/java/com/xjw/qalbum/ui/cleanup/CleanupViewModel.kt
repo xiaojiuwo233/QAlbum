@@ -20,7 +20,6 @@ import com.xjw.qalbum.service.cleanup.rules.SqlPart
 import com.xjw.qalbum.data.paging.calmDuringBulkWrites
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,7 +32,6 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.time.LocalDate
@@ -225,12 +223,6 @@ private fun CoroutineScope.launchCleanupOp(label: String, block: suspend Corouti
     } finally {
         CleanupOpState.popBusy()
     }
-}
-
-/** 每 [periodMs] 最多更新一次，首个值立即发出 */
-internal fun <T> Flow<T>.throttle(periodMs: Long = 1_500L): Flow<T> = transform { value ->
-    emit(value)
-    delay(periodMs)
 }
 
 /** 规则统计的缓存键，清理页与规则页共用 */

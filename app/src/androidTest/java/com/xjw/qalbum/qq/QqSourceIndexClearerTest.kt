@@ -6,7 +6,6 @@ import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.entity.QqAutoArchiveEntity
 import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
-import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int

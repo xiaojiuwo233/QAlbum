@@ -56,9 +56,9 @@ class CleanupRunner(
     private var current: Job? = null
 
     /** 移入回收站；[linkedVersions] 为真时连同其他版本 */
-    fun trash(ids: Collection<Long>, title: String, linkedVersions: Boolean, ruleId: String? = null) {
+    fun trash(ids: Collection<Long>, title: String, linkedVersions: Boolean, ruleId: String? = null): Job? {
         val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
-        enqueue(ruleId, "清理：$title", RuleAction.TRASH, ids.toList(), { totals, result, ms ->
+        return enqueue(ruleId, "清理：$title", RuleAction.TRASH, ids.toList(), { totals, result, ms ->
             analytics?.deleted("rule", false, ids.size, totals.done, totals.skipped, totals.failed, totals.bytes, ms, ruleId, result)
         }) { page, _ -> trashStep(page, options, title) }
     }
@@ -124,10 +124,10 @@ class CleanupRunner(
         ids: List<Long>,
         finished: (Totals, String, Long) -> Unit,
         process: suspend (page: List<Long>, progress: (Int) -> Unit) -> Step,
-    ) {
-        if (ids.isEmpty()) return
+    ): Job? {
+        if (ids.isEmpty()) return null
         val queuedAt = System.currentTimeMillis()
-        appScope.launch {
+        return appScope.launch {
             queue.withLock {
                 val waited = System.currentTimeMillis() - queuedAt
                 if (waited > 1_000) Timber.i("CleanupRunner: %s waited %d ms for the previous task", title, waited)

@@ -15,7 +15,6 @@ import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
 import com.xjw.qalbum.linkSources
 import com.xjw.qalbum.md5
-import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSentPreviewLinker
 import com.xjw.qalbum.qqOrigin
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule

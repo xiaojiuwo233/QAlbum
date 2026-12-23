@@ -194,12 +194,6 @@ class QuarantineManager(
     /** 各访问方式下改名能不能移进回收站 */
     private val renameStates = ConcurrentHashMap<com.xjw.qalbum.domain.model.AccessMode, LinkedPictureOperations.RenameState>()
 
-    /** 批量移入回收站：先写日志并再次核对归档，再移动文件，失败的恢复原状态 */
-    suspend fun quarantineBatch(
-        items: List<Pair<Long, String>>,
-        options: PictureDeleteOptions = PictureDeleteOptions(),
-    ): Int = quarantinePictures(items.map { it.first },options,items.firstOrNull()?.second.orEmpty()).selectedProcessed
-
     /** [restored] 恢复的图片，[groups] 恢复的组，[occupied] 原位置已有文件、没有恢复的组 */
     data class RestoreReport(
         val restored: List<Long> = emptyList(),

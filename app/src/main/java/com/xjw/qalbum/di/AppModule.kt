@@ -7,7 +7,6 @@ import com.xjw.qalbum.access.ShizukuFileAccess
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.DatabaseOpener
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.CompressDemo
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator
@@ -59,7 +58,6 @@ val appModule = module {
     single { get<AppDatabase>().qqSourceDao() }
 
     single { SettingsRepository(get(), appScope = get()) }
-    single { ImageRepository(imageDao = get()) }
 
     // 应用范围的协程，用于离开页面也要完成的写入；未捕获的异常会让应用崩溃，这里统一记日志
     single {
@@ -193,7 +191,7 @@ val appModule = module {
     }
     viewModel {
         DashboardViewModel(
-            imageRepository = get(),
+            images = get(),
             scanController = get(),
             cleanupDao = get(),
             backups = get<AppDatabase>().originalBackupDao(),
@@ -203,7 +201,6 @@ val appModule = module {
     viewModel {
         GalleryViewModel(
             db = get(),
-            imageRepository = get(),
             imageFileManager = get(),
             quarantineManager = get(),
             archive = get(),
@@ -216,12 +213,13 @@ val appModule = module {
     }
     viewModel {
         com.xjw.qalbum.ui.detail.ImageDetailViewModel(
-            imageRepository = get(),
+            db = get(),
             imageFileManager = get(),
             quarantineManager = get(),
             archive = get(),
             settings = get(),
             compressor = get(),
+            compression = get(),
             demo = get(),
             appScope = get(),
         )
@@ -280,7 +278,6 @@ val appModule = module {
             target = params.get(),
             repository = get(),
             settings = get(),
-            images = get(),
             imageFiles = get(),
             quarantine = get(),
             archive = get(),

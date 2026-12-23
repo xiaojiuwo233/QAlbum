@@ -6,6 +6,8 @@ enum class GallerySort(val label: String) {
     DATE_ASC("旧到新"),
     SIZE_DESC("大到小");
 
+    val order: SourceSort get() = SourceSort.valueOf(name)
+
     companion object {
         fun fromName(name: String?): GallerySort =
             entries.firstOrNull { it.name == name } ?: DATE_DESC

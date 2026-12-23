@@ -27,8 +27,6 @@ import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.IndexedGrid
 import com.xjw.qalbum.ui.gallery.SizeBucketing
-import com.xjw.qalbum.ui.gallery.withDayHeaders
-import com.xjw.qalbum.ui.gallery.withSizeBuckets
 import com.xjw.qalbum.ui.imageloading.VideoFrameModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -184,11 +182,9 @@ class VideoViewModel(
 
     val videos: Flow<PagingData<GalleryTimelineItem>> = key
         .flatMapLatest { k ->
-            val pages = grid.pages(VideoSql.index(k.sort, k.source), k.sort, "videos") { ids ->
+            grid.items(VideoSql.index(k.sort, k.source), k.sort, "videos") { ids ->
                 dao.byIds(ids).associateBy({ it.id }) { GalleryTimelineItem.Photo(it.asImage(), it) }
             }
-            if (k.sort.byDate) pages.withDayHeaders(grid.counts) { it.image.mtime }
-            else pages.withSizeBuckets(grid.counts, VideoSizeBuckets) { it.image.size }
         }
         .cachedIn(viewModelScope)
 
@@ -209,9 +205,15 @@ class VideoViewModel(
 
     // ---- 操作 ----
 
-    /** 永久删除，演示模式下返回 false */
-    fun delete(ids: Collection<Long>, onDone: () -> Unit = {}): Boolean {
-        if (ids.isEmpty() || demo.blocks()) return false
+    /** 操作后更新看图快照，去掉已删除的 */
+    suspend fun refreshed(videos: List<VideoEntity>): List<VideoEntity> {
+        val left = videos.chunked(SQL_CHUNK).flatMap { page -> dao.byIds(page.map { it.id }) }.mapTo(HashSet()) { it.id }
+        return videos.filter { it.id in left }
+    }
+
+    /** 永久删除 */
+    fun delete(ids: Collection<Long>, onDone: () -> Unit) {
+        if (ids.isEmpty()) return
         val label = "删除视频"
         appScope.launchCleanupOp(label, demo) {
             val total = ids.size
@@ -235,7 +237,6 @@ class VideoViewModel(
             }
             withContext(Dispatchers.Main) { onDone() }
         }
-        return true
     }
 
     fun export(id: Long, subdir: String?) {

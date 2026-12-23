@@ -37,8 +37,8 @@ class ImageFileManager(
     /** 清理与写入要排队，否则会把刚写好的文件当成旧文件删掉 */
     private val tempDirMutex = Mutex()
 
-    /** Android 9 及以下导出到相册要有存储权限，没有时先请求 */
-    fun canExportPreQ(): Boolean =
+    /** Android 9 及以下导出到相册要有存储权限 */
+    fun canExport(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED

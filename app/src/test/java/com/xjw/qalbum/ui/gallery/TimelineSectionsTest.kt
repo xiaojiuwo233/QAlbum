@@ -4,7 +4,6 @@ import com.xjw.qalbum.domain.model.dayKey
 import com.xjw.qalbum.domain.model.dayGroup
 import com.xjw.qalbum.domain.model.sizeBucketId
 import com.xjw.qalbum.domain.model.sizeBucketSection
-import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.components.scrubGain
 import org.junit.Assert.assertEquals
@@ -28,15 +27,6 @@ class TimelineSectionsTest {
             assertEquals("$size", bucket, sizeBucketId(section.low))
             if (section.high != Long.MAX_VALUE) assertEquals("$size", bucket, sizeBucketId(section.high - 1))
         }
-    }
-
-    @Test
-    fun `合并显示时三个版本合计 4 MB 多的图归在 4 MB 组`() {
-        val image = image(size = 3_355_443, variantBytes = 4_508_876, variantCount = 3)
-        assertEquals("3 MB", sizeBucketLabel(FileSize(image)))
-        assertEquals("4 MB", sizeBucketLabel(StackedSize(image)))
-        val section = sizeBucketSection(sizeBucketId(StackedSize(image)))
-        assertTrue(image.variantBytes >= section.low && image.variantBytes < section.high)
     }
 
     @Test
@@ -80,27 +70,24 @@ class TimelineSectionsTest {
     @Test
     fun `日期目录跨年时按年份标刻度，只有一年时按月份`() {
         // date_bucket = 年 × 1000 + 当年第几天
-        val severalYears = dateDirectory(mapOf(2_026_280L to 10, 2_026_100L to 5, 2_025_300L to 20), ascending = false)
+        val severalYears = dateDirectory(linkedMapOf(2_026_280L to 10, 2_026_100L to 5, 2_025_300L to 20))
         assertEquals(listOf("2026年10月7日", "2026年4月10日", "2025年10月27日"), severalYears.entries.map { it.label })
         // 落点对齐用的标题键与图库日期标题一致
         assertEquals(listOf("d-2026280", "d-2026100", "d-2025300"), severalYears.entries.map { it.key })
         assertEquals(listOf("2026", null, "2025"), severalYears.entries.map { it.mark })
-        val oneYear = dateDirectory(mapOf(2_026_280L to 10, 2_026_279L to 3, 2_026_100L to 5), ascending = true)
+        val oneYear = dateDirectory(linkedMapOf(2_026_100L to 5, 2_026_279L to 3, 2_026_280L to 10))
         assertEquals(listOf("4月", "10月", null), oneYear.entries.map { it.mark })
     }
 
     @Test
     fun `大小目录以 MB 档和「1 MB 以下」为刻度`() {
-        val directory = sizeDirectory(mapOf(100_000L to 2, 10_004L to 3, 10_001L to 4, 1_005L to 5, 1_002L to 6, 0L to 1))
+        val directory = sizeDirectory(linkedMapOf(100_000L to 2, 10_004L to 3, 10_001L to 4, 1_005L to 5, 1_002L to 6, 0L to 1))
         assertEquals(listOf("10 MB 以上", "4 MB", "1 MB", "500 KB", "200 KB", "10 KB 以下"), directory.entries.map { it.label })
         assertEquals("s-10004", directory.entries[1].key)
         assertEquals(listOf("10 MB 以上", "4 MB", "1 MB", "1 MB 以下", null, null), directory.entries.map { it.mark })
         // 来源页「最小优先」
-        val ascending = sizeDirectory(mapOf(10_004L to 3, 1_002L to 6, 0L to 1), ascending = true)
+        val ascending = sizeDirectory(linkedMapOf(0L to 1, 1_002L to 6, 10_004L to 3))
         assertEquals(listOf("10 KB 以下", "200 KB", "4 MB"), ascending.entries.map { it.label })
         assertEquals(listOf("1 MB 以下", null, "4 MB"), ascending.entries.map { it.mark })
     }
-
-    private fun image(size: Long, variantBytes: Long, variantCount: Int) =
-        imageRow("/p", "chatraw", size = size, variantCount = variantCount, variantBytes = variantBytes)
 }

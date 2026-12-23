@@ -81,11 +81,13 @@ import com.xjw.qalbum.ui.components.FullScreenImagePager
 import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.SegmentPosition
 import com.xjw.qalbum.ui.components.SegmentedCard
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
+import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
@@ -121,9 +123,7 @@ fun CleanupRecycleBinScreen(
 
     var selected by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirm by rememberSaveable { mutableStateOf<BinConfirm?>(null) }
-    var preview by remember { mutableStateOf<Pair<List<ImageEntity>, Int>?>(null) }
-    // 打开看图时各图的回收站记录
-    var previewUnits by remember { mutableStateOf(mapOf<Long, TrashUnit>()) }
+    var preview by remember { mutableStateOf<PreviewSnapshot<GalleryTimelineItem.Photo>?>(null) }
     var pendingPurge by remember { mutableStateOf<ImageEntity?>(null) }
     var pendingRestore by remember { mutableStateOf<PendingRestore?>(null) }
     val originals = content == BinContent.ORIGINALS
@@ -133,6 +133,13 @@ fun CleanupRecycleBinScreen(
     val selecting = selected.isNotEmpty()
     val clearSelection = { selected = emptySet() }
     val selectAll: () -> Unit = { scope.launch { selected = viewModel.allIds() } }
+    // 操作后更新看图快照，没有图了就关闭
+    val refreshPreview: () -> Unit = {
+        scope.launch {
+            val photos = viewModel.refreshed(preview?.items ?: return@launch)
+            preview = preview?.with(photos)
+        }
+    }
 
     BackHandler(enabled = selecting) { clearSelection() }
     // 换类别、排序或筛选后回到顶部，旋转屏幕不算
@@ -194,14 +201,7 @@ fun CleanupRecycleBinScreen(
                 selectedIds = selected,
                 gridState = gridState,
                 badges = PhotoBadges(archived = !originals, size = !sort.byDate, stack = !originals),
-                onOpen = { image ->
-                    val loaded = items.itemSnapshotList.items.filterIsInstance<GalleryTimelineItem.Photo>()
-                    val index = loaded.indexOfFirst { it.image.id == image.id }
-                    if (index >= 0) {
-                        previewUnits = loaded.mapNotNull { photo -> (photo.tag as? TrashUnit)?.let { photo.image.id to it } }.toMap()
-                        preview = loaded.map { it.image } to index
-                    }
-                },
+                onOpen = { image -> preview = items.previewAt(image.id) { it } },
                 onSelectedIdsChange = { selected = it },
                 onColumnsChange = viewModel::setColumns,
                 minColumns = SettingsRepository.MIN_GALLERY_COLUMNS,
@@ -367,25 +367,29 @@ fun CleanupRecycleBinScreen(
             confirmLabel = "保留现有文件",
             dismissLabel = "暂不恢复",
             onDismiss = viewModel::dismissConflict,
-            onConfirm = { viewModel.keepExisting(pending) },
+            onConfirm = { viewModel.keepExisting(pending, onDone = refreshPreview) },
         )
     }
 
-    preview?.let { (list, start) ->
-        fun unitOf(image: ImageEntity): TrashUnit? = previewUnits[image.id] ?: viewModel.member(image.id)
-        /** 看图时可能切到同组的其他版本，操作都按组的代表图计算 */
+    preview?.let { current ->
+        val images = remember(current) { current.items.map { it.image } }
+        // 各页的回收站记录；看图时可能切到同组的其他版本
+        val tags = remember(current) { current.items.associate { it.image.id to it.tag } }
+        fun tagOf(image: ImageEntity): Any? = tags[image.id] ?: viewModel.member(image.id)
+        fun unitOf(image: ImageEntity): TrashUnit? = tagOf(image) as? TrashUnit
+        /** 操作都按组的代表图计算 */
         fun pageOf(shown: ImageEntity): ImageEntity {
             val group = unitOf(shown)?.groupId
-            return list.firstOrNull { it.id == shown.id } ?: list.firstOrNull { group != null && previewUnits[it.id]?.groupId == group } ?: shown
+            return images.firstOrNull { it.id == shown.id } ?: images.firstOrNull { group != null && unitOf(it)?.groupId == group } ?: shown
         }
         FullScreenImagePager(
-            images = list,
-            startIndex = start,
+            images = images,
+            startIndex = current.start,
             onClose = { preview = null },
             onShare = null,
             onSave = null,
-            variantsOf = if (originals) null else { image -> viewModel.versionsOf(previewUnits[image.id]) },
-            modelOf = { image -> viewModel.viewerModel(image, unitOf(image)) },
+            variantsOf = if (originals) null else { image -> viewModel.versionsOf(unitOf(image)) },
+            modelOf = { image -> viewModel.viewerModel(image, tagOf(image)) },
             detailsHeader = if (originals) null else { shown -> unitOf(shown)?.let { TrashDetails(it) } },
             bottomBar = { shown ->
                 val page = pageOf(shown)
@@ -420,8 +424,8 @@ fun CleanupRecycleBinScreen(
                         onDismiss = { pendingRestore = null },
                         onConfirm = {
                             pendingRestore = null
-                            val started = if (originals) viewModel.restoreOriginals(listOf(target.id)) else viewModel.restore(listOf(target.id), thenArchive = archive)
-                            if (started) preview = preview?.without(target.id)
+                            if (originals) viewModel.restoreOriginals(listOf(target.id), refreshPreview)
+                            else viewModel.restore(listOf(target.id), thenArchive = archive, refreshPreview)
                         },
                     )
                 }
@@ -435,8 +439,7 @@ fun CleanupRecycleBinScreen(
                         onDismiss = { pendingPurge = null },
                         onConfirm = {
                             pendingPurge = null
-                            val started = if (originals) viewModel.deleteOriginals(listOf(target.id)) else viewModel.purge(listOf(target.id))
-                            if (started) preview = preview?.without(target.id)
+                            if (originals) viewModel.deleteOriginals(listOf(target.id), refreshPreview) else viewModel.purge(listOf(target.id), refreshPreview)
                         },
                     )
                 }
@@ -552,13 +555,4 @@ private fun TrashInfoRow(label: String, value: String) {
         )
         Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.7f))
     }
-}
-
-/** 从看图快照移除一张并停在相邻的一张，没有了就关闭 */
-private fun Pair<List<ImageEntity>, Int>.without(id: Long): Pair<List<ImageEntity>, Int>? {
-    val index = first.indexOfFirst { it.id == id }
-    if (index < 0) return this
-    val remaining = first.filterNot { it.id == id }
-    if (remaining.isEmpty()) return null
-    return remaining to index.coerceAtMost(remaining.lastIndex)
 }

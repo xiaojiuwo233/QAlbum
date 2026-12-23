@@ -10,7 +10,7 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
-import com.xjw.qalbum.gridIds
+import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
 import com.xjw.qalbum.service.cleanup.ArchiveManager
@@ -30,7 +30,10 @@ class ArchiveQueryTest {
     private val shown = ArchiveManager.statusesOf(visible = true)
 
     /** 归档页的内容，按显示顺序 */
-    private suspend fun page(statuses: List<String>, sort: SourceSort = SourceSort.DATE_DESC) = db.gridIds(ArchiveSql.index(statuses, sort))
+    private suspend fun page(statuses: List<String>, sort: SourceSort = SourceSort.DATE_DESC) = db.ids(ArchiveSql.index(statuses, sort))
+
+    /** 图库的内容 */
+    private suspend fun gallery() = db.ids(TimelineSql.index(SourceSort.DATE_DESC, stacked = true))
 
     private fun image(path: String, sourceType: String, size: Long, mtime: Long = 1_000) = imageRow(path, sourceType, size, mtime)
 
@@ -48,7 +51,7 @@ class ArchiveQueryTest {
         val thumbId = dao.insert(image(thumb, "chatthumb", 20))
         val onlyThumbId = dao.insert(image(onlyThumb, "chatthumb", 30, mtime = 2_000))
         val otherId = dao.insert(image(other, "chatimg", 400))
-        assertEquals(2, dao.countActiveTimeline(stacked = true))
+        assertEquals(2, gallery().size)
 
         // 归档代表图：同一张图的预览图与缩略图一起归档并隐藏，图库只剩另一张
         dao.archive(listOf(rawId, onlyThumbId), hidden = true)
@@ -57,7 +60,7 @@ class ArchiveQueryTest {
             assertEquals("archived", status(id))
         }
         assertEquals("active", status(otherId))
-        assertEquals(1, dao.countActiveTimeline(stacked = true))
+        assertEquals(1, gallery().size)
         assertEquals(emptyList<ImageEntity>(), dao.getLinkedCleanupEligible(listOf(imgId, rawId, thumbId)))
         // 归档页每张图一格：有原图的取原图，只有缩略图的也能看到
         assertEquals(listOf(onlyThumbId, rawId), page(hidden))
@@ -66,7 +69,7 @@ class ArchiveQueryTest {
         dao.syncArchive(hidden = false)
         assertEquals(listOf("active", "active", "thumbnail_trash"), listOf(imgId, rawId, thumbId).map(::status))
         assertTrue(archived(imgId))
-        assertEquals(2, dao.countActiveTimeline(stacked = true))
+        assertEquals(2, gallery().size)
         assertEquals(listOf(onlyThumbId, rawId), page(shown))
         assertEquals(emptyList<ImageEntity>(), dao.getLinkedCleanupEligible(listOf(imgId)))
 
@@ -95,7 +98,7 @@ class ArchiveQueryTest {
         listOf(imgId, rawId, thumbId, hdId).forEach { assertEquals(false, archived(it)) }
         assertEquals(listOf("active", "active", "thumbnail_trash", "thumbnail_trash"), listOf(imgId, rawId, thumbId, hdId).map(::status))
         assertEquals(listOf(onlyThumbId), page(hidden))
-        assertEquals(2, dao.countActiveTimeline(stacked = true))
+        assertEquals(2, gallery().size)
     }
 
     @Test
@@ -134,12 +137,12 @@ class ArchiveQueryTest {
         val counts = sources.queryArchiveCounts(QqScopeSql.archiveCounts(scope))
         assertEquals(QqArchiveCounts(images = 2, imageBytes = 300, thumbs = 1, thumbBytes = 10, shared = 1), counts)
 
-        dao.archive(db.gridIds(QqScopeSql.archiveIds(scope)), hidden = true)
+        dao.archive(db.ids(QqScopeSql.archiveIds(scope)), hidden = true)
         listOf(sharedId, ownId, ownThumbId).forEach { assertEquals("archived", status(it)) }
         assertEquals("active", status(outsideId))
         // 归档后从这个范围（以及共用图所在的其他会话）里消失
-        assertEquals(emptyList<Long>(), db.gridIds(QqScopeSql.index(scope, QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)))
-        assertEquals(listOf(outsideId), db.gridIds(QqScopeSql.index(QqScopeIds(conversationId = 3), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)))
+        assertEquals(emptyList<Long>(), db.ids(QqScopeSql.index(scope, QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)))
+        assertEquals(listOf(outsideId), db.ids(QqScopeSql.index(QqScopeIds(conversationId = 3), QqContent.IMAGES, SourceSort.DATE_DESC, stacked = false)))
         val after = sources.queryArchiveCounts(QqScopeSql.archiveCounts(scope))
         assertEquals(0, after.images + after.thumbs)
     }

@@ -1,32 +1,47 @@
 package com.xjw.qalbum.data.paging
 
+import androidx.paging.PagingDataEvent
+import androidx.paging.PagingDataPresenter
 import androidx.paging.PagingSource
 import androidx.paging.PagingSource.LoadParams
 import androidx.paging.PagingSource.LoadResult
+import androidx.paging.cachedIn
+import androidx.sqlite.db.SupportSQLiteProgram
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
+import com.xjw.qalbum.data.db.TimelineSql
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.sizeBucketId
 import com.xjw.qalbum.domain.model.sizeBucketSection
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
+import com.xjw.qalbum.longs
 import com.xjw.qalbum.md5
+import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.IndexedGrid
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
 
-/** 网格的有序清单与分页：顺序、分组、翻页位置与失效 */
+/** 网格的有序清单与分页：顺序、分组、翻页位置、快速跳转与刷新 */
 @RunWith(AndroidJUnit4::class)
 class GridPagingTest {
     @get:Rule val database = TestDatabase()
     private val db get() = database.db
-    private var queries = 0
+    private val queries = AtomicInteger()
 
     @Test
     fun indexKeepsOrderAndGroupsEvenPastOneCursorWindow() = runBlocking {
@@ -51,53 +66,110 @@ class GridPagingTest {
         val newest = ids.reversed()
         val source = source()
         val first = source.load(LoadParams.Refresh(null, 4, true)) as LoadResult.Page
-        assertEquals(newest.take(4), first.data)
+        assertEquals(newest.take(4), first.ids)
         assertEquals(listOf(null, 4, 0, 6), listOf(first.prevKey, first.nextKey, first.itemsBefore, first.itemsAfter))
         val last = source.load(LoadParams.Append(8, 3, true)) as LoadResult.Page
-        assertEquals(newest.takeLast(2), last.data)
+        assertEquals(newest.takeLast(2), last.ids)
         assertEquals(listOf(8, null, 0), listOf(last.prevKey, last.nextKey, last.itemsAfter))
-        assertEquals(newest.subList(1, 4), (source.load(LoadParams.Prepend(4, 3, true)) as LoadResult.Page).data)
-        assertEquals(newest.take(2), (source.load(LoadParams.Prepend(2, 3, true)) as LoadResult.Page).data)
+        assertEquals(newest.subList(1, 4), (source.load(LoadParams.Prepend(4, 3, true)) as LoadResult.Page).ids)
+        assertEquals(newest.take(2), (source.load(LoadParams.Prepend(2, 3, true)) as LoadResult.Page).ids)
         // 刷新时原来的位置已经超出末尾：停在最后一页
-        assertEquals(newest.takeLast(4), (source.load(LoadParams.Refresh(50, 4, true)) as LoadResult.Page).data)
+        assertEquals(newest.takeLast(4), (source.load(LoadParams.Refresh(50, 4, true)) as LoadResult.Page).ids)
         // 翻多少页都只查一遍清单
-        assertEquals(1, queries)
+        assertEquals(1, queries.get())
     }
 
     @Test
-    fun changesInvalidateTheSource() = runBlocking {
-        insert(3)
-        val source = source()
-        source.load(LoadParams.Refresh(null, 4, true))
-        assertTrue(!source.invalid)
-        db.imageDao().insert(imageRow(familyPaths(md5(99))[0], "chatimg"))
-        withTimeout(5_000) { while (!source.invalid) delay(20) }
-        assertTrue(source.load(LoadParams.Append(0, 4, true)) is LoadResult.Invalid)
+    fun jumpsReuseTheListAndChangesReloadIt() = runBlocking {
+        insert(3_000)
+        val grid = Shown(RefreshGate())
+        grid.settle { size > 0 }
+        // 每天一个标题，张数取自清单
+        assertEquals(1, queries.get())
+        assertEquals(listOf("（3000）"), grid.headers().map { it.takeLast(6) })
+        // 拖到很远的位置：占位换成内容，清单不重查
+        grid.jumpTo(2_900)
+        grid.settle { getOrNull(2_900) != null }
+        assertEquals(1, queries.get())
+
+        db.imageDao().insert(imageRow(familyPaths(md5(9_999))[0], "chatimg"))
+        grid.settle { size > 3_000 }
+        assertEquals(2, queries.get())
+        grid.close()
     }
 
     @Test
-    fun changesWhileListingAreShownFirstAndRefreshedAfter() = runBlocking {
-        insert(3)
-        val source = source(whileListing = {
-            db.imageDao().insert(imageRow(familyPaths(md5(99))[0], "chatimg"))
-            delay(500)
-        })
-        assertEquals(3, (source.load(LoadParams.Refresh(null, 4, true)) as LoadResult.Page).data.size)
-        withTimeout(5_000) { while (!source.invalid) delay(20) }
+    fun sizeHeadersUseTheWholePictureWhenVersionsAreStacked() = runBlocking {
+        val (img, raw, thumb) = familyPaths(md5(1))
+        db.imageDao().insertAll(listOf(imageRow(img, "chatimg", 1_100_000), imageRow(raw, "chatraw", 3_355_443), imageRow(thumb, "chatthumb", 53_433)))
+        for ((stacked, headers) in listOf(true to listOf("4 MB（1）"), false to listOf("3 MB（1）", "1 MB（1）"))) {
+            val grid = Shown(RefreshGate(), SourceSort.SIZE_DESC, stacked)
+            grid.settle { size == headers.size * 2 }
+            assertEquals(headers, grid.headers())
+            grid.close()
+        }
     }
 
-    private suspend fun insert(count: Int): List<Long> =
-        (1..count).map { db.imageDao().insert(imageRow(familyPaths(md5(it))[0], "chatimg", mtime = 1_000L * it)) }
+    @Test
+    fun theGridKeepsStillDuringAnOperationAndReloadsOnce() = runBlocking {
+        val ids = insert(20)
+        val gate = RefreshGate()
+        val grid = Shown(gate)
+        grid.settle { size == 21 }
+        gate.hold {
+            for (id in ids.take(5)) {
+                db.imageDao().markMissingByIds(listOf(id), scanStart = Long.MAX_VALUE)
+                delay(60)
+            }
+            delay(300)
+            assertEquals(21, grid.items().size)
+        }
+        grid.settle { size == 16 }
+        assertEquals(2, queries.get())
+        grid.close()
+    }
 
-    private fun source(whileListing: suspend () -> Unit = {}): PagingSource<Int, Long> = GridPagingSource(
-        db, arrayOf("images"),
+    /** 收集一个网格，与页面里的用法相同 */
+    private inner class Shown(gate: RefreshGate, sort: SourceSort = SourceSort.DATE_DESC, stacked: Boolean = true) {
+        private val scope = CoroutineScope(Dispatchers.Main)
+        private val presenter = object : PagingDataPresenter<GalleryTimelineItem>() {
+            override suspend fun presentPagingDataEvent(event: PagingDataEvent<GalleryTimelineItem>) = Unit
+        }
+
+        init {
+            val query = TimelineSql.index(sort, stacked)
+            // 每执行一次绑定一次参数
+            val counted = object : SupportSQLiteQuery by query {
+                override fun bindTo(statement: SupportSQLiteProgram) {
+                    queries.incrementAndGet()
+                    query.bindTo(statement)
+                }
+            }
+            val pages = IndexedGrid(db, gate).images(counted, sort, "images", stacked = stacked).cachedIn(scope)
+            scope.launch { pages.collectLatest(presenter::collectFrom) }
+        }
+
+        suspend fun items(): List<GalleryTimelineItem?> = withContext(Dispatchers.Main) { presenter.snapshot() }
+        suspend fun headers() = items().filterIsInstance<GalleryTimelineItem.Header>().map { it.label }
+        suspend fun jumpTo(index: Int) = withContext(Dispatchers.Main) { presenter[index] }
+        suspend fun settle(done: List<GalleryTimelineItem?>.() -> Boolean) = withTimeout(10_000) { while (!items().done()) delay(20) }
+        fun close() = scope.cancel()
+    }
+
+    private suspend fun insert(count: Int): List<Long> {
+        db.imageDao().insertAll((1..count).map { imageRow(familyPaths(md5(it))[0], "chatimg", mtime = 1_000L * it) })
+        return db.longs("SELECT id FROM images ORDER BY id")
+    }
+
+    private fun source(): PagingSource<Int, GalleryTimelineItem.Photo> = GridPagingSource(
         index = {
-            queries++
+            queries.incrementAndGet()
             db.gridIndex(gridQuery("images i", emptyList(), SourceSort.DATE_DESC, id = "i.id", time = "i.mtime", bytes = "i.size"), ::sizeGroup)
-                .also { whileListing() }
         },
-        rows = { ids -> db.imageDao().getAnyByIds(ids).associate { it.id to it.id } },
+        rows = { ids -> db.imageDao().getAnyByIds(ids).associateBy({ it.id }) { GalleryTimelineItem.Photo(it) } },
     )
+
+    private val LoadResult.Page<Int, GalleryTimelineItem.Photo>.ids get() = data.map { it.image.id }
 
     private fun sizeGroup(value: Long) = sizeBucketId(value).let { it to sizeBucketSection(it) }
 }

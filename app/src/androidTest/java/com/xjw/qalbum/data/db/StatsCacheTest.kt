@@ -91,12 +91,12 @@ class StatsCacheTest {
         val released = CompletableDeferred<Unit>()
         val holder = scope.launch { cache.hold { released.await() } }
         delay(100)
-        assertTrue(BulkWrites.active)
+        assertTrue(BulkWrites.held)
         // 清理期间打开的页面，还没有结果的照算
         withTimeout(5_000) { assertEquals(1, cache.observe("count-during-hold") { count() }.first()) }
         released.complete(Unit)
         holder.join()
-        assertFalse(BulkWrites.active)
+        assertFalse(BulkWrites.held)
     }
 
     @Test

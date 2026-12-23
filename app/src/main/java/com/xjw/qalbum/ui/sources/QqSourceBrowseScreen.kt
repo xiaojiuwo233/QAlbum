@@ -30,7 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Archive
@@ -49,7 +49,6 @@ import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -79,7 +78,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -107,9 +105,11 @@ import com.xjw.qalbum.ui.components.rememberFullSheetState
 import com.xjw.qalbum.ui.components.FloatingActionToolbar
 import com.xjw.qalbum.ui.components.FullScreenImagePager
 import com.xjw.qalbum.ui.components.LoadingState
+import com.xjw.qalbum.ui.components.OptionRow
 import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.SearchField
 import com.xjw.qalbum.ui.components.SegmentPosition
@@ -119,15 +119,12 @@ import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.WavyProgress
-import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.gallery.archivedText
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
-
-/** 看图快照，删除后从中移除 */
-private data class SourcePreview(val images: List<ImageEntity>, val start: Int)
 
 /** 来源浏览页：一个会话、一个发送人或全部来源的图片，可以再按成员或会话筛选，并整体归档或清理 */
 @Composable
@@ -169,7 +166,9 @@ fun QqSourceBrowseScreen(
     var showSave by rememberSaveable { mutableStateOf(false) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<SourcePreview?>(null) }
+    var preview by remember { mutableStateOf<PreviewSnapshot<ImageEntity>?>(null) }
+    // 看图时文件或归档状态变化后加一，重新获取版本
+    var previewRevision by remember { mutableIntStateOf(0) }
     val compression = koinInject<CompressionCoordinator>()
     val compressor = koinInject<OriginalCompressor>()
     val selectionMode = selectedIds.isNotEmpty()
@@ -191,14 +190,13 @@ fun QqSourceBrowseScreen(
     }
     // 换内容或筛选后清空选择
     LaunchedEffect(content, filter?.id) { clearSelection() }
-    // 看图时压缩后，更新快照里的大小与压缩状态
-    LaunchedEffect(compressor) {
-        compressor.changes.collect { ids ->
-            val current = preview ?: return@collect
-            val refreshed = current.images.map { image -> if (image.id in ids) viewModel.entity(image.id) ?: image else image }
-            preview = preview?.copy(images = refreshed)
-        }
+    // 操作或压缩后更新看图快照，没有图了就关闭
+    suspend fun refreshPreview(changed: Collection<Long>) {
+        val pages = viewModel.refreshed(preview?.items ?: return, changed)
+        preview = preview?.with(pages)
+        previewRevision++
     }
+    LaunchedEffect(compressor) { compressor.changes.collect(::refreshPreview) }
     // 换条件后回到顶部，旋转屏幕不算
     val browseKey = "${filter?.id}/$content/$sort/$stacked"
     var shownKey by rememberSaveable { mutableStateOf(browseKey) }
@@ -342,13 +340,7 @@ fun QqSourceBrowseScreen(
                         columns = columns,
                         selectedIds = selectedIds,
                         gridState = gridState,
-                        onOpen = { image ->
-                            val loaded = items.itemSnapshotList.items
-                                .filterIsInstance<GalleryTimelineItem.Photo>()
-                                .map { it.image }
-                            val index = loaded.indexOfFirst { it.id == image.id }
-                            if (index >= 0) preview = SourcePreview(loaded, index)
-                        },
+                        onOpen = { image -> preview = items.previewAt(image.id) { it.image } },
                         onSelectedIdsChange = { selectedIds = it },
                         onColumnsChange = viewModel::setColumns,
                         badges = PhotoBadges(size = !sort.byDate, stack = stacked && content == QqContent.IMAGES),
@@ -396,7 +388,6 @@ fun QqSourceBrowseScreen(
                     viewModel.setArchived(ids, true) { visible ->
                         scope.launch { snackbar.showSnackbar(archivedText(ids.size, visible)) }
                         clearSelection()
-                        items.refresh()
                     }
                 })
                 ToolbarIconAction(Icons.Outlined.Compress, "压缩", onClick = {
@@ -417,8 +408,8 @@ fun QqSourceBrowseScreen(
             initialOptions = deleteDefaults,
             noun = noun,
             onDismiss = { showDelete = false },
-            onTrash = { options -> showDelete = false; viewModel.moveToTrash(ids, options = options) { clearSelection(); items.refresh() } },
-            onPermanent = { options -> showDelete = false; viewModel.deletePermanently(ids, options = options) { clearSelection(); items.refresh() } },
+            onTrash = { options -> showDelete = false; viewModel.moveToTrash(ids, options = options) { clearSelection() } },
+            onPermanent = { options -> showDelete = false; viewModel.deletePermanently(ids, options = options) { clearSelection() } },
         )
     }
 
@@ -431,7 +422,7 @@ fun QqSourceBrowseScreen(
             onConfirm = { subdir, alsoTrash ->
                 val ids = selectedIds
                 showSave = false
-                viewModel.save(ids, subdir, alsoTrash) { clearSelection(); items.refresh() }
+                viewModel.save(ids, subdir, alsoTrash, onDone = clearSelection)
             },
         )
     }
@@ -488,24 +479,18 @@ fun QqSourceBrowseScreen(
 
     preview?.let { current ->
         var confirmDeleteFor by remember { mutableStateOf<ImageEntity?>(null) }
-        // 归档状态变化后重新获取版本
-        var revision by remember { mutableIntStateOf(0) }
         FullScreenImagePager(
-            images = current.images,
+            images = current.items,
             startIndex = current.start,
             variantsOf = viewModel::versionsOf,
-            refreshKey = revision,
+            refreshKey = previewRevision,
             onClose = { preview = null },
             onShare = { id -> viewModel.share(id) { context.startActivity(shareChooser(it)) } },
             exportSubdirs = exportSubdirs,
             onCreateSubdir = viewModel::createSubdir,
-            onSave = { id, subdir, alsoTrash ->
-                viewModel.save(listOf(id), subdir, alsoTrash, whole = current.images.any { it.id == id }) { saved ->
-                    if (alsoTrash && saved > 0) {
-                        preview = preview?.withoutPage(id)
-                        revision++
-                        items.refresh()
-                    }
+            onSave = { image, subdir, alsoTrash ->
+                viewModel.save(listOf(image.id), subdir, alsoTrash, whole = current.items.any { it.id == image.id }) {
+                    scope.launch { refreshPreview(listOf(image.id)) }
                 }
             },
             bottomBar = { image ->
@@ -514,19 +499,9 @@ fun QqSourceBrowseScreen(
                         icon = if (image.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
                         label = if (image.isArchived) "取消归档" else "归档",
                         onClick = {
-                            val next = !image.isArchived
-                            viewModel.setArchived(listOf(image.id), next) { visible ->
-                                if (visible) {
-                                    revision++
-                                    preview = preview?.let { state ->
-                                        state.copy(images = state.images.map { if (it.id == image.id) it.copy(isArchived = next) else it })
-                                    }
-                                } else {
-                                    // 归档后不在这里显示的，从预览移除
-                                    Toast.makeText(context, archivedText(1, visible = false), Toast.LENGTH_SHORT).show()
-                                    preview = preview?.withoutImage(image)
-                                    items.refresh()
-                                }
+                            viewModel.setArchived(listOf(image.id), !image.isArchived) { visible ->
+                                if (!visible) Toast.makeText(context, archivedText(1, visible = false), Toast.LENGTH_SHORT).show()
+                                scope.launch { refreshPreview(listOf(image.id)) }
                             }
                         },
                     )
@@ -540,10 +515,7 @@ fun QqSourceBrowseScreen(
                 confirmDeleteFor?.let { pending ->
                     fun removed(count: Int, action: String) {
                         Toast.makeText(context, removalMessage(action, count, 1), Toast.LENGTH_SHORT).show()
-                        if (count > 0) {
-                            preview = preview?.withoutImage(pending)
-                            items.refresh()
-                        }
+                        scope.launch { refreshPreview(listOf(pending.id)) }
                     }
                     DeleteImagesDialog(
                         imageIds = listOf(pending.id),
@@ -566,21 +538,6 @@ fun QqSourceBrowseScreen(
     }
 
     deleteProgress?.let { PurgeProgressDialog(it) }
-}
-
-/** 从看图快照移除一张并停在相邻的一张，没有了就关闭 */
-private fun SourcePreview.withoutPage(id: Long): SourcePreview? = removeAt(images.indexOfFirst { it.id == id })
-
-/** 删的可能是这一页显示的其他版本，按家族找到所在的页 */
-private fun SourcePreview.withoutImage(image: ImageEntity): SourcePreview? = removeAt(
-    images.indexOfFirst { it.id == image.id || (image.variantGroup != null && it.variantGroup == image.variantGroup) },
-)
-
-private fun SourcePreview.removeAt(index: Int): SourcePreview? {
-    if (index < 0) return this
-    val remaining = images.filterIndexed { i, _ -> i != index }
-    if (remaining.isEmpty()) return null
-    return SourcePreview(remaining, index.coerceAtMost(remaining.lastIndex))
 }
 
 /** 图片与缩略图切换 */
@@ -776,7 +733,6 @@ private fun FilterSheet(
     }
 }
 
-/** 整体移入回收站的确认，数字直接查库，文件在执行时再核对 */
 /** 整体归档的确认；[auto] 为真时以后的新图也自动归档 */
 @Composable
 private fun ScopeArchiveDialog(
@@ -794,7 +750,7 @@ private fun ScopeArchiveDialog(
         icon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
         title = { Text("归档这些图片？") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     if (filterName != null) "「$title」中「$filterName」的全部图片" else "「$title」中的全部图片",
                     style = MaterialTheme.typography.bodyLarge,
@@ -831,6 +787,7 @@ private fun ScopeArchiveDialog(
     )
 }
 
+/** 整体移入回收站的确认，数字直接查库，文件在执行时再核对 */
 @Composable
 private fun ScopeTrashDialog(
     request: QqTrashConfirmation,
@@ -848,7 +805,7 @@ private fun ScopeTrashDialog(
         icon = { Icon(Icons.Outlined.CleaningServices, contentDescription = null) },
         title = { Text("清理这些图片？") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     if (filterName != null) "「$title」中「$filterName」的内容" else "「$title」中的全部内容",
                     style = MaterialTheme.typography.bodyLarge,
@@ -922,17 +879,3 @@ private fun ScopeTrashDialog(
 
 /** 按文件时间筛选：几个月前与显示的文字 */
 private val TRASH_AGE_OPTIONS = listOf(0 to "全部", 1 to "1 个月前", 3 to "3 个月前", 6 to "半年前", 12 to "1 年前")
-
-@Composable
-private fun OptionRow(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
-    ) {
-        Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-    }
-}

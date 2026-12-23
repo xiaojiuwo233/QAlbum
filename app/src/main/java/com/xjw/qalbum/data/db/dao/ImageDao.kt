@@ -1,6 +1,5 @@
 package com.xjw.qalbum.data.db.dao
 
-import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -29,12 +28,12 @@ interface ImageDao {
 
     /** [archived] 为真时归档的图也可删除 */
     @Query("""SELECT * FROM images WHERE id IN (:ids)
-        AND (status IN ('active','thumbnail_trash') OR (:archived AND status='archived'))
+        AND (+status IN ('active','thumbnail_trash') OR (:archived AND +status='archived'))
         AND (is_protected=0 OR :archived)""")
     suspend fun getLinkedCleanupEligible(ids: List<Long>, archived: Boolean = false): List<ImageEntity>
 
     @Query("""UPDATE images SET status='quarantine_pending' WHERE id IN (:ids)
-        AND (status IN ('active','thumbnail_trash') OR (:archived AND status='archived'))
+        AND (+status IN ('active','thumbnail_trash') OR (:archived AND +status='archived'))
         AND (is_protected=0 OR :archived)""")
     suspend fun markLinkedQuarantinePending(ids: List<Long>, archived: Boolean = false): Int
 
@@ -98,6 +97,17 @@ interface ImageDao {
         WHERE id = :id AND status = 'restore_pending'
     """)
     suspend fun rollbackRestorePending(id: Long): Int
+
+    /** 从原图备份放回已永久删除的图；同一位置后来的行已没有文件，让出路径 */
+    @Transaction
+    suspend fun restoreDeleted(id: Long, path: String) {
+        if (getById(id)?.status != "deleted") return
+        releaseStalePaths(listOf(path))
+        markRestoredFromBackup(id, path)
+    }
+
+    @Query("UPDATE images SET status = 'missing', path = :path, deleted_at = NULL WHERE id = :id AND status = 'deleted'")
+    suspend fun markRestoredFromBackup(id: Long, path: String)
 
     // ---- 扫描 ----
 
@@ -256,195 +266,10 @@ interface ImageDao {
         val bytes: Long,
     )
 
-    // ---- 时间线分页 ----
-    // 只取 id，整行由 IdPagingSource 按页再读。Stacked 为合并显示，只看 variant_hidden 与 status，翻页只读索引
-
-    @Query("SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY mtime DESC, id DESC")
-    fun pagingStackedTimeline(): PagingSource<Int, IdRow>
-
-    @Query("SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY mtime, id")
-    fun pagingStackedTimelineByDateAsc(): PagingSource<Int, IdRow>
-
-    @Query("SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY variant_bytes DESC, id DESC")
-    fun pagingStackedTimelineBySize(): PagingSource<Int, IdRow>
-
-    @Query("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' ORDER BY mtime DESC, id DESC")
-    fun pagingActiveTimeline(): PagingSource<Int, IdRow>
-
-    @Query("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' ORDER BY mtime, id")
-    fun pagingActiveTimelineByDateAsc(): PagingSource<Int, IdRow>
-
-    @Query("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' ORDER BY size DESC, id DESC")
-    fun pagingActiveTimelineBySize(): PagingSource<Int, IdRow>
-
-    /** Room 的分页源不能直接返回 Long */
-    data class IdRow(val id: Long)
-
-    /** 各日期的张数；bucketKey = 年 × 1000 + 当年第几天 */
-    @Query("""
-        SELECT date_bucket AS bucketKey, COUNT(*) AS count
-        FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-        GROUP BY date_bucket
-    """)
-    fun observeTimelineDateBucketCounts(stacked: Boolean): Flow<List<BucketCountRow>>
-
-    @Query("""
-        SELECT
-            CASE
-                WHEN size >= 10485760 THEN 100000
-                WHEN size >= 1048576 THEN 10000 + (size / 1048576)
-                WHEN size >= 102400 THEN 1000 + (size / 102400)
-                WHEN size >= 10240 THEN 100 + (size / 10240)
-                ELSE 0
-            END AS bucketKey,
-            COUNT(*) AS count
-        FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb'
-        GROUP BY bucketKey
-    """)
-    fun observeTimelineSizeBucketCounts(): Flow<List<BucketCountRow>>
-
-    /** 合并显示的大小分组，按整组合计 */
-    @Query("""
-        SELECT
-            CASE
-                WHEN variant_bytes >= 10485760 THEN 100000
-                WHEN variant_bytes >= 1048576 THEN 10000 + (variant_bytes / 1048576)
-                WHEN variant_bytes >= 102400 THEN 1000 + (variant_bytes / 102400)
-                WHEN variant_bytes >= 10240 THEN 100 + (variant_bytes / 10240)
-                ELSE 0
-            END AS bucketKey,
-            COUNT(*) AS count
-        FROM images
-        WHERE variant_hidden = 0 AND status = 'active'
-        GROUP BY bucketKey
-    """)
-    fun observeStackedSizeBucketCounts(): Flow<List<BucketCountRow>>
-
-    data class BucketCountRow(
-        val bucketKey: Long,
-        val count: Int,
-    )
-
-    // ---- 看图定位 ----
-    // 先取当前图的序号，再按排序键向两侧各取一段 id。旧到新没有单独的方法，方向反过来用新到旧的
-
-    @Query("SELECT COUNT(*) FROM images WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)")
-    suspend fun countActiveTimeline(stacked: Boolean): Int
-
-    /** 新到旧排在它前面的张数 */
-    @Query("""
-        SELECT COUNT(*) FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-          AND (mtime > :mtime OR (mtime = :mtime AND id > :id))
-    """)
-    suspend fun timelineRankDateDesc(mtime: Long, id: Long, stacked: Boolean): Int
-
-    /** 旧到新排在它前面的张数 */
-    @Query("""
-        SELECT COUNT(*) FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-          AND (mtime < :mtime OR (mtime = :mtime AND id < :id))
-    """)
-    suspend fun timelineRankDateAsc(mtime: Long, id: Long, stacked: Boolean): Int
-
-    /** 大到小排在它前面的张数 */
-    @Query("""
-        SELECT COUNT(*) FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb'
-          AND (size > :size OR (size = :size AND id > :id))
-    """)
-    suspend fun timelineRankSizeDesc(size: Long, id: Long): Int
-
-    /** 大到小、合并显示排在它前面的张数 */
-    @Query("""
-        SELECT COUNT(*) FROM images
-        WHERE variant_hidden = 0 AND status = 'active'
-          AND (variant_bytes > :bytes OR (variant_bytes = :bytes AND id > :id))
-    """)
-    suspend fun stackedRankSizeDesc(bytes: Long, id: Long): Int
-
-    /** 新到旧排在后面（更旧）的一页 */
-    @Query("""
-        SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-          AND (mtime < :mtime OR (mtime = :mtime AND id < :id))
-        ORDER BY mtime DESC, id DESC
-        LIMIT :limit
-    """)
-    suspend fun timelineIdsAfterDateDesc(mtime: Long, id: Long, limit: Int, stacked: Boolean): List<Long>
-
-    /** 新到旧排在前面（更新）的一页，由近到远 */
-    @Query("""
-        SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-          AND (mtime > :mtime OR (mtime = :mtime AND id > :id))
-        ORDER BY mtime ASC, id ASC
-        LIMIT :limit
-    """)
-    suspend fun timelineIdsBeforeDateDesc(mtime: Long, id: Long, limit: Int, stacked: Boolean): List<Long>
-
-    /** 大到小排在后面（更小）的一页 */
-    @Query("""
-        SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb'
-          AND (size < :size OR (size = :size AND id < :id))
-        ORDER BY size DESC, id DESC
-        LIMIT :limit
-    """)
-    suspend fun timelineIdsAfterSizeDesc(size: Long, id: Long, limit: Int): List<Long>
-
-    /** 大到小排在前面（更大）的一页，由近到远 */
-    @Query("""
-        SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb'
-          AND (size > :size OR (size = :size AND id > :id))
-        ORDER BY size ASC, id ASC
-        LIMIT :limit
-    """)
-    suspend fun timelineIdsBeforeSizeDesc(size: Long, id: Long, limit: Int): List<Long>
-
-    /** 大到小、合并显示排在后面的一页 */
-    @Query("""
-        SELECT id FROM images
-        WHERE variant_hidden = 0 AND status = 'active'
-          AND (variant_bytes < :bytes OR (variant_bytes = :bytes AND id < :id))
-        ORDER BY variant_bytes DESC, id DESC
-        LIMIT :limit
-    """)
-    suspend fun stackedIdsAfterSizeDesc(bytes: Long, id: Long, limit: Int): List<Long>
-
-    /** 大到小、合并显示排在前面的一页，由近到远 */
-    @Query("""
-        SELECT id FROM images
-        WHERE variant_hidden = 0 AND status = 'active'
-          AND (variant_bytes > :bytes OR (variant_bytes = :bytes AND id > :id))
-        ORDER BY variant_bytes ASC, id ASC
-        LIMIT :limit
-    """)
-    suspend fun stackedIdsBeforeSizeDesc(bytes: Long, id: Long, limit: Int): List<Long>
-
-    // ---- 点分组标题全选 ----
-
-    @Query("""
-        SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-          AND mtime >= :from AND mtime < :until
-    """)
-    suspend fun timelineIdsBetween(from: Long, until: Long, stacked: Boolean): List<Long>
-
-    @Query("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' AND size >= :low AND size < :high")
-    suspend fun timelineIdsBySize(low: Long, high: Long): List<Long>
-
-    @Query("""
-        SELECT id FROM images
-        WHERE variant_hidden = 0 AND status = 'active'
-          AND variant_bytes >= :low AND variant_bytes < :high
-    """)
-    suspend fun stackedIdsBySize(low: Long, high: Long): List<Long>
-
     // ---- 首页统计 ----
+
+    @Query("SELECT COUNT(*) FROM images WHERE status = 'active'")
+    suspend fun countActive(): Int
 
     /** 「已清理」累计：由本应用永久删除的张数与大小；磁盘上自行消失的是 missing，不算在内 */
     @Query("SELECT COUNT(*) AS count, IFNULL(SUM(size), 0) AS bytes FROM images WHERE status = 'deleted'")
@@ -498,9 +323,9 @@ interface ImageDao {
 
     data class DeleteFactRow(val id: Long, val size: Long, val variantGroup: Long?, val isArchived: Boolean)
 
-    /** 这些家族的现存版本；[archived] 为真时也算归档隐藏的 */
+    /** 这些家族的现存版本；[archived] 为真时也算归档隐藏的。`+status` 让它按家族查找 */
     @Query("""SELECT id, variant_group AS variantGroup, size FROM images WHERE variant_group IN (:groups)
-        AND (status IN ('active', 'thumbnail_trash') OR (:archived AND status = 'archived'))""")
+        AND (+status IN ('active', 'thumbnail_trash') OR (:archived AND +status = 'archived'))""")
     suspend fun familyMemberSizes(groups: List<Long>, archived: Boolean = false): List<FamilyMemberSize>
 
     data class FamilyMemberSize(val id: Long, val variantGroup: Long, val size: Long)

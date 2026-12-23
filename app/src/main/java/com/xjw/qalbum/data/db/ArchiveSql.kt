@@ -4,6 +4,15 @@ import androidx.sqlite.db.SupportSQLiteQuery
 import com.xjw.qalbum.data.paging.gridQuery
 import com.xjw.qalbum.domain.model.SourceSort
 
+/** 图库的查询。active 的图都不是缩略图，不必再判断类型 */
+object TimelineSql {
+    /** [stacked] 为合并显示：每张图只留代表图，大小按整组合计 */
+    fun index(sort: SourceSort, stacked: Boolean): SupportSQLiteQuery = gridQuery(
+        "images i WHERE i.status = 'active'" + if (stacked) " AND i.variant_hidden = 0" else "",
+        emptyList(), sort, id = "i.id", time = "i.mtime", bytes = if (stacked) "i.variant_bytes" else "i.size",
+    )
+}
+
 /** 归档页的查询 */
 object ArchiveSql {
     /** 归档的图，每张只取一个版本，优先取最大的非缩略图。[statuses] 见 ArchiveManager.statusesOf */

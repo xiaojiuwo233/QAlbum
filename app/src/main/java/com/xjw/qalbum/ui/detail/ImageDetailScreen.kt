@@ -60,7 +60,6 @@ import com.xjw.qalbum.ui.anim.sharedImage
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.sourceLabel
 import com.xjw.qalbum.ui.components.DeleteImagesDialog
-import com.xjw.qalbum.service.cleanup.CompressionCoordinator
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
@@ -77,7 +76,6 @@ import com.xjw.qalbum.ui.imageloading.TileImageKeys
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import org.koin.androidx.compose.koinViewModel
-import org.koin.compose.koinInject
 
 @Composable
 fun ImageDetailScreen(
@@ -97,7 +95,6 @@ fun ImageDetailScreen(
     val context = LocalContext.current
     var showSaveSheet by remember { mutableStateOf(false) }
     val exportSubdirs by viewModel.exportSubdirs.collectAsState()
-    val compression = koinInject<CompressionCoordinator>()
 
     LaunchedEffect(toast) {
         toast?.let {
@@ -121,11 +118,10 @@ fun ImageDetailScreen(
                 onPageSelected = viewModel::select,
                 onToggleArchive = { viewModel.toggleArchive(onExhausted = onBack) },
                 onExport = { showSaveSheet = true },
-                onCompress = { compression.start(listOf(s.current.id)) },
+                onCompress = viewModel::compress,
                 onSelectVariant = viewModel::selectVariant,
                 onOpenExternal = {
                     viewModel.prepareOpenExternal { target ->
-                        target ?: return@prepareOpenExternal
                         val intent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(target.uri, target.mimeType)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -137,8 +133,8 @@ fun ImageDetailScreen(
                         }
                     }
                 },
-                onMoveToTrash = { options -> viewModel.moveCurrentToTrash(options,onExhausted = onBack) },
-                onDeletePermanently = { options -> viewModel.deleteCurrentPermanently(options,onExhausted = onBack) },
+                onMoveToTrash = { options -> viewModel.moveCurrentToTrash(options, onExhausted = onBack) },
+                onDeletePermanently = { options -> viewModel.deleteCurrentPermanently(options, onExhausted = onBack) },
                 archiveOnly = archiveOnly,
                 sharedScope = sharedScope,
                 animatedScope = animatedScope,
@@ -189,7 +185,7 @@ private fun ImmersivePhotoViewer(
     val chromeSlideIn = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val chromeSlideOut = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val latestOnPageSelected by rememberUpdatedState(onPageSelected)
-    // 页数、key 与图片都从这里读，换窗口时与页码一起改（见 FollowIds）
+    // 页数、key 与图片都从这里读，换清单时与页码一起改（见 FollowIds）
     val pagerIds = remember { mutableStateOf(state.ids) }
     val pagerState = rememberPagerState(
         initialPage = state.currentIndex,
@@ -203,6 +199,11 @@ private fun ImmersivePhotoViewer(
             .distinctUntilChanged()
             .collect { id -> latestOnPageSelected(id) }
     }
+    /** 刚翻页时当前图还是上一张，先切到屏幕上的这张再操作 */
+    fun onShown(action: () -> Unit): () -> Unit = {
+        pagerIds.value.getOrNull(pagerState.currentPage)?.let(latestOnPageSelected)
+        action()
+    }
     BackHandler(enabled = viewer.handlesBack, onBack = viewer::back)
 
     Box(Modifier.fillMaxSize().viewerGestures(viewer) { latestOnBack() }) {
@@ -213,15 +214,14 @@ private fun ImmersivePhotoViewer(
                 key = { index -> pagerIds.value[index] },
             ) { page ->
                 val id = pagerIds.value[page]
-                val currentId = state.ids.getOrNull(state.currentIndex)
                 FullscreenPhoto(
                     id = id,
                     // 当前页可能显示的是其他版本
-                    fallback = if (id == currentId) state.current else null,
+                    fallback = if (id == state.pageId) state.current else null,
                     entityFor = entityFor,
                     isActive = page == pagerState.currentPage,
-                    // 按 id 判断当前图：补齐前后的图时页码会变
-                    shared = id == currentId,
+                    // 按 id 判断当前图：清单换过后页码会变
+                    shared = id == state.pageId,
                     resetSignal = viewer.zoomReset,
                     onTap = viewer::toggleChrome,
                     onZoomChanged = { if (page == pagerState.currentPage) viewer.zoom = it },
@@ -238,17 +238,15 @@ private fun ImmersivePhotoViewer(
                     .align(Alignment.TopCenter)
                     .aboveSharedImages(sharedScope, animatedScope, imageTransition),
             ) {
-                // ids 只是时间线的一段，序号要加上它的起点
-                val index = (state.rankOffset + state.currentIndex).coerceIn(0, (state.totalCount - 1).coerceAtLeast(0))
                 val image = state.current
                 ViewerTopBar(
                     time = image.mtime,
-                    info = "${index + 1} / ${state.totalCount} · ${sourceLabel(image.sourceType)} · ${formatBytes(image.size)}",
+                    info = "${state.currentIndex + 1} / ${state.ids.size} · ${sourceLabel(image.sourceType)} · ${formatBytes(image.size)}",
                     onBack = onBack,
                     backIcon = Icons.AutoMirrored.Outlined.ArrowBack,
                     backLabel = "返回",
                 ) {
-                    ViewerIconButton(Icons.AutoMirrored.Outlined.OpenInNew, "用其他应用打开", onOpenExternal)
+                    ViewerIconButton(Icons.AutoMirrored.Outlined.OpenInNew, "用其他应用打开", onShown(onOpenExternal))
                     Spacer(Modifier.width(4.dp))
                 }
             }
@@ -271,11 +269,11 @@ private fun ImmersivePhotoViewer(
                     }
                     BottomActions(
                         image = state.current,
-                        onToggleArchive = onToggleArchive,
-                        onCompress = onCompress,
-                        onInfo = viewer::showDetails,
-                        onExport = onExport,
-                        onDelete = { confirmDelete = true },
+                        onToggleArchive = onShown(onToggleArchive),
+                        onCompress = onShown(onCompress),
+                        onInfo = onShown(viewer::showDetails),
+                        onExport = onShown(onExport),
+                        onDelete = onShown { confirmDelete = true },
                     )
                 }
             }

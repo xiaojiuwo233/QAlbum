@@ -72,7 +72,7 @@ class Analytics(
     /** 启动时与每次扫描后调用 */
     fun refreshLibrarySize() {
         val dao = images ?: return
-        scope.launch { runCatching { dao.countActiveTimeline(stacked = false) }.onSuccess(::librarySize) }
+        scope.launch { runCatching { dao.countActive() }.onSuccess(::librarySize) }
     }
 
     private fun onState(new: AnalyticsState) {

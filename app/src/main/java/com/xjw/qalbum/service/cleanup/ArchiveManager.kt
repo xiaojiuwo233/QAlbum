@@ -3,13 +3,11 @@ package com.xjw.qalbum.service.cleanup
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.analytics.archived
 import com.xjw.qalbum.data.db.AppDatabase
-import com.xjw.qalbum.data.db.ArchiveSql
 import com.xjw.qalbum.data.db.dao.QqArchiveCounts
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.domain.model.SourceSort
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -42,10 +40,6 @@ class ArchiveManager(
             }
         }
     }
-
-    /** 归档页看图左右滑动的顺序 */
-    suspend fun orderedIds(sort: SourceSort): List<Long> =
-        db.ids(ArchiveSql.index(pageStatuses.first(), sort))
 
     /** 归档这些图，返回张数。[from] 是入口，供统计用，自动归档不传 */
     suspend fun archive(ids: Collection<Long>, from: String? = null): Int = withContext(Dispatchers.IO) {

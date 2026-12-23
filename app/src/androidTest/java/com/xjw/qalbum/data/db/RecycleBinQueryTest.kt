@@ -9,7 +9,7 @@ import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.data.paging.GridIndex
 import com.xjw.qalbum.data.paging.gridIndex
 import com.xjw.qalbum.familyPaths
-import com.xjw.qalbum.gridIds
+import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.md5
 import com.xjw.qalbum.domain.model.dayGroup
@@ -92,8 +92,8 @@ class RecycleBinQueryTest {
         // 已经删掉备份的不算
         backup(createdAt = now, originalSize = 9_000_000L, kept = false)
 
-        assertEquals(listOf(small, large), db.gridIds(RecycleBinSql.backupIndex(SourceSort.DATE_DESC)))
-        assertEquals(listOf(large, small), db.gridIds(RecycleBinSql.backupIndex(SourceSort.SIZE_DESC)))
+        assertEquals(listOf(small, large), db.ids(RecycleBinSql.backupIndex(SourceSort.DATE_DESC)))
+        assertEquals(listOf(large, small), db.ids(RecycleBinSql.backupIndex(SourceSort.SIZE_DESC)))
         val units = db.cleanupDao().backupUnits(RecycleBinSql.backupUnits(listOf(large, small)))
         assertEquals(mapOf(small to 1_000_000L, large to 5_000_000L), units.associate { it.image.id to it.originalSize })
     }
@@ -149,7 +149,7 @@ class RecycleBinQueryTest {
 
     /** 网格的内容：先取清单，再按 id 取这些格子 */
     private suspend fun units(sort: SourceSort, reasons: List<String>? = null): List<TrashUnit> {
-        val ids = db.gridIds(RecycleBinSql.trashIndex(sort, reasons))
+        val ids = db.ids(RecycleBinSql.trashIndex(sort, reasons))
         val units = db.cleanupDao().trashUnits(RecycleBinSql.trashUnits(ids)).associateBy { it.image.id }
         return ids.map(units::getValue)
     }

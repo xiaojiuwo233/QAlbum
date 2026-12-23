@@ -3,8 +3,11 @@ package com.xjw.qalbum.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
@@ -61,7 +64,7 @@ fun DeleteImagesDialog(
         icon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
         title = { Text(if (count == 1) "删除这张$noun？" else "删除 $count 张$noun？") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     buildString {
                         if (current != null) append(formatBytes(current.bytes(options))).append(" · ")
@@ -114,16 +117,17 @@ fun DeleteImagesDialog(
     )
 }
 
+/** 弹窗里的勾选项 */
 @Composable
-private fun OptionRow(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
+internal fun OptionRow(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
+            .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
-            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange)
-            .padding(end = 8.dp),
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
     ) {
         Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
 }

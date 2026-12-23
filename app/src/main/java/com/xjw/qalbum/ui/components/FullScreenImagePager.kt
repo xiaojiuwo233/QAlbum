@@ -50,7 +50,7 @@ internal fun FullScreenImagePager(
     onShare: ((Long) -> Unit)?,
     exportSubdirs: List<String> = emptyList(),
     onCreateSubdir: (String) -> Unit = {},
-    onSave: ((id: Long, subdir: String?, alsoTrash: Boolean) -> Unit)?,
+    onSave: ((image: ImageEntity, subdir: String?, alsoTrash: Boolean) -> Unit)?,
     variantsOf: (suspend (ImageEntity) -> List<ImageEntity>)? = null,
     refreshKey: Any? = null,
     modelOf: (ImageEntity) -> Any = { ImageEntityModel(it) },
@@ -168,7 +168,7 @@ internal fun FullScreenImagePager(
                     onDismiss = { showSaveSheet = false },
                     onConfirm = { subdir, alsoTrash ->
                         showSaveSheet = false
-                        onSave(current.id, subdir, alsoTrash)
+                        onSave(current, subdir, alsoTrash)
                     },
                     allowTrash = !current.isArchived,
                 )

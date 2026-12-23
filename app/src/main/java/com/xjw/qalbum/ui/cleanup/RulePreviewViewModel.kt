@@ -1,6 +1,5 @@
 package com.xjw.qalbum.ui.cleanup
 
-import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
@@ -25,12 +24,8 @@ import com.xjw.qalbum.service.cleanup.rules.RuleSql
 import com.xjw.qalbum.service.cleanup.rules.SqlPart
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.ui.components.ScrollDirectory
-import com.xjw.qalbum.ui.gallery.FileSize
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.IndexedGrid
-import com.xjw.qalbum.ui.gallery.StackedSize
-import com.xjw.qalbum.ui.gallery.withDateHeaders
-import com.xjw.qalbum.ui.gallery.withSizeHeaders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -94,12 +89,8 @@ class RulePreviewViewModel(
     val photos: Flow<PagingData<GalleryTimelineItem>> = combine(part, sort) { p, order -> Key(p, order) }
         .distinctUntilChanged()
         .flatMapLatest { (part, sort) ->
-            val pages = grid.pages(RuleSql.index(part, rule.scope, sort), sort, *StatsCache.TABLES) { ids ->
-                db.imageDao().getAnyByIds(ids).associateBy { it.id }
-            }
-            if (sort.byDate) pages.withDateHeaders(grid.counts)
-            // 整张图的规则按整组合计分组
-            else pages.withSizeHeaders(grid.counts, if (rule.scope == RuleScope.PICTURE) StackedSize else FileSize)
+            // 整张图的规则按整组合计排序与分组
+            grid.images(RuleSql.index(part, rule.scope, sort), sort, *StatsCache.TABLES, stacked = rule.scope == RuleScope.PICTURE)
         }
         .cachedIn(viewModelScope)
 
@@ -153,9 +144,13 @@ class RulePreviewViewModel(
     suspend fun allIds(): Set<Long> = grid.allIds()
 
     /** 整张图的规则连同其他版本，其余只处理选中的文件；演示模式下返回 false */
-    fun trash(ids: Collection<Long>): Boolean {
+    fun trash(ids: Collection<Long>, onDone: () -> Unit = {}): Boolean {
         if (demo.blocks()) return false
-        runner.trash(ids, rule.title, linkedVersions = rule.scope == RuleScope.PICTURE, ruleId = rule.id)
+        val job = runner.trash(ids, rule.title, linkedVersions = rule.scope == RuleScope.PICTURE, ruleId = rule.id)
+        viewModelScope.launch {
+            job?.join()
+            onDone()
+        }
         return true
     }
 
@@ -164,19 +159,21 @@ class RulePreviewViewModel(
 
     fun cancel() = runner.cancel()
 
-    /** 归档后不再受清理影响；演示模式下返回 false */
-    fun archive(ids: Collection<Long>, onDone: () -> Unit = {}): Boolean {
-        if (demo.blocks()) return false
+    /** 归档后不再受清理影响 */
+    fun archive(ids: Collection<Long>, onDone: () -> Unit) {
+        if (demo.blocks()) return
         appScope.launch {
             val count = archive.archive(ids, from = "rule")
             _message.value = "已归档 $count 张，不会被清理"
             withContext(Dispatchers.Main) { onDone() }
         }
-        return true
     }
 
-    /** 压缩后刷新看图快照里的一张 */
-    suspend fun entity(id: Long): ImageEntity? = db.imageDao().getById(id)
+    /** 操作或压缩后更新看图快照 [images]，去掉已移走或归档的 */
+    suspend fun refreshed(images: List<ImageEntity>): List<ImageEntity> {
+        val now = images.chunked(500).flatMap { page -> db.imageDao().getAnyByIds(page.map { it.id }) }.associateBy { it.id }
+        return images.mapNotNull { now[it.id] }.filter { !it.isArchived && it.status in listOf("active", "thumbnail_trash") }
+    }
 
     fun setColumns(next: Int) {
         viewModelScope.launch { settings.setGalleryColumns(next) }
@@ -193,10 +190,9 @@ class RulePreviewViewModel(
     fun save(id: Long, subdir: String?, alsoTrash: Boolean, onTrashed: () -> Unit) {
         if (demo.blocks()) return
         appScope.launch {
-            val ok = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || imageFiles.canExportPreQ()) &&
-                imageFiles.exportAll(listOf(id), subdir, from = "rule", thenTrash = alsoTrash).isNotEmpty()
+            val ok = imageFiles.canExport() && imageFiles.exportAll(listOf(id), subdir, from = "rule", thenTrash = alsoTrash).isNotEmpty()
             _message.value = if (ok) "已保存到相册" else "保存失败"
-            if (ok && alsoTrash && trash(listOf(id))) withContext(Dispatchers.Main) { onTrashed() }
+            if (ok && alsoTrash) trash(listOf(id), onTrashed)
         }
     }
 }

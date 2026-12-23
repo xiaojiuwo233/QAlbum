@@ -73,6 +73,13 @@ fun imageMeta(image: ImageEntity): String {
     return "$dimensions · ${formatBytes(image.size)}"
 }
 
+/** 保存到相册的结果；[trashed] 为随后移入回收站的张数，没有要求时为 null */
+fun saveResultText(total: Int, saved: Int, trashed: Int?): String = buildString {
+    append("已保存 $saved 张")
+    if (trashed != null) append("，移入回收站 $trashed 张")
+    if (saved < total) append("；${total - saved} 张保存失败").append(if (trashed != null) "，未移入回收站" else "")
+}
+
 /** 删除结果，说明跳过的原因 */
 fun deleteResultText(action: String, done: Int, total: Int): String =
     if (done < total) "$action $done 张，${total - done} 张未处理" else "$action $done 张"

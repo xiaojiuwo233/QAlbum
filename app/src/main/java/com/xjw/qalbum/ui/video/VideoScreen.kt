@@ -72,10 +72,11 @@ import com.xjw.qalbum.ui.components.EmptyState
 import com.xjw.qalbum.ui.components.FloatingActionToolbar
 import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
 import com.xjw.qalbum.ui.components.WavyProgress
-import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -104,7 +105,7 @@ fun VideoScreen(
 
     var selected by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<Pair<List<VideoEntity>, Int>?>(null) }
+    var preview by remember { mutableStateOf<PreviewSnapshot<VideoEntity>?>(null) }
     val stats = sources.orEmpty()
     val shownCount = (if (filter.source == null) stats else stats.filter { it.source == filter.source }).sumOf { it.count }
     val selecting = selected.isNotEmpty()
@@ -178,11 +179,7 @@ fun VideoScreen(
                 selectedIds = selected,
                 gridState = gridState,
                 badges = PhotoBadges(archived = false, size = !sort.byDate),
-                onOpen = { image ->
-                    val loaded = items.itemSnapshotList.items.filterIsInstance<GalleryTimelineItem.Photo>().mapNotNull { it.tag as? VideoEntity }
-                    val index = loaded.indexOfFirst { it.id == image.id }
-                    if (index >= 0) preview = loaded to index
-                },
+                onOpen = { image -> preview = items.previewAt(image.id) { it.tag as VideoEntity } },
                 onSelectedIdsChange = { selected = it },
                 onColumnsChange = viewModel::setColumns,
                 minColumns = SettingsRepository.MIN_GALLERY_COLUMNS,
@@ -271,10 +268,10 @@ fun VideoScreen(
         }
     }
 
-    preview?.let { (list, start) ->
+    preview?.let { current ->
         VideoPlayerPager(
-            videos = list,
-            startIndex = start,
+            videos = current.items,
+            startIndex = current.start,
             onClose = { preview = null },
             open = viewModel::open,
             posterOf = { it.frameModel() },
@@ -282,7 +279,12 @@ fun VideoScreen(
             onCreateSubdir = viewModel::addExportSubdir,
             onSave = { video, subdir -> viewModel.export(video.id, subdir) },
             onDelete = { video ->
-                if (viewModel.delete(listOf(video.id))) preview = preview?.without(video.id)
+                viewModel.delete(listOf(video.id)) {
+                    scope.launch {
+                        val left = viewModel.refreshed(preview?.items ?: return@launch)
+                        preview = preview?.with(left)
+                    }
+                }
             },
         )
     }
@@ -331,13 +333,4 @@ private fun DurationBadge(durationMs: Long, modifier: Modifier = Modifier) {
             Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
         }
     }
-}
-
-/** 从快照移除一个并停在相邻的一个，没有了就关闭 */
-private fun Pair<List<VideoEntity>, Int>.without(id: Long): Pair<List<VideoEntity>, Int>? {
-    val index = first.indexOfFirst { it.id == id }
-    if (index < 0) return this
-    val remaining = first.filterNot { it.id == id }
-    if (remaining.isEmpty()) return null
-    return remaining to index.coerceAtMost(remaining.lastIndex)
 }

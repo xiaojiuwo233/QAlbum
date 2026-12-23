@@ -201,7 +201,6 @@ dependencies {
     // ---- Room ----
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    implementation(libs.androidx.room.paging)
     ksp(libs.androidx.room.compiler)
 
     // 只用来读取 QQ 数据库的私有副本

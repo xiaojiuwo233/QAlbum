@@ -369,7 +369,7 @@ fun PhotoGrid(
                             selectionMode = selectable && selectionMode,
                             checked = !members.isNullOrEmpty() && selectedIds.containsAll(members),
                             onClick = if (selectable) { { toggleSection(item) } } else null,
-                            modifier = Modifier.animateItem(),
+                            modifier = Modifier.animateItem(fadeInSpec = null),
                         )
                     }
                     is GalleryTimelineItem.Photo -> {
@@ -386,7 +386,8 @@ fun PhotoGrid(
                             showImage = !scrubbing,
                             overlay = tileOverlay?.let { content -> { content(item) } },
                             modifier = Modifier
-                                .animateItem()
+                                // 新格子直接出现：占位的格子换成图片时，从透明淡入会闪一下底色
+                                .animateItem(fadeInSpec = null)
                                 .onGloballyPositioned { photoBounds[id] = it.boundsInRoot() },
                             onClick = {
                                 if (selectionMode) {
@@ -431,8 +432,10 @@ fun PhotoGrid(
                     bottom = contentPadding.calculateBottomPadding() + 8.dp,
                 ),
                 headerIndex = { key ->
-                    val index = items.itemSnapshotList.indexOfFirst { (it as? GalleryTimelineItem.Header)?.key == key }
-                    if (index < 0) null else index + leadingCount()
+                    // 前后的占位项可能有几十万，只找已加载的
+                    val snapshot = items.itemSnapshotList
+                    val index = snapshot.items.indexOfFirst { (it as? GalleryTimelineItem.Header)?.key == key }
+                    if (index < 0) null else snapshot.placeholdersBefore + index + leadingCount()
                 },
                 onScrubbingChange = { scrubbing = it },
             )

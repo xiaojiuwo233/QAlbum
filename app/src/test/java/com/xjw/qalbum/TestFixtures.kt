@@ -18,10 +18,8 @@ fun imageRow(
     sourceType: String,
     id: Long = 0,
     size: Long = 1,
-    variantCount: Int = 0,
-    variantBytes: Long = 0,
 ) = ImageEntity(
     id = id, path = path, sourceType = sourceType,
-    variantGroup = QqCachePaths.familyKey(path), variantCount = variantCount, variantBytes = variantBytes,
+    variantGroup = QqCachePaths.familyKey(path),
     size = size, mtime = 1, firstSeen = 1, lastSeen = 1, mime = "image/jpeg", width = 1, height = 1,
 )

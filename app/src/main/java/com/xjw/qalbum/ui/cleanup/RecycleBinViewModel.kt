@@ -30,12 +30,11 @@ import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.IndexedGrid
-import com.xjw.qalbum.ui.gallery.withDayHeaders
-import com.xjw.qalbum.ui.gallery.withSizeBuckets
 import com.xjw.qalbum.ui.imageloading.FileAccessPath
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 import com.xjw.qalbum.ui.imageloading.demoSeed
 import com.xjw.qalbum.data.paging.calmDuringBulkWrites
+import com.xjw.qalbum.data.paging.throttle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -144,19 +143,25 @@ class RecycleBinViewModel(
 
     val photos: Flow<PagingData<GalleryTimelineItem>> = key
         .flatMapLatest { k ->
-            val pages: Flow<PagingData<GalleryTimelineItem.Photo>> = if (k.content == BinContent.DELETED) {
-                grid.pages(RecycleBinSql.trashIndex(k.sort, k.reasons), k.sort, "quarantine") { ids ->
-                    dao.trashUnits(RecycleBinSql.trashUnits(ids)).associateBy({ it.image.id }) { GalleryTimelineItem.Photo(it.display(), it) }
-                }
-            } else {
-                grid.pages(RecycleBinSql.backupIndex(k.sort), k.sort, "original_backups") { ids ->
-                    dao.backupUnits(RecycleBinSql.backupUnits(ids)).associateBy({ it.image.id }) { GalleryTimelineItem.Photo(it.image, it) }
-                }
-            }
-            if (k.sort.byDate) pages.withDayHeaders(grid.counts, note = ::expiryNote) { it.binTime() }
-            else pages.withSizeBuckets(grid.counts) { it.binBytes() }
+            val deleted = k.content == BinContent.DELETED
+            grid.items(
+                if (deleted) RecycleBinSql.trashIndex(k.sort, k.reasons) else RecycleBinSql.backupIndex(k.sort),
+                k.sort, if (deleted) "quarantine" else "original_backups",
+                note = ::expiryNote, timeOf = { it.binTime() }, sizeOf = { it.binBytes() },
+            ) { ids -> rows(k.content, ids) }
         }
         .cachedIn(viewModelScope)
+
+    private suspend fun rows(content: BinContent, ids: List<Long>): Map<Long, GalleryTimelineItem.Photo> = when (content) {
+        BinContent.DELETED -> dao.trashUnits(RecycleBinSql.trashUnits(ids)).associateBy({ it.image.id }) { GalleryTimelineItem.Photo(it.display(), it) }
+        BinContent.ORIGINALS -> dao.backupUnits(RecycleBinSql.backupUnits(ids)).associateBy({ it.image.id }) { GalleryTimelineItem.Photo(it.display(), it) }
+    }
+
+    /** 操作后更新看图快照，去掉已不在回收站的；冲突或失败的还在 */
+    suspend fun refreshed(photos: List<GalleryTimelineItem.Photo>): List<GalleryTimelineItem.Photo> = photos.chunked(SQL_CHUNK).flatMap { page ->
+        val now = rows(_content.value, page.map { it.image.id })
+        page.mapNotNull { now[it.image.id] }
+    }
 
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -165,15 +170,23 @@ class RecycleBinViewModel(
 
     suspend fun allIds(): Set<Long> = grid.allIds()
 
-    /** 回收站里的图显示移入时生成的缩略图，压缩前的原图显示压缩后的图片 */
+    /** 回收站里的图显示移入时生成的缩略图 */
     fun tileModel(photo: GalleryTimelineItem.Photo): Any = when (val tag = photo.tag) {
-        is TrashUnit -> FileAccessPath(tag.thumbnail ?: tag.file, tag.image.demoSeed, tag.image.width, tag.image.height)
-        else -> ImageEntityModel(photo.image, tile = true)
+        is TrashUnit -> photo.image.fileAt(tag.thumbnail ?: tag.file)
+        else -> originalModel(photo.image, tag, tile = true)
     }
 
-    /** 回收站里的图读回收站里的文件，其余读图片本身 */
-    fun viewerModel(image: ImageEntity, unit: TrashUnit?): Any =
-        unit?.let { FileAccessPath(it.file, image.demoSeed, image.width, image.height) } ?: ImageEntityModel(image)
+    /** 回收站里的图读回收站里的文件；[tag] 见 [rows] */
+    fun viewerModel(image: ImageEntity, tag: Any?): Any = when (tag) {
+        is TrashUnit -> image.fileAt(tag.file)
+        else -> originalModel(image, tag, tile = false)
+    }
+
+    /** 压缩前的原图显示压缩后的图片，它已不在原位置时读备份 */
+    private fun originalModel(image: ImageEntity, tag: Any?, tile: Boolean): Any =
+        if (tag is BackupUnit && image.status != "active" && image.status != "archived") image.fileAt(tag.file) else ImageEntityModel(image, tile)
+
+    private fun ImageEntity.fileAt(path: String) = FileAccessPath(path, demoSeed, width, height)
 
     fun member(imageId: Long): TrashUnit? = members[imageId]
 
@@ -198,10 +211,9 @@ class RecycleBinViewModel(
     }
 
     /** 恢复整组；[thenArchive] 为真时恢复后归档 */
-    fun restore(imageIds: Collection<Long>, thenArchive: Boolean, onDone: () -> Unit = {}): Boolean {
-        if (imageIds.isEmpty()) return false
+    fun restore(imageIds: Collection<Long>, thenArchive: Boolean, onDone: () -> Unit) {
         val label = if (thenArchive) "恢复并归档" else "恢复"
-        return appScope.launchCleanupOp(label, demo) {
+        appScope.launchCleanupOp(label, demo) {
             quarantine.fileAccessError()?.let { error ->
                 CleanupOpState.message.value = error
                 return@launchCleanupOp
@@ -221,7 +233,7 @@ class RecycleBinViewModel(
     }
 
     /** 保留现有的文件，删掉回收站里的这几份 */
-    fun keepExisting(conflict: RestoreConflict) {
+    fun keepExisting(conflict: RestoreConflict, onDone: () -> Unit) {
         _conflict.value = null
         val label = if (conflict.thenArchive) "恢复并归档" else "恢复"
         appScope.launchCleanupOp(label, demo) {
@@ -235,6 +247,7 @@ class RecycleBinViewModel(
                 restoredText(report.groups.size, conflict.thenArchive),
                 if (failed > 0) "$failed 张恢复失败，请稍后重试" else null,
             ).joinToString("；").ifEmpty { null }
+            onMain(onDone)
         }
     }
 
@@ -255,9 +268,8 @@ class RecycleBinViewModel(
         else -> "已恢复并归档 $count 张，可在「归档」中查看"
     }
 
-    fun purge(imageIds: Collection<Long>, onDone: () -> Unit = {}): Boolean {
-        if (imageIds.isEmpty()) return false
-        return appScope.launchCleanupOp("永久删除", demo) {
+    fun purge(imageIds: Collection<Long>, onDone: () -> Unit) {
+        appScope.launchCleanupOp("永久删除", demo) {
             val records = records(imageIds)
             var purged = 0
             val started = System.nanoTime()
@@ -306,9 +318,8 @@ class RecycleBinViewModel(
     }
 
     /** 换回压缩前的文件 */
-    fun restoreOriginals(imageIds: Collection<Long>, onDone: () -> Unit = {}): Boolean {
-        if (imageIds.isEmpty()) return false
-        return appScope.launchCleanupOp("还原原图", demo) {
+    fun restoreOriginals(imageIds: Collection<Long>, onDone: () -> Unit) {
+        appScope.launchCleanupOp("还原原图", demo) {
             val ids = imageIds.toList()
             var restored = 0
             progress("正在还原原图…", ids.size) { report ->
@@ -321,15 +332,14 @@ class RecycleBinViewModel(
             }
             analytics?.originalsRestored("recycle_bin", ids.size, restored)
             CleanupOpState.message.value =
-                if (restored == ids.size) "已还原 $restored 张原图" else "已还原 $restored 张，${ids.size - restored} 张还原失败：文件已变化或无法访问"
+                if (restored == ids.size) "已还原 $restored 张原图" else "已还原 $restored 张，${ids.size - restored} 张还原失败：文件已变化、在回收站或无法访问"
             onMain(onDone)
         }
     }
 
     /** 保留压缩后的图片 */
-    fun deleteOriginals(imageIds: Collection<Long>, onDone: () -> Unit = {}): Boolean {
-        if (imageIds.isEmpty()) return false
-        return appScope.launchCleanupOp("删除原图", demo) {
+    fun deleteOriginals(imageIds: Collection<Long>, onDone: () -> Unit) {
+        appScope.launchCleanupOp("删除原图", demo) {
             val ids = imageIds.toList()
             var deleted = 0
             progress("正在删除原图…", ids.size) { report ->
@@ -403,8 +413,9 @@ class RecycleBinViewModel(
     }
 }
 
-/** 回收站里的图片行存的是内部路径，显示时换回原位置 */
+// 已移走的图片行存的是内部路径，显示时换回原位置
 internal fun TrashUnit.display(): ImageEntity = image.copy(path = originalPath, variantCount = files, variantBytes = bytes)
+private fun BackupUnit.display(): ImageEntity = image.copy(path = originalPath)
 
 /** 移入回收站或压缩的时间 */
 private fun GalleryTimelineItem.Photo.binTime(): Long = when (val tag = tag) {

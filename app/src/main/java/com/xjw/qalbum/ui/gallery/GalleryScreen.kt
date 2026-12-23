@@ -58,9 +58,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -93,6 +95,9 @@ import com.xjw.qalbum.ui.components.SectionHeader
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -225,7 +230,6 @@ fun GalleryScreen(
                     viewModel.archiveImages(ids) { count ->
                         Toast.makeText(context, archivedText(count, archiveVisible), Toast.LENGTH_SHORT).show()
                         clearSelection()
-                        items.refresh()
                     }
                 })
                 ToolbarIconAction(Icons.Outlined.Compress, "压缩", onClick = {
@@ -243,10 +247,7 @@ fun GalleryScreen(
         ids = selectedIds,
         viewModel = viewModel,
         onClose = { dialog = null },
-        onDone = {
-            clearSelection()
-            items.refresh()
-        },
+        onDone = clearSelection,
     )
 
     if (showPrefsSheet) {
@@ -265,22 +266,27 @@ fun GalleryScreen(
 /** 下拉刷新，只在用户主动下拉时显示指示器 */
 @Composable
 private fun RefreshableGrid(items: LazyPagingItems<*>, topInset: Dp = 0.dp, content: @Composable () -> Unit) {
-    var userRefreshing by remember { mutableStateOf(false) }
-    val refreshing = items.loadState.refresh is LoadState.Loading
-    LaunchedEffect(refreshing) { if (!refreshing) userRefreshing = false }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val state = rememberPullToRefreshState()
     PullToRefreshBox(
-        isRefreshing = userRefreshing,
+        isRefreshing = refreshing,
         onRefresh = {
-            userRefreshing = true
-            items.refresh()
+            scope.launch {
+                refreshing = true
+                items.refresh()
+                // 通常一瞬间就完成，指示器至少显示这么久
+                delay(500)
+                snapshotFlow { items.loadState.refresh }.first { it !is LoadState.Loading }
+                refreshing = false
+            }
         },
         state = state,
         modifier = Modifier.fillMaxSize(),
         indicator = {
             PullToRefreshDefaults.LoadingIndicator(
                 state = state,
-                isRefreshing = userRefreshing,
+                isRefreshing = refreshing,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset),
             )
         },
@@ -327,17 +333,13 @@ private fun SelectionDialogs(
             onDismiss = onClose,
             onConfirm = { subdir, alsoTrash ->
                 onClose()
-                viewModel.saveImages(ids, subdir, alsoTrash, includeArchived) { saved, failed -> finish(saveResultMessage(saved, failed)) }
+                viewModel.saveImages(ids, subdir, alsoTrash, includeArchived, ::finish)
             },
         )
         null -> Unit
     }
     deleteProgress?.let { PurgeProgressDialog(it) }
 }
-
-/** 说明失败的张数，它们不会移入回收站 */
-private fun saveResultMessage(saved: Int, failed: Int): String =
-    if (failed > 0) "已保存 $saved 张，$failed 张保存失败，未移入回收站" else "已保存 $saved 张"
 
 /** 归档页。归档的图只能在这里删除 */
 @Composable
@@ -433,7 +435,6 @@ fun ArchiveScreen(
                     viewModel.unarchiveImages(ids) { count ->
                         Toast.makeText(context, "已取消归档 $count 张", Toast.LENGTH_SHORT).show()
                         clearSelection()
-                        items.refresh()
                     }
                 })
                 ToolbarIconAction(Icons.Outlined.Compress, "压缩", onClick = {
@@ -452,10 +453,7 @@ fun ArchiveScreen(
         includeArchived = true,
         viewModel = viewModel,
         onClose = { dialog = null },
-        onDone = {
-            clearSelection()
-            items.refresh()
-        },
+        onDone = clearSelection,
     )
 }
 

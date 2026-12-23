@@ -80,11 +80,12 @@ import com.xjw.qalbum.ui.components.LoadingState
 import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
+import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ShapeIcon
 import com.xjw.qalbum.ui.components.ToolbarIconAction
 import com.xjw.qalbum.ui.components.ToolbarPrimaryAction
-import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.components.previewAt
 import com.xjw.qalbum.ui.sources.SourceSortMenuButton
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -116,7 +117,7 @@ fun RulePreviewScreen(
     var selected by rememberSaveable(rule.id, stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var confirmTrash by rememberSaveable { mutableStateOf(false) }
     var pendingTrash by remember { mutableStateOf<ImageEntity?>(null) }
-    var preview by remember { mutableStateOf<Pair<List<ImageEntity>, Int>?>(null) }
+    var preview by remember { mutableStateOf<PreviewSnapshot<ImageEntity>?>(null) }
     val selecting = selected.isNotEmpty()
     val count = stats?.count ?: 0
     val compressFirst = rule.action == RuleAction.COMPRESS
@@ -137,14 +138,12 @@ fun RulePreviewScreen(
             gridState.scrollToItem(0)
         }
     }
-    // 看图时压缩后，更新快照里的大小与压缩状态
-    LaunchedEffect(viewModel) {
-        viewModel.compressedChanges.collect { ids ->
-            val current = preview ?: return@collect
-            val refreshed = current.first.map { image -> if (image.id in ids) viewModel.entity(image.id) ?: image else image }
-            preview = preview?.let { refreshed to it.second }
-        }
+    // 操作或压缩后更新看图快照，没有图了就关闭
+    suspend fun refreshPreview() {
+        val images = viewModel.refreshed(preview?.items ?: return)
+        preview = preview?.with(images)
     }
+    LaunchedEffect(viewModel) { viewModel.compressedChanges.collect { refreshPreview() } }
 
     val topEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val topExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -203,11 +202,7 @@ fun RulePreviewScreen(
                     selectedIds = selected,
                     gridState = gridState,
                     badges = PhotoBadges(size = !sort.byDate, stack = rule.scope == RuleScope.PICTURE),
-                    onOpen = { image ->
-                        val loaded = items.itemSnapshotList.items.filterIsInstance<GalleryTimelineItem.Photo>().map { it.image }
-                        val index = loaded.indexOfFirst { it.id == image.id }
-                        if (index >= 0) preview = loaded to index
-                    },
+                    onOpen = { image -> preview = items.previewAt(image.id) { it.image } },
                     onSelectedIdsChange = { selected = it },
                     onColumnsChange = viewModel::setColumns,
                     sectionIds = viewModel::sectionIds,
@@ -275,23 +270,21 @@ fun RulePreviewScreen(
         )
     }
 
-    preview?.let { (list, start) ->
+    preview?.let { current ->
         FullScreenImagePager(
-            images = list,
-            startIndex = start,
+            images = current.items,
+            startIndex = current.start,
             onClose = { preview = null },
             onShare = { id -> viewModel.share(id) { context.startActivity(shareChooser(it)) } },
             exportSubdirs = exportSubdirs,
             onCreateSubdir = viewModel::createSubdir,
-            onSave = { id, subdir, alsoTrash -> viewModel.save(id, subdir, alsoTrash) { preview = preview?.without(id) } },
+            onSave = { image, subdir, alsoTrash -> viewModel.save(image.id, subdir, alsoTrash) { scope.launch { refreshPreview() } } },
             bottomBar = { image ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     PreviewAction(
                         icon = Icons.Outlined.Archive,
                         label = "归档",
-                        onClick = {
-                            if (viewModel.archive(listOf(image.id))) preview = preview?.without(image.id)
-                        },
+                        onClick = { viewModel.archive(listOf(image.id)) { scope.launch { refreshPreview() } } },
                     )
                     if (rule.compressible) {
                         PreviewAction(icon = Icons.Outlined.Compress, label = "压缩", onClick = { viewModel.compress(listOf(image.id)) })
@@ -305,7 +298,7 @@ fun RulePreviewScreen(
                         onDismiss = { pendingTrash = null },
                         onConfirm = {
                             pendingTrash = null
-                            if (viewModel.trash(listOf(target.id))) preview = preview?.without(target.id)
+                            viewModel.trash(listOf(target.id)) { scope.launch { refreshPreview() } }
                         },
                     )
                 }
@@ -394,13 +387,4 @@ private fun RuleHeader(
             running?.let { RunningCard(it, onCancel) }
         }
     }
-}
-
-/** 从看图快照移除一张并停在相邻的一张，没有了就关闭 */
-private fun Pair<List<ImageEntity>, Int>.without(id: Long): Pair<List<ImageEntity>, Int>? {
-    val index = first.indexOfFirst { it.id == id }
-    if (index < 0) return this
-    val remaining = first.filterNot { it.id == id }
-    if (remaining.isEmpty()) return null
-    return remaining to index.coerceAtMost(remaining.lastIndex)
 }

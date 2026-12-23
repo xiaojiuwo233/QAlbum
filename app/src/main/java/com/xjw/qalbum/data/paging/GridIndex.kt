@@ -5,18 +5,14 @@ import android.database.Cursor
 import android.database.CursorWindow
 import android.os.Build
 import android.os.CancellationSignal
-import android.os.Handler
-import android.os.Looper
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
-import androidx.room.InvalidationTracker
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.lang.ref.WeakReference
 
 /** 网格的有序清单：按显示顺序排好的 id 与各分组的张数。每次刷新只查一遍，翻页、分组标题、快速滚动与全选都从这里取 */
 class GridIndex(
@@ -87,31 +83,21 @@ private fun readIndex(cursor: Cursor, groupOf: (Long) -> Pair<Long, TimelineSect
 
 private const val WINDOW_BYTES = 32L * 1024 * 1024
 
-/** 按 [GridIndex] 分页：第一次加载时查清单（[index]），之后每页按 id 取整行（[rows]）；[tables] 有变化就失效 */
+/** 按 [GridIndex] 分页：第一次加载时取清单（[index]），之后每页按 id 取整行（[rows]） */
 internal class GridPagingSource<T : Any>(
-    private val db: RoomDatabase,
-    private val tables: Array<String>,
     private val index: suspend () -> GridIndex,
     private val rows: suspend (List<Long>) -> Map<Long, T>,
 ) : PagingSource<Int, T>() {
-    @Volatile private var loaded: LongArray? = null
-
-    /** 查清单期间表又变了 */
-    @Volatile private var outdated = false
+    private var ids: List<Long>? = null
 
     override val jumpingSupported: Boolean get() = true
 
-    /** 刷新位置由外层的 [GatedPagingSource] 决定 */
-    override fun getRefreshKey(state: PagingState<Int, T>): Int? = null
+    /** 刷新后停在原来的位置 */
+    override fun getRefreshKey(state: PagingState<Int, T>): Int? =
+        state.anchorPosition?.let { maxOf(0, it - state.config.initialLoadSize / 2) }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, T> {
-        val ids = loaded ?: run {
-            db.invalidationTracker.addObserver(SourceObserver(tables, this, db.invalidationTracker))
-            index().ids.also {
-                loaded = it
-                if (outdated) Handler(Looper.getMainLooper()).postDelayed(::invalidate, SETTLE_MS)
-            }
-        }
+        val ids = ids ?: index().ids.asList().also { ids = it }
         val key = params.key ?: 0
         val from: Int
         val until: Int
@@ -123,7 +109,7 @@ internal class GridPagingSource<T : Any>(
             from = if (key < ids.size) key else (ids.size - params.loadSize).coerceAtLeast(0)
             until = (from + params.loadSize).coerceAtMost(ids.size)
         }
-        val page = ids.asList().subList(from, until)
+        val page = ids.subList(from, until)
         val found = rows(page)
         if (invalid) return LoadResult.Invalid()
         return LoadResult.Page(
@@ -133,27 +119,5 @@ internal class GridPagingSource<T : Any>(
             itemsBefore = from,
             itemsAfter = ids.size - until,
         )
-    }
-
-    /** 清单没查完时先不作废，写入频繁时才能显示出来；查完再刷新 */
-    private fun onChanged() {
-        outdated = true
-        if (loaded != null) invalidate()
-    }
-
-    /** 只弱引用分页源，页面关掉后不占着整份清单 */
-    private class SourceObserver(tables: Array<String>, source: GridPagingSource<*>, private val tracker: InvalidationTracker) :
-        InvalidationTracker.Observer(tables) {
-        private val source = WeakReference(source)
-
-        override fun onInvalidated(tables: Set<String>) {
-            val current = source.get()
-            if (current == null || current.invalid) tracker.removeObserver(this) else current.onChanged()
-        }
-    }
-
-    private companion object {
-        /** 查清单期间表变了的，显示出来多久后再刷新 */
-        const val SETTLE_MS = 300L
     }
 }

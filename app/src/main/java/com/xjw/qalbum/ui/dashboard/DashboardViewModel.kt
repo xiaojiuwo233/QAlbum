@@ -6,10 +6,10 @@ import com.xjw.qalbum.access.ChatFeatures
 import com.xjw.qalbum.data.db.dao.CleanupDao
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.dao.OriginalBackupDao
-import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.domain.model.ScanProgress
 import com.xjw.qalbum.service.indexer.ScanController
 import com.xjw.qalbum.data.paging.calmDuringBulkWrites
+import com.xjw.qalbum.data.paging.throttle
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.stateIn
 import java.util.Calendar
 
 class DashboardViewModel(
-    private val imageRepository: ImageRepository,
+    private val images: ImageDao,
     private val scanController: ScanController,
     private val cleanupDao: CleanupDao,
     private val backups: OriginalBackupDao,
@@ -27,9 +27,9 @@ class DashboardViewModel(
 ) : ViewModel() {
 
     val uiState: StateFlow<DashboardUiState> = combine(
-        imageRepository.observeSourceBreakdown(),
+        images.observeSourceBreakdown().calmDuringBulkWrites().throttle(),
         cleanupDao.observeQuarantineStats().calmDuringBulkWrites(),
-        imageRepository.observeThumbnailTrashSummary(),
+        images.observeThumbnailTrashSummary().calmDuringBulkWrites(),
     ) { breakdown, quarantine, thumbnailTrash ->
         DashboardUiState(
             loaded = true,
@@ -48,7 +48,7 @@ class DashboardViewModel(
     )
 
     val cleanedStats: StateFlow<CleanedStats> =
-        combine(imageRepository.observeCleanedStats(), backups.observeFreedStats().calmDuringBulkWrites(), ::CleanedStats).stateIn(
+        combine(images.observeCleanedStats().calmDuringBulkWrites(), backups.observeFreedStats().calmDuringBulkWrites(), ::CleanedStats).stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = CleanedStats(),
@@ -58,7 +58,11 @@ class DashboardViewModel(
     val todayCleanedStats: StateFlow<CleanedStats> =
         flow {
             val since = startOfTodayMillis()
-            emitAll(combine(imageRepository.observeCleanedStatsSince(since), backups.observeFreedStatsSince(since).calmDuringBulkWrites(), ::CleanedStats))
+            emitAll(
+                combine(
+                    images.observeCleanedStatsSince(since).calmDuringBulkWrites(), backups.observeFreedStatsSince(since).calmDuringBulkWrites(), ::CleanedStats,
+                ),
+            )
         }
             .stateIn(
                 scope = viewModelScope,

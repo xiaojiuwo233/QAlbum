@@ -1,6 +1,5 @@
 package com.xjw.qalbum.ui.sources
 
-import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
@@ -15,7 +14,6 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QqAutoArchiveEntity
 import com.xjw.qalbum.data.paging.RefreshGate
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.data.repository.ImageRepository
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.qq.QqSourceRepository
@@ -26,15 +24,12 @@ import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.common.formatCountExact
+import com.xjw.qalbum.ui.common.saveResultText
 import com.xjw.qalbum.ui.components.ScrollDirectory
-import com.xjw.qalbum.ui.gallery.FileSize
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.IndexedGrid
-import com.xjw.qalbum.ui.gallery.StackedSize
-import com.xjw.qalbum.ui.gallery.withDateHeaders
-import com.xjw.qalbum.ui.gallery.withSizeHeaders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -76,17 +71,13 @@ data class QqTrashConfirmation(
 data class FacetLookup(val facet: QqSourceFacet?)
 
 /** 网格的查询条件 */
-private data class BrowseKey(val ids: QqScopeIds, val content: QqContent, val sort: SourceSort, val stacked: Boolean) {
-    /** 缩略图不合并 */
-    val stackedImages: Boolean get() = stacked && content == QqContent.IMAGES
-}
+private data class BrowseKey(val ids: QqScopeIds, val content: QqContent, val sort: SourceSort, val stacked: Boolean)
 
 /** 来源浏览页。张数与占用直接取统计缓存，操作在应用范围里执行，返回上一页也继续 */
 class QqSourceBrowseViewModel(
     val target: SourceBrowseTarget,
     private val repository: QqSourceRepository,
     private val settings: SettingsRepository,
-    private val images: ImageRepository,
     private val imageFiles: ImageFileManager,
     private val quarantine: QuarantineManager,
     private val archive: ArchiveManager,
@@ -95,6 +86,7 @@ class QqSourceBrowseViewModel(
     private val demo: DemoMode,
 ) : ViewModel() {
     private val dao = repository.dao
+    private val images = repository.db.imageDao()
 
     val content = MutableStateFlow(QqContent.IMAGES)
 
@@ -196,10 +188,8 @@ class QqSourceBrowseViewModel(
         .flatMapLatest { key ->
             val count = (filter.value ?: lookup.value?.facet)?.totalCount ?: 0
             val query = QqScopeSql.index(key.ids, key.content, key.sort, key.stacked, count)
-            val pages = grid.pages(query, key.sort, "images", "qq_image_contexts") { ids -> images.byIds(ids) }
-            if (key.sort.byDate) pages.withDateHeaders(grid.counts)
-            // 合并显示时按整组合计
-            else pages.withSizeHeaders(grid.counts, if (key.stackedImages) StackedSize else FileSize)
+            // 缩略图不合并
+            grid.images(query, key.sort, "images", "qq_image_contexts", stacked = key.stacked && key.content == QqContent.IMAGES)
         }
         .cachedIn(viewModelScope)
 
@@ -237,14 +227,30 @@ class QqSourceBrowseViewModel(
 
     suspend fun sectionIds(section: TimelineSection): List<Long> = grid.sectionIds(section)
 
-    /** 压缩后刷新看图快照里的一张 */
-    suspend fun entity(id: Long): ImageEntity? = images.getById(id)
+    /** 正在合并显示；缩略图不合并 */
+    private suspend fun stackedNow() = content.value == QqContent.IMAGES && settings.galleryStackVariants.first()
 
     /** 不足两个版本时为空 */
     suspend fun versionsOf(image: ImageEntity): List<ImageEntity> {
         val group = image.variantGroup ?: return emptyList()
-        if (image.variantCount < 2 || content.value != QqContent.IMAGES || !settings.galleryStackVariants.first()) return emptyList()
+        if (image.variantCount < 2 || !stackedNow()) return emptyList()
         return images.familyMembers(group).takeIf { it.size >= 2 }.orEmpty()
+    }
+
+    /** [ids] 有变化后更新看图快照 [pages]：不再列出的去掉，合并显示时换成同一张图现在的代表版本 */
+    suspend fun refreshed(pages: List<ImageEntity>, ids: Collection<Long>): List<ImageEntity> {
+        val changed = images.getAnyByIds(ids.toList())
+        val groups = changed.mapNotNull { it.variantGroup }.toSet()
+        val shown = if (content.value == QqContent.IMAGES) "active" else "thumbnail_trash"
+        val left = (changed + groups.flatMap { images.familyMembers(it) }).filter { it.status == shown }
+        val stacked = stackedNow()
+        return pages.mapNotNull { page ->
+            when {
+                page.id !in ids && (page.variantGroup == null || page.variantGroup !in groups) -> page
+                stacked && page.variantGroup != null -> left.firstOrNull { it.variantGroup == page.variantGroup && !it.variantHidden }
+                else -> left.firstOrNull { it.id == page.id }
+            }
+        }
     }
 
     fun share(id: Long, onReady: (ExternalViewTarget) -> Unit) {
@@ -304,28 +310,22 @@ class QqSourceBrowseViewModel(
         }
 
     /** 保存到相册；[alsoTrash] 为真时，只把保存成功的移入回收站。[whole] 为假时只处理保存的那个文件 */
-    fun save(ids: Collection<Long>, subdir: String?, alsoTrash: Boolean, whole: Boolean = true, onDone: (saved: Int) -> Unit = {}) {
+    fun save(ids: Collection<Long>, subdir: String?, alsoTrash: Boolean, whole: Boolean = true, onDone: () -> Unit) {
         if (ids.isEmpty() || demo.blocks()) return
-        val pictures = content.value == QqContent.IMAGES
         appScope.launch {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !imageFiles.canExportPreQ()) {
+            if (!imageFiles.canExport()) {
                 _message.value = "保存失败：请在系统设置中授予存储权限"
                 return@launch
             }
             val saved = imageFiles.exportAll(ids, subdir, from = "chat", thenTrash = alsoTrash)
-            val trashed = if (alsoTrash && saved.isNotEmpty()) {
-                val linked = whole && pictures && settings.galleryStackVariants.first()
-                refreshGate.hold { quarantine.quarantineBatch(saved.map { it to "保存后移入回收站" }, PictureDeleteOptions(linkedVersions = linked)) }
+            val trashed = if (alsoTrash) {
+                val options = PictureDeleteOptions(linkedVersions = whole && stackedNow())
+                refreshGate.hold { quarantine.quarantinePictures(saved, options, "保存后移入回收站") }.selectedProcessed
             } else {
-                0
+                null
             }
-            val failed = ids.size - saved.size
-            _message.value = buildString {
-                append("已保存 ${saved.size} 张")
-                if (alsoTrash) append("，移入回收站 $trashed 张")
-                if (failed > 0) append("；$failed 张保存失败，未移入回收站")
-            }
-            withContext(Dispatchers.Main) { onDone(saved.size) }
+            _message.value = saveResultText(ids.size, saved.size, trashed)
+            withContext(Dispatchers.Main) { onDone() }
         }
     }
 

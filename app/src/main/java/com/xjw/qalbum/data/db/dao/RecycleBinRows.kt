@@ -21,9 +21,11 @@ data class TrashUnit(
     @ColumnInfo(name = "q_bytes") val bytes: Long,
 )
 
-/** 压缩前保留的原图：[image] 是压缩后的图片，[originalSize] 是备份的大小 */
+/** 压缩前保留的原图：[image] 是压缩后的图片，[file] 是备份的位置，[originalSize] 是备份的大小 */
 data class BackupUnit(
     @Embedded val image: ImageEntity,
+    @ColumnInfo(name = "b_path") val originalPath: String,
+    @ColumnInfo(name = "b_file") val file: String,
     @ColumnInfo(name = "b_created") val createdAt: Long,
     @ColumnInfo(name = "b_expires") val expiresAt: Long,
     @ColumnInfo(name = "b_size") val originalSize: Long,

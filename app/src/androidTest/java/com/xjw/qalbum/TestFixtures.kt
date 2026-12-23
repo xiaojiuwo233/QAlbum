@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.room.withTransaction
-import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.google.protobuf.CodedOutputStream
 import com.xjw.qalbum.data.db.AppDatabase
@@ -16,7 +15,6 @@ import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
 import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
 import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
 import com.xjw.qalbum.data.db.entity.QqSourceFacetEntity
-import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSourceStatsBuilder
@@ -117,9 +115,6 @@ fun AppDatabase.exec(sql: String, vararg args: Any) = openHelper.writableDatabas
 fun AppDatabase.long(sql: String, vararg args: Any): Long = query(sql, args).use { it.moveToFirst(); it.getLong(0) }
 
 fun AppDatabase.int(sql: String, vararg args: Any): Int = long(sql, *args).toInt()
-
-/** 网格清单的 id，按显示顺序 */
-suspend fun AppDatabase.gridIds(query: SupportSQLiteQuery): List<Long> = ids(query)
 
 /** 查询结果的第一列 */
 fun AppDatabase.longs(sql: String, vararg args: Any): List<Long> = query(sql, args).use { c ->
