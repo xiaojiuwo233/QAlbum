@@ -133,6 +133,7 @@ val appModule = module {
     single { ArchiveManager(db = get(), settings = get(), appScope = get(), analytics = get()) }
     // 清理页、规则页的统计缓存（图片变了才重算，清理执行期间暂停）
     single { com.xjw.qalbum.data.db.StatsCache(db = get(), scope = get()) }
+    single { com.xjw.qalbum.data.preferences.LastRuleStats(context = get()) }
     single { ImageFileManager(context = get(), accessManager = get(), imageDao = get(), analytics = get()) }
     single { OriginalCompressor(context = get(), db = get(), accessManager = get(), fileOpsClient = get(), settings = get()) }
     single { CleanupRunner(quarantine = get(), compressor = get(), tasks = get(), appScope = get(), statsCache = get(), analytics = get()) }
@@ -249,6 +250,7 @@ val appModule = module {
             archive = get(),
             settings = get(),
             statsCache = get(),
+            lastStats = get(),
             chatFeatures = get(),
         )
     }

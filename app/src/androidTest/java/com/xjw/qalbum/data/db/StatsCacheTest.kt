@@ -2,7 +2,10 @@ package com.xjw.qalbum.data.db
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
+import com.xjw.qalbum.appContext
+import com.xjw.qalbum.data.db.dao.RuleStats
 import com.xjw.qalbum.data.paging.BulkWrites
+import com.xjw.qalbum.data.preferences.LastRuleStats
 import com.xjw.qalbum.imageRow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
 
-/** 统计缓存：再次订阅直接给缓存不重查；图片变了才重查；清理执行期间（hold）不查，结束后补上 */
+/** 统计缓存：再次订阅直接给缓存不重查；图片变了才重查；清理执行期间（hold）不查，结束后补上；规则的张数重开应用后还记得 */
 @RunWith(AndroidJUnit4::class)
 class StatsCacheTest {
     @get:Rule val database = TestDatabase("stats-cache-test.db")
@@ -62,6 +65,15 @@ class StatsCacheTest {
         db.imageDao().insertAll(listOf(image(2)))
         assertEquals(listOf(1, 2), withTimeout(10_000) { values.await() })
         watcher.cancel()
+    }
+
+    @Test
+    fun ruleNumbersAreRememberedPerOption() {
+        LastRuleStats(appContext)["test", 3] = RuleStats(12, 3_456_789_012)
+        val reopened = LastRuleStats(appContext)
+        assertEquals(RuleStats(12, 3_456_789_012), reopened["test", 3])
+        assertEquals(null, reopened["test", 6])
+        appContext.deleteSharedPreferences("rule_stats")
     }
 
     @Test

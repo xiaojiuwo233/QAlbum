@@ -7,6 +7,7 @@ import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.dao.CleanupDao
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.dao.RuleStats
+import com.xjw.qalbum.data.preferences.LastRuleStats
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.data.db.StatsCache
 import com.xjw.qalbum.service.cleanup.ArchiveManager
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -90,6 +92,7 @@ class CleanupViewModel(
     private val archive: ArchiveManager,
     private val settings: SettingsRepository,
     private val statsCache: StatsCache,
+    private val lastStats: LastRuleStats,
     chatFeatures: ChatFeatures,
 ) : ViewModel() {
 
@@ -143,9 +146,10 @@ class CleanupViewModel(
                 val part = rule.where(option, CleanupRule.today())
                 val key = ruleStatsKey(part, rule.scope)
                 statsCache.observe(key) { ruleDao.stats(RuleSql.stats(part, rule.scope)) }
+                    .onEach { lastStats[rule.id, option] = it }
                     .map<RuleStats, RuleCard> { RuleCard(rule, option, it) }
-                    // 还没算过（换了参数）先显示「统计中」；算过的立刻给缓存值
-                    .onStart { if (!statsCache.has(key)) emit(RuleCard(rule, option, null)) }
+                    // 这次打开还没算过：先显示上次的，从没算过的显示「统计中」
+                    .onStart { if (!statsCache.has(key)) emit(RuleCard(rule, option, lastStats[rule.id, option])) }
             }
 
     val running: StateFlow<CleanupRunner.Running?> = runner.running
