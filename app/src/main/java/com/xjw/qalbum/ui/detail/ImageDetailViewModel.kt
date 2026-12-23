@@ -176,7 +176,7 @@ class ImageDetailViewModel(
         // 保存的是整张图的代表版本时，才连同其他版本移走
         val whole = archiveOnly || (stacked && image.id == pageId)
         val trashed = quarantineManager.quarantinePictures(
-            listOf(image.id), PictureDeleteOptions(linkedVersions = whole, includeArchived = archiveOnly), "保存后移入回收站",
+            listOf(image.id), PictureDeleteOptions(linkedVersions = whole, includeShared = true, includeArchived = archiveOnly), "保存后移入回收站",
         ).selectedProcessed > 0
         _toast.value = if (trashed) "已保存并移入回收站" else "已保存，移入回收站失败"
     }

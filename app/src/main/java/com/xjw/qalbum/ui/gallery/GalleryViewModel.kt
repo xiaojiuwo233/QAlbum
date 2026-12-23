@@ -139,7 +139,7 @@ class GalleryViewModel(
             val trashed = if (alsoTrash) {
                 // 不合并显示时只处理选中的文件
                 val whole = includeArchived || settings.galleryStackVariants.first()
-                val options = PictureDeleteOptions(linkedVersions = whole, includeArchived = includeArchived)
+                val options = PictureDeleteOptions(linkedVersions = whole, includeShared = true, includeArchived = includeArchived)
                 refreshGate.hold { quarantineManager.quarantinePictures(saved, options, "保存后移入回收站") }.selectedProcessed
             } else {
                 null

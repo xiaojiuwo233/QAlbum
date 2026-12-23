@@ -301,7 +301,7 @@ class QqSourceBrowseViewModel(
                 return@launch
             }
             // 保存要一会儿，期间可能切换到缩略图
-            val options = PictureDeleteOptions(linkedVersions = whole && stackedNow())
+            val options = PictureDeleteOptions(linkedVersions = whole && stackedNow(), includeShared = true)
             val saved = imageFiles.exportAll(ids, subdir, from = "chat", thenTrash = alsoTrash)
             val trashed = if (alsoTrash) {
                 refreshGate.hold { quarantine.quarantinePictures(saved, options, "保存后移入回收站") }.selectedProcessed
