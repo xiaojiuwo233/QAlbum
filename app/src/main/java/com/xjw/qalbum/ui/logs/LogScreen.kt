@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.log.AppLog
 import com.xjw.qalbum.log.LogEntry
 import com.xjw.qalbum.log.LogLevel
+import com.xjw.qalbum.ui.anim.sharedContainer
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.components.BackButton
@@ -89,7 +90,6 @@ import com.xjw.qalbum.ui.components.ConfirmDialog
 import com.xjw.qalbum.ui.components.EmptyState
 import com.xjw.qalbum.ui.components.SearchField
 import com.xjw.qalbum.ui.settings.SettingsCategory
-import com.xjw.qalbum.ui.settings.settingsContainer
 import com.xjw.qalbum.ui.settings.settingsSharedKey
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -152,7 +152,7 @@ fun LogScreen(
 
     Scaffold(
         modifier = Modifier
-            .settingsContainer(settingsSharedKey(SettingsCategory.LOGS.route), sharedScope, animatedScope)
+            .sharedContainer(settingsSharedKey(SettingsCategory.LOGS.route), sharedScope, animatedScope)
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             // 标题栏、搜索与级别一起换底色

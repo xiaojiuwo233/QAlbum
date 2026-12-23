@@ -327,8 +327,8 @@ class OriginalCompressor(
                 val state = bound.callWithTimeout { it.statFiles(arrayOf(record.path)) }.first().split('|')
                 val stamp = when {
                     state[0] == "S" && state[1].toLongOrNull() == record.compressedSize -> state[3]
-                    // 压缩后的文件已被 QQ 清掉，原图直接放回；在回收站里的不算
-                    state[0] == "M" && images.getById(imageId)?.path == record.path -> ""
+                    // 压缩后的文件已被清掉或永久删除，原图直接放回；还在回收站里的不行
+                    state[0] == "M" && images.getById(imageId)?.status != "quarantined" -> ""
                     else -> return@withBound false
                 }
                 if (backups.markRestoring(record.id) != 1) return@withBound false
@@ -356,6 +356,7 @@ class OriginalCompressor(
 
     private suspend fun finishRestore(record: OriginalBackupEntity) {
         db.withTransaction {
+            images.restoreDeleted(record.imageId, record.path)
             // 还原后不再列入压缩规则
             images.applyOptimization(
                 record.imageId, record.originalSize, record.originalWidth, record.originalHeight,

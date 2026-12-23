@@ -59,6 +59,7 @@ import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.domain.model.ThemeSettings
 import com.xjw.qalbum.ui.anim.StaggeredEntrance
 import com.xjw.qalbum.ui.anim.pressScale
+import com.xjw.qalbum.ui.anim.sharedContainer
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.components.SegmentPosition
 import com.xjw.qalbum.ui.components.SegmentedGroup
@@ -198,7 +199,7 @@ private fun SettingsEntryItem(
         position = position,
         interactionSource = interaction,
         modifier = Modifier
-            .settingsContainer(settingsSharedKey(category.route), sharedScope, animatedScope)
+            .sharedContainer(settingsSharedKey(category.route), sharedScope, animatedScope)
             .pressScale(interaction),
         onClick = onClick,
         leading = { ShapeIcon(category.icon, containerColor = container, contentColor = content) },
@@ -231,7 +232,7 @@ private fun AccessStatusCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp)
-            .settingsContainer(settingsSharedKey(SettingsCategory.ACCESS.route), sharedScope, animatedScope)
+            .sharedContainer(settingsSharedKey(SettingsCategory.ACCESS.route), sharedScope, animatedScope)
             .pressScale(interaction),
     ) {
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {

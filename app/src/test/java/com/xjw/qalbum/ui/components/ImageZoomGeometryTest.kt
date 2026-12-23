@@ -56,6 +56,20 @@ class ImageZoomGeometryTest {
     }
 
     @Test
+    fun `旋转屏幕后长图仍占满宽度并停在原处`() {
+        val image = Size(1080f, 12960f)
+        val landscape = Size(2424f, 1080f)
+        val scale = ImageZoomGeometry.fillWidthScale(phone, image)
+        val half = ImageZoomGeometry.topAligned(scale, phone, image) * 0.5f
+        val (rotated, offset) = ImageZoomGeometry.resized(scale, half, phone, landscape, image)
+        assertEquals(ImageZoomGeometry.fillWidthScale(landscape, image), rotated, 0.001f)
+        assertEquals(ImageZoomGeometry.topAligned(rotated, landscape, image).y * 0.5f, offset.y, 0.5f)
+        // 普通图片放大的倍数不变，整张显示的仍是整张
+        assertEquals(2.5f, ImageZoomGeometry.resized(2.5f, Offset.Zero, phone, landscape, Size(4000f, 3000f)).first, 0.001f)
+        assertEquals(1f to Offset.Zero, ImageZoomGeometry.resized(1f, Offset.Zero, phone, landscape, image))
+    }
+
+    @Test
     fun `拖到边缘后横滑交给翻页`() {
         val long = Size(1080f, 12960f)
         val fill = ImageZoomGeometry.fillWidthScale(phone, long)

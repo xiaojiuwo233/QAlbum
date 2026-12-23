@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.TestSettings
 import com.xjw.qalbum.appContext
+import com.xjw.qalbum.data.db.RecycleBinSql
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.exec
@@ -122,6 +123,32 @@ class OriginalCompressorTest {
         assertArrayEquals(before, file.readBytes())
         assertEquals("active" to before.size.toLong(), db.imageDao().getById(id)!!.let { it.status to it.size })
         assertNull(db.originalBackupDao().getByImageId(id))
+    }
+
+    @Test
+    fun theOriginalComesBackAfterTheCompressedPictureWasDeletedButNotFromTheTrash() = runBlocking {
+        val (file, id) = original(2048, 1536)
+        val before = file.readBytes()
+        val compressor = compressor()
+        assertEquals(1, compressor.compress(listOf(id), QUALITY, MAX_SIDE).compressed)
+        val backup = File(db.originalBackupDao().getByImageId(id)!!.backupPath!!).also { backups += it }
+        file.delete()
+        db.exec("UPDATE images SET status = 'quarantine_pending' WHERE id = $id")
+        db.imageDao().finalizeQuarantine(listOf(id))
+        assertFalse(compressor.restore(id))
+        // 回收站页显示备份本身
+        val unit = db.cleanupDao().backupUnits(RecycleBinSql.backupUnits(listOf(id))).single()
+        assertEquals(listOf(file.path, backup.path), listOf(unit.originalPath, unit.file))
+
+        db.imageDao().markDeletedFromStatus(listOf(id), mtime, "quarantined")
+        // 同一位置后来的文件也已被 QQ 清掉
+        val later = db.imageDao().insert(imageRow(file.path, "chatraw", 5, status = "missing"))
+        assertTrue(compressor.restore(id))
+        assertArrayEquals(before, file.readBytes())
+        val row = db.imageDao().getById(id)!!
+        assertEquals(listOf("active", file.path, null), listOf(row.status, row.path, row.deletedAt))
+        assertEquals(before.size.toLong(), row.size)
+        assertEquals("missing", db.imageDao().getById(later)!!.status)
     }
 
     @Test

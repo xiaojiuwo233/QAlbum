@@ -53,6 +53,19 @@ internal object ImageZoomGeometry {
         return if (fitted.width > 0f) max(1f, viewport.width / fitted.width) else 1f
     }
 
+    /** 正常大小：长图宽度占满，其余整张 */
+    fun base(viewport: Size, image: Size): Float = if (isLong(viewport, image)) fillWidthScale(viewport, image) else 1f
+
+    /** 视口从 [from] 变成 [to]（如旋转屏幕）后的缩放与位置：相对正常大小的倍数不变，停在原来看的地方 */
+    fun resized(scale: Float, offset: Offset, from: Size, to: Size, image: Size): Pair<Float, Offset> {
+        if (scale <= 1f) return 1f to Offset.Zero
+        val next = max(1f, scale * base(to, image) / base(from, image))
+        val before = maxPan(scale, from, image)
+        val after = maxPan(next, to, image)
+        fun moved(value: Float, before: Float, after: Float) = if (before > 0f) value / before * after else 0f
+        return next to Offset(moved(offset.x, before.x, after.x), moved(offset.y, before.y, after.y))
+    }
+
     /** 图片顶边贴着视口顶边时的偏移 */
     fun topAligned(scale: Float, viewport: Size, image: Size): Offset =
         Offset(0f, maxPan(scale, viewport, image).y)

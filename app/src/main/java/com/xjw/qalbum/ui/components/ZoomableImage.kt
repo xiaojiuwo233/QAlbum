@@ -140,8 +140,7 @@ internal fun ZoomableImage(
     // 几何计算只看宽高比
     fun content(): Size = ratio()?.let { Size(it, 1f) } ?: imageSize
     fun isLong() = ImageZoomGeometry.isLong(viewportSize(), content())
-    /** 长图宽度占满，其余整张 */
-    fun base() = if (isLong()) ImageZoomGeometry.fillWidthScale(viewportSize(), content()) else 1f
+    fun base() = ImageZoomGeometry.base(viewportSize(), content())
     fun maxScale() = max(MAX_ZOOM, base() * MAX_ZOOM_OVER_BASE)
     fun clamp(value: Offset, atScale: Float) = ImageZoomGeometry.clamp(value, atScale, viewportSize(), content())
 
@@ -207,7 +206,15 @@ internal fun ZoomableImage(
             .distinctUntilChanged()
             .collect { latestOnZoomChanged(it) }
     }
+    var measured by remember { mutableStateOf(viewport) }
     LaunchedEffect(viewport, imageSize) {
+        if (viewport != measured && measured != IntSize.Zero) {
+            animation?.cancel()
+            val (nextScale, nextOffset) = ImageZoomGeometry.resized(scale, offset, measured.toSize(), viewportSize(), content())
+            scale = nextScale
+            offset = nextOffset
+        }
+        measured = viewport
         offset = clamp(offset, scale)
     }
     val displayed = imageSize != Size.Zero || placeholderSize != Size.Zero

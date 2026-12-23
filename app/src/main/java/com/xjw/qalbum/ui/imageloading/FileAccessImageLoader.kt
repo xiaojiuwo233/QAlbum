@@ -30,7 +30,6 @@ import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.fileops.BoundFileOps
-import com.xjw.qalbum.fileops.FileOpsClient
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.service.video.VideoProbe
@@ -103,16 +102,7 @@ internal class FdFastPath(
 
     /** 不可用或打不开时为 null，由调用方换其他方式 */
     suspend fun openRead(path: String): ParcelFileDescriptor? {
-        val mode = accessManager.current().getAccessMode()
-        var snapshot = bound.get()
-        if (snapshot != null && snapshot.mode != mode) {
-            if (bound.compareAndSet(snapshot, null)) snapshot.handle.close()
-            snapshot = bound.get()
-        }
-        if (snapshot == null) {
-            maybeBindAsync(mode)
-            return null
-        }
+        val snapshot = current() ?: return null
         return try {
             snapshot.handle.callWithTimeout(
                 timeoutMs = OPEN_TIMEOUT_MS,
@@ -130,6 +120,16 @@ internal class FdFastPath(
         }
     }
 
+    /** 当前访问方式的连接。换过访问方式的丢掉，没有时在后台建立并返回 null */
+    private suspend fun current(): ActiveBinding? {
+        val mode = accessManager.current().getAccessMode()
+        val active = bound.get()
+        if (active?.mode == mode) return active
+        if (active != null && bound.compareAndSet(active, null)) active.handle.close()
+        maybeBindAsync(mode)
+        return null
+    }
+
     /** 应用启动时先连接，Shizuku 启动特权进程要两三秒。没授权时不执行 */
     suspend fun warmUp() {
         val access = accessManager.current()
@@ -143,9 +143,7 @@ internal class FdFastPath(
     suspend fun awaitReady(timeoutMs: Long): Boolean {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (true) {
-            val mode = accessManager.current().getAccessMode()
-            if (bound.get()?.mode == mode) return true
-            maybeBindAsync(mode)
+            if (current() != null) return true
             if (SystemClock.elapsedRealtime() >= deadline) return false
             delay(100)
         }

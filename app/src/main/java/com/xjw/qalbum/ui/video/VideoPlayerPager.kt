@@ -428,6 +428,9 @@ private class PlayerState(private val context: Context, video: VideoEntity) {
     private var focus: AudioFocusRequest? = null
     private val audio = context.getSystemService(AudioManager::class.java)
 
+    /** 准备好就播放，期间切到后台则不播放 */
+    private var autoplay = true
+
     var prepared by mutableStateOf(false)
         private set
     var playing by mutableStateOf(false)
@@ -469,7 +472,7 @@ private class PlayerState(private val context: Context, video: VideoEntity) {
         mp.setOnPreparedListener {
             prepared = true
             duration = it.duration.toLong().coerceAtLeast(0L)
-            start()
+            if (autoplay) start()
         }
         mp.setOnVideoSizeChangedListener { _, width, height -> if (width > 0 && height > 0) aspect = width.toFloat() / height }
         mp.setOnInfoListener { _, what, _ ->
@@ -526,6 +529,7 @@ private class PlayerState(private val context: Context, video: VideoEntity) {
     }
 
     fun pause() {
+        autoplay = false
         val mp = player ?: return
         if (prepared && playing) mp.pause()
         playing = false

@@ -1,7 +1,6 @@
 package com.xjw.qalbum.ui.settings
 
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,11 +37,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import com.xjw.qalbum.ui.anim.sharedContainer
 import com.xjw.qalbum.ui.components.BackButton
 import com.xjw.qalbum.ui.components.ConnectedChoiceRow
 import com.xjw.qalbum.ui.components.SegmentPosition
@@ -54,25 +53,6 @@ import kotlinx.coroutines.launch
 
 /** 首页入口与二级页共用的共享元素键 */
 internal fun settingsSharedKey(route: String): String = "settings-container-$route"
-
-/** 没有 scope 时不做动画 */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-internal fun Modifier.settingsContainer(
-    key: String,
-    sharedScope: SharedTransitionScope?,
-    animatedScope: AnimatedVisibilityScope?,
-): Modifier {
-    if (sharedScope == null || animatedScope == null) return this
-    val boundsSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Rect>()
-    return with(sharedScope) {
-        this@settingsContainer.sharedBounds(
-            sharedContentState = rememberSharedContentState(key = key),
-            animatedVisibilityScope = animatedScope,
-            boundsTransform = { _, _ -> boundsSpec },
-        )
-    }
-}
 
 /** 新的提示代替还在显示的旧提示 */
 internal class SettingsNotifier(private val host: SnackbarHostState, private val scope: CoroutineScope) {
@@ -100,7 +80,7 @@ internal fun SettingsPageScaffold(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = Modifier
-            .settingsContainer(settingsSharedKey(category.route), sharedScope, animatedScope)
+            .sharedContainer(settingsSharedKey(category.route), sharedScope, animatedScope)
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeFlexibleTopAppBar(
