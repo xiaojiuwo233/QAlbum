@@ -80,8 +80,11 @@ class ScanPipelineTest {
 
     private fun aidl(): ScanTransport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
 
-    private fun scan(pipeline: ScanPipeline = pipeline(), root: File = this.root): ScanProgress =
-        runBlocking { pipeline.scan(root.path, ScanMode.FULL).last() }
+    private fun scan(pipeline: ScanPipeline = pipeline(), root: File = this.root): ScanProgress {
+        // 与上一次扫描不能在同一毫秒
+        Thread.sleep(2)
+        return runBlocking { pipeline.scan(root.path, ScanMode.FULL).last() }
+    }
 
     private fun active(file: File): Int = db.int("SELECT COUNT(*) FROM images WHERE path = ? AND status = 'active'", file.path)
 
@@ -127,8 +130,13 @@ class ScanPipelineTest {
         scan()
         val other = File(base, "other/chatpic")
         val b = File(other, "chatraw/xyz/Cache_b").apply { parentFile!!.mkdirs(); writeBytes(solidJpeg(8, 8)) }
+        runBlocking { db.qqSourceDao().setCompleteReadAt(5) }
+        scan()
+        assertEquals(5L, db.long("SELECT complete_read_at FROM qq_source_cache"))
         scan(root = other)
         assertEquals(listOf(0, 1), listOf(a, b).map(::active))
+        // 上次读取的是另一个 QQ 的聊天记录，不能再用来判断
+        assertEquals(0L, db.long("SELECT complete_read_at FROM qq_source_cache"))
         scan()
         assertEquals(listOf(1, 0), listOf(a, b).map(::active))
     }

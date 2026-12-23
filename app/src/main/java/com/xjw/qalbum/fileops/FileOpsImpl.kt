@@ -447,6 +447,10 @@ internal object FileOpsImpl {
         return "${stat.st_dev}:${stat.st_ino}:${stat.st_size}:$modified:$changed"
     }
 
+    /** [statFiles] 的一项里精确到微秒的修改时间，Android 8.0 上没有 */
+    fun preciseMtime(state: String): Long? = state.split('|').getOrNull(3)?.split(':')?.takeIf { it.size == 7 }
+        ?.let { it[3].toLong() * 1_000_000 + it[4].toLong() / 1_000 }
+
     /** 拒绝修改 QQ 的数据库。按解析符号链接后的真实路径判断，父目录的结果缓存下来 */
     private class MutationGuard {
         private val dirs = HashMap<String, String>()

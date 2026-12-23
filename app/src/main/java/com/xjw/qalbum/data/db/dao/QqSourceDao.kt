@@ -371,7 +371,8 @@ interface QqSourceDao {
         MAX(o.sent_original) AS sentOriginal
         FROM (SELECT f.id AS id FROM images i CROSS JOIN qq_origins f ON f.family = i.variant_group WHERE i.id = :imageId
             UNION SELECT f.origin_id FROM images i CROSS JOIN qq_origin_families f ON f.family = i.variant_group WHERE i.id = :imageId
-            UNION SELECT p.origin_id FROM images i CROSS JOIN qq_origin_paths p ON p.path = i.path WHERE i.id = :imageId) l
+            UNION SELECT p.origin_id FROM images i LEFT JOIN quarantine q ON q.image_id = i.id
+                CROSS JOIN qq_origin_paths p ON p.path = COALESCE(q.original_path, i.path) WHERE i.id = :imageId) l
         CROSS JOIN qq_origins o ON o.id = l.id
         CROSS JOIN qq_source_facets c ON c.id = o.conversation_id
         CROSS JOIN qq_source_facets s ON s.id = o.sender_id
@@ -523,7 +524,7 @@ object QqScopeSql {
     /** 按范围归档的图片 */
     fun archiveIds(ids: QqScopeIds): SupportSQLiteQuery {
         val (scopeSql, args) = scope(ids)
-        return query("SELECT i.id FROM images i WHERE i.status IN ('active', 'thumbnail_trash', 'missing') AND +i.is_protected = 0 AND $scopeSql ORDER BY i.id", args)
+        return query("SELECT i.id FROM images i WHERE +i.status IN ('active', 'thumbnail_trash', 'missing') AND +i.is_protected = 0 AND $scopeSql ORDER BY i.id", args)
     }
 
     /** 可清理的图片 */

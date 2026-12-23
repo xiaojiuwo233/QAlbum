@@ -19,6 +19,7 @@ import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsClient
+import com.xjw.qalbum.fileops.FileOpsImpl
 import com.xjw.qalbum.log.AppLog
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.QuarantineManager
@@ -257,8 +258,9 @@ class QqSourceRepository(
                     stage = "source_stats"
                     val statsStarted = System.currentTimeMillis()
                     val statsLabel = "整理来源统计"
-                    _progress.value = QqSourceProgress(statsLabel)
-                    stats.update(baseline) { _progress.value = QqSourceProgress(statsLabel, (it * 1000).toLong(), 1000) }
+                    // 停下后也要在后台接着整理，所以不提供停止
+                    _progress.value = QqSourceProgress(statsLabel, cancellable = false)
+                    stats.update(baseline) { _progress.value = QqSourceProgress(statsLabel, (it * 1000).toLong(), 1000, cancellable = false) }
                     settings.setQqReadBaseline(null)
                     val previewsStarted = System.currentTimeMillis()
                     statsMs = previewsStarted - statsStarted
@@ -267,7 +269,9 @@ class QqSourceRepository(
                     val label = "关联发送图片的预览"
                     _progress.value = QqSourceProgress(label)
                     val ops = bound
-                    QqSentPreviewLinker(db) { path ->
+                    QqSentPreviewLinker(
+                        db, times = { paths -> ops.callWithTimeout { it.statFiles(paths.toTypedArray()) }.map(FileOpsImpl::preciseMtime) },
+                    ) { path ->
                         ops.callWithTimeout(onAbandoned = { it?.close() }) { it.openRead(path) }
                             ?.let(ParcelFileDescriptor::AutoCloseInputStream)
                     }.link(accounts.mapNotNull { dao.facetId(1, opaqueKey(it.key, "sender", it.uid)) }) { done, total ->
@@ -289,8 +293,8 @@ class QqSourceRepository(
                 }
                 settings.setQqSourcesComplete(complete)
                 if (complete) {
-                    // 各账号从头读的时间可能不同，以最早的为准
-                    dao.setCompleteReadAt(dao.oldestFullRead(accounts.map { it.key }) ?: readStart)
+                    // 各账号从头读的时间可能不同，以最早的为准。换了图片目录还没扫描时，库里是另一个 QQ 的图，不能用这次的
+                    if (!db.dirSnapshotDao().anyOutside("$root/", "${root}0")) dao.setCompleteReadAt(dao.oldestFullRead(accounts.map { it.key }) ?: readStart)
                     if (fullPass) settings.setQqParseVersion(QqPictureCodec.PARSE_VERSION)
                 }
                 Timber.i("QQ source read: accounts=%d/%d complete=%s fullPass=%s pictures=%d skipped=%d unreadable=%d incompleteTables=%d",

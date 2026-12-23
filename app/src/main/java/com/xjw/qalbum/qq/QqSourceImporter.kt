@@ -37,6 +37,8 @@ private class Facet(val kind: Int, val key: String, val chatType: Int) {
     var saved: QqSourceFacetEntity? = null
     val id: Long get() = saved!!.id
     @Volatile var name = ""
+    /** [name] 取自什么时候的消息 */
+    var namedAt = 0L
     var latest = 0L
     /** 会话里各发送人最近的群名片 */
     val members = HashMap<Facet, Member>()
@@ -137,7 +139,8 @@ internal class QqSourceImporter(private val db: AppDatabase) {
             val extra = chunk.filter { it.families.isNotEmpty() || it.paths.isNotEmpty() }
             val registered = if (reparse || extra.isEmpty()) emptySet() else dao.originIds(extra.map { it.key }).mapTo(HashSet()) { it.messageKey }
             // 整段都读过就不用再插入
-            if (dao.markSeen(chunk.map { it.key }, readStart) < chunk.size) dao.insertOrigins(chunk.map { it.entity(readStart) })
+            val known = dao.markSeen(chunk.map { it.key }, readStart)
+            if (known < chunk.size) dao.insertOrigins(chunk.map { it.entity(readStart) })
             val register = extra.filter { it.key !in registered }
             if (register.isNotEmpty()) {
                 val idOf = dao.originIds(register.map { it.key }).associate { it.messageKey to it.id }
@@ -145,7 +148,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                 dao.insertPaths(register.flatMap { source -> source.paths.map { QqOriginPathEntity(it, idOf.getValue(source.key)) } })
             }
             // 按属性分组，只写有变化的
-            if (reparse) chunk.groupBy { it.picture.run { Triple(picType, picSubType, original) } }.forEach { (info, group) ->
+            if (reparse && known > 0) chunk.groupBy { it.picture.run { Triple(picType, picSubType, original) } }.forEach { (info, group) ->
                 dao.updatePictureInfo(group.map { it.key }, info.first, info.second, info.third)
             }
         }
@@ -222,7 +225,11 @@ private class QqSources(private val account: QqAccount, private val names: QqNam
         val historicalNickname = cleanHistoricalName(values[8], senderUin)
         val memberName = historicalCard.ifBlank { member.card }
         val senderName = profile.displayName.ifBlank { historicalNickname.ifBlank { member.nickname.ifBlank { memberName } } }
-        if (senderName.isNotBlank()) sender.name = senderName
+        // 没有缓存资料的，以最近一条消息里的昵称为准
+        if (senderName.isNotBlank() && (profile.displayName.isNotBlank() || record.sentAt >= sender.namedAt)) {
+            sender.name = senderName
+            sender.namedAt = record.sentAt
+        }
         if (conversationName.isNotBlank()) conversation.name = conversationName
 
         fun add(key: Long, picture: QqPictureElement, to: Facet, card: String) {

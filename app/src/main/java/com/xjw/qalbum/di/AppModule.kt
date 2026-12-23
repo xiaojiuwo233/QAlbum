@@ -117,7 +117,7 @@ val appModule = module {
             imageDao = get(), openTransport = transports::create, tasks = get(), appScope = get(),
         )
     }
-    single { ScanController(settings = get(), pipeline = get(), tasks = get(), sizeBackfill = get(), analytics = get()) }
+    single { ScanController(settings = get(), pipeline = get(), tasks = get(), sizeBackfill = get(), statsCache = get(), analytics = get()) }
 
     // ---- 清理 ----
 

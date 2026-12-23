@@ -47,14 +47,15 @@ object QqSourceStatsSql {
             "thumb_count = thumb_count + " + added(::thumb, false),
             "thumb_bytes = thumb_bytes + " + added(::thumb, true),
         ).joinToString(", ")
+        // `+` 让它按图片查，否则会翻遍这个发送人的全部图片
         fun first(where: String) = "NOT EXISTS (SELECT 1 FROM qq_image_contexts WHERE image_id = NEW.image_id AND $where)"
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS qq_stats_context_insert
             AFTER INSERT ON qq_image_contexts WHEN $CLEAN
             BEGIN
               UPDATE qq_source_facets SET $additions WHERE id = NEW.conversation_id
-                AND ${first("conversation_id = NEW.conversation_id AND sender_id <> NEW.sender_id")};
+                AND ${first("+conversation_id = NEW.conversation_id AND sender_id <> NEW.sender_id")};
               UPDATE qq_source_facets SET $additions WHERE id = NEW.sender_id
-                AND ${first("sender_id = NEW.sender_id AND conversation_id <> NEW.conversation_id")};
+                AND ${first("+sender_id = NEW.sender_id AND conversation_id <> NEW.conversation_id")};
               UPDATE qq_source_cache SET $additions WHERE id = 1
                 AND ${first("(conversation_id <> NEW.conversation_id OR sender_id <> NEW.sender_id)")};
             END""")

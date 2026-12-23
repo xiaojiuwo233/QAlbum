@@ -13,6 +13,10 @@ interface DirSnapshotDao {
     @Query("SELECT * FROM dir_snapshots")
     suspend fun listAll(): List<DirSnapshotEntity>
 
+    /** 上次扫描的是不是 [low]–[high] 之外的目录 */
+    @Query("SELECT EXISTS(SELECT 1 FROM dir_snapshots WHERE dir_path < :low OR dir_path >= :high)")
+    suspend fun anyOutside(low: String, high: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<DirSnapshotEntity>)
 

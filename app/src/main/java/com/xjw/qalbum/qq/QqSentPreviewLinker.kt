@@ -21,6 +21,8 @@ import kotlin.math.abs
  */
 internal class QqSentPreviewLinker(
     private val db: AppDatabase,
+    /** 各文件精确到微秒的修改时间，取不到为 null */
+    private val times: suspend (paths: List<String>) -> List<Long?> = { paths -> paths.map { null } },
     private val open: suspend (path: String) -> InputStream?,
 ) {
     /** [selfSenders] 是各账号自己作为发送人的编号，返回认出的张数 */
@@ -39,7 +41,7 @@ internal class QqSentPreviewLinker(
             namedByOwnContent(candidate.previewPath)?.let { named[candidate.previewId] = it }
             onProgress(index + 1, previews.size)
         }
-        val raws = rawsOf(candidates.filter { named[it.previewId] == true })
+        val raws = rawsOf(precise(candidates.filter { named[it.previewId] == true }))
         val now = System.currentTimeMillis()
         db.withTransaction {
             // 读不了的不记，下次再核对
@@ -49,6 +51,17 @@ internal class QqSentPreviewLinker(
         mergeFamilies(db)
         Timber.i("QQ sent previews: candidates=%d readable=%d paired=%d", previews.size, named.size, raws.size)
         return raws.size
+    }
+
+    /** 库里的时间只到秒，连发几张时分不出先后，换成磁盘上更精确的 */
+    private suspend fun precise(candidates: List<QqPreviewCandidate>): List<QqPreviewCandidate> {
+        val exact = HashMap<String, Long>()
+        candidates.flatMapTo(LinkedHashSet()) { listOf(it.previewPath, it.rawPath) }.chunked(STAT_CHUNK).forEach { page ->
+            page.zip(times(page)) { path, time -> if (time != null) exact[path] = time }
+        }
+        return candidates.map {
+            it.copy(previewTime = exact[it.previewPath] ?: (it.previewTime * 1_000), rawTime = exact[it.rawPath] ?: (it.rawTime * 1_000))
+        }
     }
 
     /** 文件名是否按自己的内容命名，读不了时为 null */
@@ -80,6 +93,7 @@ internal class QqSentPreviewLinker(
         const val BEFORE_MS = 10_000L
         const val AFTER_MS = 2_000L
         private const val MAX_BYTES = 32L * 1024 * 1024
+        private const val STAT_CHUNK = 500
 
         /** 把预览并进原图那一家，并重算两边的家族。每次扫描后都要执行：重新入库的预览家族键会按路径重算 */
         suspend fun mergeFamilies(db: AppDatabase) {
@@ -116,9 +130,10 @@ internal class QqSentPreviewLinker(
             }
         }
 
+        /** 预览在原图之后写入；时间反过来的排在最后 */
         private fun score(candidate: QqPreviewCandidate): Long {
             val gap = candidate.previewTime - candidate.rawTime
-            return if (gap >= 0) gap else -gap * 4
+            return if (gap >= 0) gap else BEFORE_MS * 1_000 - gap
         }
 
         /** 宽高比相差 5% 以内，否则不会是同一张图；读不到宽高时不比较 */

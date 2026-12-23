@@ -3,6 +3,8 @@ package com.xjw.qalbum.service.indexer
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.analytics.elapsedMs
 import com.xjw.qalbum.analytics.scanFinished
+import com.xjw.qalbum.data.db.StatsCache
+import com.xjw.qalbum.data.db.StatsCache.Companion.holding
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.domain.model.ScanProgress
 import com.xjw.qalbum.service.work.BackgroundTasks
@@ -28,6 +30,8 @@ class ScanController(
     private val pipeline: ScanPipeline,
     private val tasks: BackgroundTasks,
     private val sizeBackfill: ImageSizeBackfill,
+    /** 扫描期间暂停统计 */
+    private val statsCache: StatsCache? = null,
     private val analytics: Analytics? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -83,7 +87,7 @@ class ScanController(
                 var last: ScanProgress? = null
                 try {
                     val root = settings.chatpicPath.first()
-                    if (automatic) {
+                    if (automatic) statsCache.holding {
                         pipeline.scan(root, mode).collect { p ->
                             last = p
                             setProgressIfCurrent(self, p)
@@ -91,13 +95,15 @@ class ScanController(
                     } else {
                         // 登记为后台任务，切到后台也继续
                         tasks.track(if (mode == ScanMode.INCREMENTAL) "扫描图片" else "全量扫描图片") { handle ->
-                            pipeline.scan(root, mode).collect { p ->
-                                last = p
-                                setProgressIfCurrent(self, p)
-                                when (p) {
-                                    is ScanProgress.Enumerating -> handle.update("正在比对目录，已发现 ${p.total} 个")
-                                    is ScanProgress.Indexing -> handle.update("已扫描 ${p.processed} / ${p.total} 个目录", p.processed.toLong(), p.total.toLong())
-                                    else -> Unit
+                            statsCache.holding {
+                                pipeline.scan(root, mode).collect { p ->
+                                    last = p
+                                    setProgressIfCurrent(self, p)
+                                    when (p) {
+                                        is ScanProgress.Enumerating -> handle.update("正在比对目录，已发现 ${p.total} 个")
+                                        is ScanProgress.Indexing -> handle.update("已扫描 ${p.processed} / ${p.total} 个目录", p.processed.toLong(), p.total.toLong())
+                                        else -> Unit
+                                    }
                                 }
                             }
                         }

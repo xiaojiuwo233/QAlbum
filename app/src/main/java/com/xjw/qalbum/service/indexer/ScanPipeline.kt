@@ -184,6 +184,8 @@ class ScanPipeline(
                     }
                     send(ScanProgress.Enumerating(fsDirs.size))
                 }
+                // 上次完整读取的可能是另一个 QQ，重新读取后才能判断聊天记录是否已删除
+                if (elsewhere.isNotEmpty()) db.qqSourceDao().setCompleteReadAt(0)
                 Timber.i("ScanPipeline: ${goneDirs.size} dirs vanished, rows marked missing")
             }
 

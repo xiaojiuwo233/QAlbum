@@ -1,5 +1,6 @@
 package com.xjw.qalbum.fileops
 
+import android.os.Build
 import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -115,6 +116,17 @@ class FileOpsTreeTest {
         write("cache/mid", 60)
         val children = FileOpsImpl.largestChildren("${root.path}/cache", 2).toList()
         assertEquals(listOf("D|2|100|dir", "F|1|60|mid"), children)
+    }
+
+    @Test
+    fun filesWrittenInTheSameSecondStillHaveAnOrder() {
+        // 系统记录时间的间隔是几毫秒
+        val files = (1..5).map { n -> write("order/$n", n).also { Thread.sleep(20) } }
+        val times = FileOpsImpl.statFiles(files.map { it.path }.toTypedArray()).map(FileOpsImpl::preciseMtime)
+        // Android 8.0 只能精确到秒
+        if (Build.VERSION.SDK_INT < 27) return assertEquals(files.map { null }, times)
+        assertEquals(times.map { it!! }.distinct().sorted(), times)
+        assertTrue(times.first()!! / 1_000 in files.first().lastModified() - 1_000..System.currentTimeMillis())
     }
 
     @Test

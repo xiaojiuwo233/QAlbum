@@ -1,6 +1,7 @@
 package com.xjw.qalbum.service.indexer
 
 import com.xjw.qalbum.data.db.dao.ImageDao
+import com.xjw.qalbum.data.paging.BulkWrites
 import com.xjw.qalbum.service.indexer.transport.ScanTransport
 import com.xjw.qalbum.service.work.BackgroundTasks
 import kotlinx.coroutines.CancellationException
@@ -45,7 +46,7 @@ class ImageSizeBackfill(
         try {
             // shell 读不了宽高，留到有特权服务时再补
             if (!transport.readsImageSizes) return
-            fill(transport, pending) { done -> handle.update("已读取 $done / $pending 张", done.toLong(), pending.toLong()) }
+            BulkWrites.hold { fill(transport, pending) { done -> handle.update("已读取 $done / $pending 张", done.toLong(), pending.toLong()) } }
         } finally {
             transport.close()
         }

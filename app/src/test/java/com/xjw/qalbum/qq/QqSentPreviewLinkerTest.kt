@@ -41,9 +41,10 @@ class QqSentPreviewLinkerTest {
 
     @Test
     fun `优先配预览之前写入的原图`() {
+        // 下一张的原图紧接着写入，离得更近也不是它
         val pairs = listOf(
             candidate(1, 1_000, "before", 800),
-            candidate(1, 1_000, "after", 1_100),
+            candidate(1, 1_000, "after", 1_010),
         ).pairs()
         assertEquals(mapOf(1L to "before"), pairs)
     }
