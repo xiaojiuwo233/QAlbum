@@ -32,12 +32,11 @@ import java.time.ZoneId
         // 否则极端并发下的双插会静默写入重复行且无任何约束拦截。
         Index(value = ["path"], unique = true),
         Index("variant_group"),
-        // 合并显示下按大小排序（同 size 索引的用法：按序走索引、逐行核对条件）
-        Index("variant_bytes"),
         Index("status"),
-        Index("mtime"),
-        // size 是「大到小」排序与清理规则聚合的高频排序列；25w 图无索引会退化成全表 filesort。
-        Index("size"),
+        // 图库合并显示的翻页（按时间、按整组大小）：排好序，取 id、数总数只读索引，翻到哪里都一样快。
+        // variant_hidden 放最前：status 打头的话，只按 status 统计的查询会误选它，变成乱序逐张回表。
+        Index("variant_hidden", "status", "mtime"),
+        Index("variant_hidden", "status", "variant_bytes"),
         // 分桶计数覆盖索引：observeTimelineDateBucketCounts / 归档页分桶
         // 只扫索引条目做 GROUP BY date_bucket，免 200w 行全表逐行 strftime。
         Index("status", "source_type", "date_bucket", "is_protected", "variant_hidden"),

@@ -226,8 +226,8 @@ sealed class CleanupRule(val id: String) {
     }
 
     companion object {
-        /** 图库里看得到的每张图（家族代表图）、未归档 */
-        const val PICTURE = "i.status = 'active' AND i.source_type <> 'chatthumb' AND i.variant_hidden = 0 AND i.is_protected = 0"
+        /** 图库里看得到的每张图（家族代表图）、未归档。`+` 避开图库翻页的索引：规则还要看图片的其他信息，按时间顺序逐张回表更慢 */
+        const val PICTURE = "i.status = 'active' AND i.source_type <> 'chatthumb' AND +i.variant_hidden = 0 AND i.is_protected = 0"
         private const val SLIM_MIN_BYTES = 1_048_576L
         private const val DAY_MS = 24L * 60 * 60 * 1000
 

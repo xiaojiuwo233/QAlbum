@@ -322,6 +322,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v29 → v30：只换索引。图库翻页原来没有合用的索引，每翻一页都要把全部图片读出来重排；换成两个按显示顺序排好的，
+         * 翻到哪里都只读索引里的一小段。单列的时间、大小、整组大小三个索引没有查询用得上，删掉。
+         * 建索引在内存里排序，五十万张在模拟器上约一秒。
+         */
+        val MIGRATION_29_30 = object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                DatabaseUpgrade.report("整理图库索引")
+                listOf("mtime", "size", "variant_bytes").forEach { db.execSQL("DROP INDEX IF EXISTS `index_images_$it`") }
+                listOf("mtime", "variant_bytes").forEach {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_images_variant_hidden_status_$it` ON `images` (`variant_hidden`, `status`, `$it`)")
+                }
+            }
+        }
+
         /** v25 → v26：压缩记录记下省下的空间何时腾出来（首页「今日已清理」算压缩省下的） */
         val MIGRATION_25_26 = object : Migration(25, 26) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -363,7 +378,7 @@ abstract class AppDatabase : RoomDatabase() {
         const val DB_NAME = "qalbum.db"
 
         /** 当前数据库版本（启动时据此判断要不要显示升级进度） */
-        const val VERSION = 29
+        const val VERSION = 30
 
         /** v1 → v2：增加 OCR 全文索引（FTS4，v20 随 OCR 一起删除）。 */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -930,6 +945,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
             MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24,
             MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
+            MIGRATION_29_30,
         )
 
         /** 每个迁移开始时报告升级到哪一版（升级弹窗里显示），具体步骤由迁移自己细报 */

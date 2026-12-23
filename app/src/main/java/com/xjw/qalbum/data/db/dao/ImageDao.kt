@@ -344,38 +344,35 @@ interface ImageDao {
     )
 
     // ---- 时间线分页 ----
+    // 只取 id，整行由 IdPagingSource 按页再读。合并显示的（Stacked）只看 variant_hidden 与 status：active 的行里没有
+    // 缩略图（入库就是 thumbnail_trash），再写上 source_type 索引里就缺一列，每行都要回表。
 
-    /** 时间线视图：缩略图不进入图库。 */
-    @Query("""
-        SELECT * FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-        ORDER BY mtime DESC, id DESC
-    """)
-    fun pagingActiveTimeline(stacked: Boolean): PagingSource<Int, ImageEntity>
+    /** 新到旧，合并显示 */
+    @Query("SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY mtime DESC, id DESC")
+    fun pagingStackedTimeline(): PagingSource<Int, IdRow>
 
-    /** 时间线视图（旧到新）：mtime 升序。 */
-    @Query("""
-        SELECT * FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND (:stacked = 0 OR variant_hidden = 0)
-        ORDER BY mtime ASC, id ASC
-    """)
-    fun pagingActiveTimelineByDateAsc(stacked: Boolean): PagingSource<Int, ImageEntity>
+    /** 旧到新，合并显示 */
+    @Query("SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY mtime, id")
+    fun pagingStackedTimelineByDateAsc(): PagingSource<Int, IdRow>
 
-    /** 时间线视图（大到小）：size 降序，走 index_images_size 避免 25w 图 filesort。 */
-    @Query("""
-        SELECT * FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb'
-        ORDER BY size DESC, id DESC
-    """)
-    fun pagingActiveTimelineBySize(): PagingSource<Int, ImageEntity>
+    /** 大到小，合并显示：按整组合计 */
+    @Query("SELECT id FROM images WHERE variant_hidden = 0 AND status = 'active' ORDER BY variant_bytes DESC, id DESC")
+    fun pagingStackedTimelineBySize(): PagingSource<Int, IdRow>
 
-    /** 合并显示的大到小：按整组合计（variant_bytes）降序，走 index_images_variant_bytes */
-    @Query("""
-        SELECT * FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0
-        ORDER BY variant_bytes DESC, id DESC
-    """)
-    fun pagingStackedTimelineBySize(): PagingSource<Int, ImageEntity>
+    /** 新到旧，各版本分开显示 */
+    @Query("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' ORDER BY mtime DESC, id DESC")
+    fun pagingActiveTimeline(): PagingSource<Int, IdRow>
+
+    /** 旧到新，各版本分开显示 */
+    @Query("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' ORDER BY mtime, id")
+    fun pagingActiveTimelineByDateAsc(): PagingSource<Int, IdRow>
+
+    /** 大到小，各版本分开显示 */
+    @Query("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' ORDER BY size DESC, id DESC")
+    fun pagingActiveTimelineBySize(): PagingSource<Int, IdRow>
+
+    /** 只有 id 的一行（Room 的分页源不支持直接返回 Long） */
+    data class IdRow(val id: Long)
 
     /**
      * 日期分桶计数：bucketKey = year*1000 + dayOfYear（预计算列 date_bucket，入库时写好）。
@@ -418,7 +415,7 @@ interface ImageDao {
             END AS bucketKey,
             COUNT(*) AS count
         FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0
+        WHERE variant_hidden = 0 AND status = 'active'
         GROUP BY bucketKey
     """)
     fun observeStackedSizeBucketCounts(): Flow<List<BucketCountRow>>
@@ -469,7 +466,7 @@ interface ImageDao {
     /** 合并显示的「大到小」时间线中给定排序键（整组合计）的 rank */
     @Query("""
         SELECT COUNT(*) FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0
+        WHERE variant_hidden = 0 AND status = 'active'
           AND (variant_bytes > :bytes OR (variant_bytes = :bytes AND id > :id))
     """)
     suspend fun stackedRankSizeDesc(bytes: Long, id: Long): Int
@@ -517,7 +514,7 @@ interface ImageDao {
     /** 合并显示的「大到小」：排序键之后的一页 id */
     @Query("""
         SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0
+        WHERE variant_hidden = 0 AND status = 'active'
           AND (variant_bytes < :bytes OR (variant_bytes = :bytes AND id < :id))
         ORDER BY variant_bytes DESC, id DESC
         LIMIT :limit
@@ -527,7 +524,7 @@ interface ImageDao {
     /** 合并显示的「大到小」：排序键之前的一页 id（离键近→远） */
     @Query("""
         SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0
+        WHERE variant_hidden = 0 AND status = 'active'
           AND (variant_bytes > :bytes OR (variant_bytes = :bytes AND id > :id))
         ORDER BY variant_bytes ASC, id ASC
         LIMIT :limit
@@ -548,7 +545,7 @@ interface ImageDao {
 
     @Query("""
         SELECT id FROM images
-        WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0
+        WHERE variant_hidden = 0 AND status = 'active'
           AND variant_bytes >= :low AND variant_bytes < :high
     """)
     suspend fun stackedIdsBySize(low: Long, high: Long): List<Long>

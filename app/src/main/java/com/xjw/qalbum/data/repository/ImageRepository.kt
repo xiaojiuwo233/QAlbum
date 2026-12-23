@@ -3,6 +3,7 @@ package com.xjw.qalbum.data.repository
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import androidx.paging.PagingSource
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.paging.RefreshGate
@@ -10,6 +11,7 @@ import com.xjw.qalbum.domain.model.GallerySort
 import com.xjw.qalbum.domain.model.SourceSort
 import com.xjw.qalbum.domain.model.TimelineWindow
 import com.xjw.qalbum.data.paging.BulkWrites
+import com.xjw.qalbum.data.paging.IdPagingSource
 import com.xjw.qalbum.data.paging.calmDuringBulkWrites
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -36,15 +38,6 @@ class ImageRepository(
      * 不再逐页加载过去，而是在目标位置重新加载。
      */
     fun timelinePager(sort: GallerySort, stacked: Boolean, gate: RefreshGate): Flow<PagingData<ImageEntity>> {
-        val factory = when (sort) {
-            GallerySort.DATE_DESC -> { { imageDao.pagingActiveTimeline(stacked) } }
-            GallerySort.DATE_ASC -> { { imageDao.pagingActiveTimelineByDateAsc(stacked) } }
-            GallerySort.SIZE_DESC -> if (stacked) {
-                { imageDao.pagingStackedTimelineBySize() }
-            } else {
-                { imageDao.pagingActiveTimelineBySize() }
-            }
-        }
         return Pager(
             config = PagingConfig(
                 pageSize = 50,
@@ -54,8 +47,20 @@ class ImageRepository(
                 enablePlaceholders = true,
                 jumpThreshold = JUMP_THRESHOLD,
             ),
-            pagingSourceFactory = gate.gated(factory),
+            pagingSourceFactory = gate.gated { timelineSource(sort, stacked) },
         ).flow
+    }
+
+    internal fun timelineSource(sort: GallerySort, stacked: Boolean): PagingSource<Int, ImageEntity> {
+        val ids = when (sort) {
+            GallerySort.DATE_DESC -> if (stacked) imageDao.pagingStackedTimeline() else imageDao.pagingActiveTimeline()
+            GallerySort.DATE_ASC -> if (stacked) imageDao.pagingStackedTimelineByDateAsc() else imageDao.pagingActiveTimelineByDateAsc()
+            GallerySort.SIZE_DESC -> if (stacked) imageDao.pagingStackedTimelineBySize() else imageDao.pagingActiveTimelineBySize()
+        }
+        return IdPagingSource(ids) { page ->
+            val images = imageDao.getAnyByIds(page).associateBy { it.id }
+            page.mapNotNull(images::get)
+        }
     }
 
     /** 归档页：每张图一格；[statuses] 见 ArchiveManager.statusesOf */

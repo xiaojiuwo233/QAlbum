@@ -1,5 +1,6 @@
 package com.xjw.qalbum.data.db
 
+import androidx.paging.PagingSource
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.CHATPIC
 import com.xjw.qalbum.TestDatabase
@@ -9,11 +10,15 @@ import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeOrder
 import com.xjw.qalbum.data.db.dao.QqScopeSql
+import com.xjw.qalbum.data.repository.ImageRepository
+import com.xjw.qalbum.domain.model.GallerySort
 import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.long
+import com.xjw.qalbum.longs
+import com.xjw.qalbum.md5
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
@@ -151,6 +156,41 @@ class PictureFamilyTest {
         assertEquals(setOf(rawId, imgId, otherId), sources.queryIds(QqScopeSql.ids(all, QqContent.IMAGES, stacked = false)).toSet())
         assertEquals(listOf(rawId, otherId), sources.queryIds(QqScopeSql.page(all, QqContent.IMAGES, QqScopeOrder.SIZE_DESC, stacked = true)))
         assertEquals(listOf(rawId), sources.queryIds(QqScopeSql.sectionIds(all, QqContent.IMAGES, stacked = true, TimelineSection.Size(2_100, 3_000))))
+    }
+
+    /** 图库翻页：各种排序、合并与否，一页页取下来的顺序和总数都与一次查出来的一样，同一时刻、同样大小的图不重不漏 */
+    @Test
+    fun galleryPagesFollowTheSort() = runBlocking {
+        val rows = (1..9).flatMap { n ->
+            val (img, raw, thumb) = familyPaths(md5(n))
+            val time = 1_000L * (n / 3)
+            listOfNotNull(
+                imageRow(img, "chatimg", 300L + n % 2, time),
+                if (n % 3 == 0) imageRow(raw, "chatraw", 2_000L * n, time) else null,
+                imageRow(thumb, "chatthumb", 20, time),
+                if (n == 5) imageRow("$CHATPIC/temp/$n.jpg", "temp", 900, time, status = "missing") else null,
+            )
+        }
+        db.imageDao().insertAll(rows)
+        val repository = ImageRepository(db.imageDao())
+        for (sort in GallerySort.entries) for (stacked in listOf(true, false)) {
+            val order = when (sort) {
+                GallerySort.DATE_DESC -> "mtime DESC, id DESC"
+                GallerySort.DATE_ASC -> "mtime, id"
+                GallerySort.SIZE_DESC -> if (stacked) "variant_bytes DESC, id DESC" else "size DESC, id DESC"
+            }
+            val shown = if (stacked) "AND variant_hidden = 0" else ""
+            val expected = db.longs("SELECT id FROM images WHERE status = 'active' AND source_type <> 'chatthumb' $shown ORDER BY $order")
+            val source = repository.timelineSource(sort, stacked)
+            var page = source.load(PagingSource.LoadParams.Refresh(null, 4, true)) as PagingSource.LoadResult.Page
+            assertEquals("$sort $stacked", expected.size, page.data.size + page.itemsAfter)
+            val ids = page.data.map { it.id }.toMutableList()
+            while (page.nextKey != null) {
+                page = source.load(PagingSource.LoadParams.Append(page.nextKey!!, 3, true)) as PagingSource.LoadResult.Page
+                ids += page.data.map { it.id }
+            }
+            assertEquals("$sort $stacked", expected, ids)
+        }
     }
 
     @Test

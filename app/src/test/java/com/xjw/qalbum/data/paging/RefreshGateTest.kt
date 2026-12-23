@@ -2,6 +2,7 @@ package com.xjw.qalbum.data.paging
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
+import com.xjw.qalbum.data.db.dao.ImageDao
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -73,6 +74,24 @@ class RefreshGateTest {
             bulk.join()
         }
         assertFalse(BulkWrites.active)
+    }
+
+    @Test
+    fun `按 id 取整行时页码与总数照搬，失效双向传递`() = runBlocking {
+        class Ids : PagingSource<Int, ImageDao.IdRow>() {
+            override fun getRefreshKey(state: PagingState<Int, ImageDao.IdRow>): Int? = null
+            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, ImageDao.IdRow> =
+                LoadResult.Page(listOf(3L, 1L, 2L).map(ImageDao::IdRow), prevKey = 4, nextKey = 7, itemsBefore = 4, itemsAfter = 5)
+        }
+        val ids = Ids()
+        val source = IdPagingSource(ids) { page -> page.map { "$it" } }
+        assertEquals(PagingSource.LoadResult.Page(listOf("3", "1", "2"), 4, 7, 4, 5), source.load(refresh))
+        ids.invalidate()
+        assertTrue(source.invalid)
+
+        val other = Ids()
+        IdPagingSource(other) { page -> page }.invalidate()
+        assertTrue(other.invalid)
     }
 
     @Test
