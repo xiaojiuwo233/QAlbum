@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.plus
 import timber.log.Timber
 
 /**
@@ -120,7 +119,7 @@ class ScanController(
                             }
                         }
                     }
-                    // 以前入库、还没有宽高的图在后台补读一次（没有就什么也不做）
+                    // 没读到宽高的图在后台补读一次（没有就什么也不做）
                     sizeBackfill.startIfNeeded()
                 } catch (ce: CancellationException) {
                     // 用户主动取消属正常流程：标记为「已取消」并交还协程框架，不展示为失败

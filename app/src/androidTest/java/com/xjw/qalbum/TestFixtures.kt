@@ -7,6 +7,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.protobuf.CodedOutputStream
 import com.xjw.qalbum.data.db.AppDatabase
+import com.xjw.qalbum.data.db.dao.QqReadBaseline
+import com.xjw.qalbum.data.db.dao.QqSourceDao
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QqOriginEntity
 import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
@@ -70,6 +72,9 @@ fun qqOrigin(
     conversationName: String = conversation,
     memberName: String = "",
 ) = QqOriginEntity(id, ACCOUNT, conversation, conversationName, chatType, sender, senderName, memberName, time, md5, family = QqCachePaths.md5Family(md5))
+
+/** 把全部来源与图片重新关联一遍（正式代码只关联新增的） */
+suspend fun QqSourceDao.reconcileLinks() = linkAfter(QqReadBaseline.START)
 
 /** 写入来源（账号不存在时先建） */
 suspend fun AppDatabase.addOrigins(vararg origins: QqOriginEntity) {

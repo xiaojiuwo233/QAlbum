@@ -291,7 +291,6 @@ class ScanPipeline(
         val newFiles = ArrayList<FileInfo>()
         val changedFiles = ArrayList<FileInfo>()
         val reviveIds = ArrayList<Long>()
-        val retireTerminalIds = ArrayList<Long>()
         val missingIds = ArrayList<Long>()
         val unchangedPairs = ArrayList<Pair<FileInfo, ImageDao.ScanRow>>()
         for (dir in dirs) {
@@ -304,7 +303,6 @@ class ScanPipeline(
             newFiles += cls.newFiles
             changedFiles += cls.changedFiles
             reviveIds += cls.reviveIds
-            retireTerminalIds += cls.retireTerminalIds
             missingIds += cls.missingIds
             if (deepVerify) unchangedPairs += cls.unchangedPairs
         }
@@ -324,7 +322,6 @@ class ScanPipeline(
 
         // 4. 行变更 + 本批目录快照原子提交（崩溃安全：未提交目录下次重扫）
         db.withTransaction {
-            retireTerminalIds.chunked(DB_VAR_LIMIT).forEach { imageDao.retireTerminalPaths(it) }
             // 带后缀的别名（Cache_xxx.png 等）与同名缓存文件同一家族，来源触发器插入时按家族键一起关联
             newEntities.chunked(INSERT_CHUNK).forEach { imageDao.insertAll(it) }
             if (changedEntities.isNotEmpty()) imageDao.updateBatchFromScan(changedEntities)

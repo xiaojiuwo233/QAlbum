@@ -25,13 +25,13 @@ import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsClient
 import com.xjw.qalbum.qq.QqSourceScope
 import com.xjw.qalbum.service.cleanup.LinkedPictureOperations.RestoreOutcome
-import com.xjw.qalbum.service.cleanup.LinkedPictureOperations.RestoreResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -52,7 +52,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 见 [SettingsRepository.quarantineRetentionDays]）。
  *
  * 目录选择：外部专属目录不吃 /data 配额（回收站可达数十 GB），卸载/清除数据行为与 filesDir
- * 一致；存量 filesDir 记录按记录里存的绝对路径解析（[quarantineFileOf]），不做搬迁。
+ * 一致。
  *
  * 批量移入走 [quarantineBatch]：分组「先写 pending 日志 → 移文件
  * → 原子 finalize」。进程死亡后 [reconcilePending] 根据源/目标存在性继续完成或回滚；块内
@@ -203,7 +203,7 @@ class QuarantineManager(
                     val prepared=runCatching { bound.callWithTimeout { it.allowRenameInto(rootDir.path) } }.getOrDefault(-1)
                     if(prepared!=0)Timber.i("Trash renames prepared: %d",prepared)
                 }
-                val operations=linkedOperations(bound,provider,timer,renames)
+                val operations=linkedOperations(bound,timer,renames)
                 val expiry=computeExpiry()
                 PictureFamilyPlanner(db,settings.chatpicPath.first(),timer).batches(ids,options,bound,scope) { groups ->
                     val open=groups.filter { it.blocked==null }
@@ -228,11 +228,11 @@ class QuarantineManager(
     }
 
     internal fun linkedOperations(
-        bound: BoundFileOps, provider: FileAccessProvider, timer: StepTimer = StepTimer(),
+        bound: BoundFileOps, timer: StepTimer = StepTimer(),
         renames: LinkedPictureOperations.RenameState = LinkedPictureOperations.RenameState(),
     ): LinkedPictureOperations = LinkedPictureOperations(
         db,bound,rootDir,inFlight,
-        thumbnail={ image -> generateThumbnail(bound,provider,image) },
+        thumbnail={ image -> generateThumbnail(bound,image) },
         timer=timer,
         renames=renames,
     )
@@ -277,7 +277,7 @@ class QuarantineManager(
         if (!provider.isAvailable()) return@withContext RestoreReport()
         val bound = fileOpsClient.bind(provider.getAccessMode()) ?: return@withContext RestoreReport()
         try {
-            val operations = linkedOperations(bound, provider)
+            val operations = linkedOperations(bound)
             val done = AtomicInteger(0)
             val lock = Any()
             val permits = Semaphore(RESTORE_PARALLEL)
@@ -285,8 +285,7 @@ class QuarantineManager(
                 val heads = cleanupDao.getQuarantineByIds(page).associateBy { it.id }
                 val members = heads.values.mapNotNull { it.groupId }.distinct().chunked(SQL_CHUNK)
                     .flatMap { cleanupDao.getQuarantineGroups(it) }.groupBy { it.groupId }
-                val seen = HashSet<String>()
-                val grouped = page.mapNotNull { heads[it] }.filter { it.groupId != null && seen.add(it.groupId) }
+                val grouped = page.mapNotNull { heads[it] }.distinctBy { it.groupId }
                 val results = operations.restoreGroups(grouped.map { members[it.groupId].orEmpty() }, keepExisting)
                 synchronized(lock) {
                     grouped.forEachIndexed { k, head ->
@@ -298,15 +297,6 @@ class QuarantineManager(
                             }
                             RestoreOutcome.OCCUPIED -> occupied += head.id
                             RestoreOutcome.FAILED -> Unit
-                        }
-                    }
-                }
-                // 旧版没有组的记录逐条恢复
-                for (head in page.mapNotNull { heads[it] }.filter { it.groupId == null }) {
-                    if (restoreRecord(head.id, keepExisting).outcome == RestoreOutcome.RESTORED) {
-                        synchronized(lock) {
-                            restored += head.imageId
-                            groups += head.id
                         }
                     }
                 }
@@ -331,178 +321,19 @@ class QuarantineManager(
         RestoreReport(restored, groups, occupied)
     }
 
-    private suspend fun restoreRecord(quarantineId: Long, keepExisting: Boolean = false): RestoreResult = withContext(Dispatchers.IO) {
-        val failed = RestoreResult(RestoreOutcome.FAILED)
-        val record = cleanupDao.getQuarantineById(quarantineId) ?: return@withContext failed
-        if (record.state != STATE_READY) return@withContext failed
-        val provider = accessManager.current()
-        if (!provider.isAvailable()) return@withContext failed
-        if (record.groupId != null) {
-            val bound = fileOpsClient.bind(provider.getAccessMode()) ?: return@withContext failed
-            try { return@withContext linkedOperations(bound, provider).restore(cleanupDao.getQuarantineGroup(record.groupId), keepExisting) }
-            finally { bound.close() }
-        }
-        RestoreResult(if (restoreLegacy(record, provider)) RestoreOutcome.RESTORED else RestoreOutcome.FAILED)
-    }
-
-    /** 旧版的单条记录（没有组）：原位置被占用时恢复到同目录下不冲突的文件名 */
-    private suspend fun restoreLegacy(record: QuarantineEntity, provider: FileAccessProvider): Boolean = withContext(Dispatchers.IO) {
-        val quarantineId = record.id
-        val image = imageDao.getById(record.imageId) ?: return@withContext false
-        if (!inFlight.add(image.id)) return@withContext false
-        try {
-            val src = quarantineFileOf(record, image)
-            if (!pathExists(provider, src.absolutePath)) return@withContext false
-            val targetPath = resolveRestoreTarget(provider, record.originalPath, image.id)
-                ?: return@withContext false
-
-            // 先把目标 path 写入唯一索引并持久化 restoring 日志，阻止应用自身扫描并发插入。
-            val claimed = try {
-                db.withTransaction {
-                    check(cleanupDao.markQuarantineRestoring(record.id) == 1)
-                    check(imageDao.markRestorePending(image.id, targetPath) == 1)
-                }
-                true
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Timber.w(t, "Restore: failed to reserve target $targetPath")
-                false
-            }
-            if (!claimed) return@withContext false
-
-            val moved = try {
-                provider.moveFileNoReplace(src.absolutePath, targetPath)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Timber.w(t, "Restore direct move failed for $targetPath")
-                false
-            }
-            val fileResult = if (moved) {
-                RestoreFileResult.COMPLETE
-            } else {
-                copyBackToOrigin(provider, src, image, targetPath)
-            }
-            when (fileResult) {
-                RestoreFileResult.COMPLETE -> {
-                    withContext(NonCancellable) {
-                        db.withTransaction {
-                            check(imageDao.finalizeRestore(image.id, System.currentTimeMillis()) == 1)
-                            cleanupDao.deleteQuarantine(quarantineId)
-                        }
-                    }
-                    // 缩略图只在恢复成功后删除：失败时回收站列表仍需展示
-                    record.thumbnailPath?.let { runCatching { File(it).delete() } }
-                    true
-                }
-                RestoreFileResult.NOT_WRITTEN -> {
-                    withContext(NonCancellable) {
-                        db.withTransaction {
-                            imageDao.rollbackRestorePending(image.id)
-                            cleanupDao.rollbackQuarantineRestore(record.id)
-                        }
-                    }
-                    false
-                }
-                RestoreFileResult.NEEDS_RECONCILIATION -> {
-                    // 目标已完整写回，但隔离源尚未确认删除。绝不能回滚为 ready 后允许再次恢复，
-                    // 否则会复制出多份；保留 restoring 日志并立即重试一次，失败则留给启动对账。
-                    val pending = cleanupDao.getQuarantineById(record.id)
-                    pending != null && reconcileRecord(provider, pending)
-                }
-            }
-        } finally {
-            inFlight.remove(image.id)
-        }
-    }
-
-    /**
-     * 恢复的拷贝回退：特权 mv 失败（Shizuku shell 读不了存量 filesDir 私有文件）时，
-     * App 自己读隔离文件写到外部中转文件，再特权 mv 送回原路径。全程失败不删任何已有文件。
-     */
-    private suspend fun copyBackToOrigin(
-        provider: FileAccessProvider,
-        src: File,
-        image: ImageEntity,
-        targetPath: String,
-    ): RestoreFileResult {
-        val staging = File(rootDir, "restore_${image.id}.tmp")
-        var targetWritten = false
-        try {
-            // App 自写的隔离文件直接读；root mv 进来的属 root，走特权通道读
-            val input = try {
-                src.inputStream()
-            } catch (_: Throwable) {
-                try {
-                    provider.readFile(src.absolutePath)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Timber.e(t, "Restore fallback: cannot read $src")
-                    return RestoreFileResult.NOT_WRITTEN
-                }
-            }
-            input.use { ins -> staging.outputStream().use { out -> ins.copyTo(out) } }
-            if (image.size > 0 && staging.length() != image.size) {
-                Timber.w("Restore fallback size mismatch for $targetPath: ${staging.length()} != ${image.size}")
-                return RestoreFileResult.NOT_WRITTEN
-            }
-            // mv 保留 mtime：恢复后扫描不会当成改过的文件，时间线也不错位
-            staging.setLastModified(image.mtime)
-            if (!provider.moveFileNoReplace(staging.absolutePath, targetPath)) {
-                Timber.w("Restore fallback: move back failed for $targetPath")
-                return RestoreFileResult.NOT_WRITTEN
-            }
-            targetWritten = true
-            // 送回成功后必须确认隔离源消失。App 看不到 root 属主文件时 File.exists() 会是
-            // false，仍需走 provider；仅凭 App File API 的 false 不能当作源已不存在。
-            val deletedDirectly = src.exists() && src.delete()
-            val sourceGone = deletedDirectly ||
-                !providerExists(provider, src.absolutePath, defaultOnError = true) ||
-                try {
-                    provider.deleteFile(src.absolutePath) &&
-                        !providerExists(provider, src.absolutePath, defaultOnError = true)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Timber.w(t, "Restore fallback: cannot delete quarantine source $src")
-                    false
-                }
-            if (!sourceGone) {
-                Timber.w("Restore fallback: target written but quarantine source remains: $src")
-                return RestoreFileResult.NEEDS_RECONCILIATION
-            }
-            return RestoreFileResult.COMPLETE
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Timber.e(t, "Restore fallback failed for $targetPath")
-            return if (targetWritten) {
-                RestoreFileResult.NEEDS_RECONCILIATION
-            } else {
-                RestoreFileResult.NOT_WRITTEN
-            }
-        } finally {
-            if (staging.exists()) runCatching { staging.delete() }
-        }
-    }
-
     /**
      * 批量永久删除回收站记录：删私有目录文件（File API，无需特权；删不掉的再交给特权进程一次批删）+
-     * 同一事务批量标记 deleted、批量删 quarantine 行。文件删除失败的记录被保留，下次清理重试（记录一旦删掉，
-     * 旧格式文件将永远无法定位，泄漏在私有目录）。[records] 每组一行代表记录，调用方按页（200 组左右）传入；
-     * 返回整组清除的组数。
+     * 同一事务批量标记 deleted、批量删 quarantine 行。文件没删掉的记录留着，下次清理重试。[records] 每组一行
+     * 代表记录，调用方按页（200 组左右）传入；返回整组清除的组数。
      */
     suspend fun purgeByRecords(records: List<QuarantineEntity>): Int = withContext(Dispatchers.IO) {
-        val units=records.distinctBy { it.groupId?:"legacy:${it.id}" }
-        val members=units.mapNotNull { it.groupId }.chunked(SQL_CHUNK).flatMap { cleanupDao.getQuarantineGroups(it) }.groupBy { it.groupId }
-        val groups=units.map { record->record.groupId?.let { members[it].orEmpty() }?:listOf(record) }.filter { it.isNotEmpty() }
-        val purged=purgeIndividualRecords(groups.flatten()).mapTo(HashSet()) { it.id }
+        val groups=records.mapNotNull { it.groupId }.distinct().chunked(SQL_CHUNK)
+            .flatMap { cleanupDao.getQuarantineGroups(it) }.groupBy { it.groupId }.values
+        val purged=purgeFiles(groups.flatten()).mapTo(HashSet()) { it.id }
         groups.count { group->group.all { it.id in purged } }
     }
 
-    private suspend fun purgeIndividualRecords(records: List<QuarantineEntity>): List<QuarantineEntity> = withContext(Dispatchers.IO) {
+    private suspend fun purgeFiles(records: List<QuarantineEntity>): List<QuarantineEntity> = withContext(Dispatchers.IO) {
         if (records.isEmpty()) return@withContext emptyList()
         val purged = ArrayList<QuarantineEntity>(records.size)
         // 与 restore/quarantine 互斥：正被操作的图本页跳过（keyset afterId 推进，不会死循环）
@@ -510,11 +341,7 @@ class QuarantineManager(
         try {
             val leftover = ArrayList<Pair<QuarantineEntity, File>>()
             for (r in claimed) {
-                val file = locateQuarantineFile(r)
-                if (file == null) {
-                    Timber.e("PurgeByRecords: cannot locate file, keep record ${r.id}")
-                    continue
-                }
+                val file = File(r.quarantinePath)
                 if (file.exists() && file.delete()) purged.add(r) else leftover.add(r to file)
             }
             // App 看不到或删不掉的文件（特权进程移入的）：一次批删，「本就不存在」也算删除
@@ -543,30 +370,20 @@ class QuarantineManager(
         purged
     }
 
-    /** 特权批删（已删或本就不存在 = true）；服务连不上时逐个走 provider */
+    /** 特权批删（已删或本就不存在 = true）；服务连不上时都算没删掉，下次再清 */
     private suspend fun deleteLeftovers(paths: List<String>): List<Boolean> {
         val provider = accessManager.current()
-        val bound = if (provider.isAvailable()) fileOpsClient.bind(provider.getAccessMode()) else null
-        if (bound != null) {
-            try {
-                return paths.chunked(PATH_CHUNK).flatMap { page -> bound.callWithTimeout { it.deleteFiles(page.toTypedArray()) }.toList() }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Timber.w(t, "PurgeByRecords: batch delete failed, falling back to provider")
-            } finally {
-                bound.close()
-            }
-        }
-        return paths.map { path ->
-            !providerExists(provider, path, defaultOnError = true) || try {
-                provider.deleteFile(path)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Timber.w(t, "PurgeByRecords: privileged delete failed for $path")
-                false
-            }
+        val bound = (if (provider.isAvailable()) fileOpsClient.bind(provider.getAccessMode()) else null)
+            ?: return List(paths.size) { false }
+        return try {
+            paths.chunked(PATH_CHUNK).flatMap { page -> bound.callWithTimeout { it.deleteFiles(page.toTypedArray()) }.toList() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Timber.w(t, "PurgeByRecords: batch delete failed")
+            List(paths.size) { false }
+        } finally {
+            bound.close()
         }
     }
 
@@ -590,241 +407,28 @@ class QuarantineManager(
         purged
     }
 
-    /**
-     * 对账上次进程退出时留下的文件操作日志。源文件仍在则回滚；目标文件已独占落位则完成；
-     * 两边都不存在时保留日志供后续重试/人工诊断，绝不把无法定位的照片静默当成功或删除记录。
-     */
+    /** 对账上次进程退出时留下的文件操作日志（见 [LinkedPictureOperations.reconcileByRecord]），返回收尾了几张 */
     suspend fun reconcilePending(): Int = withContext(Dispatchers.IO) {
         val provider = accessManager.current()
-        if (!provider.isAvailable()) return@withContext 0
-        reconcilePendingWithProvider(provider)
+        if (provider.isAvailable()) reconcilePendingWithProvider(provider) else 0
     }
 
     private suspend fun reconcilePendingWithProvider(provider: FileAccessProvider): Int {
         var afterId = 0L
         var reconciled = 0
         // 同组记录按组整体对账，一组只处理一次
-        val groups = HashSet<String>()
+        val groups = HashSet<String?>()
         while (true) {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            currentCoroutineContext().ensureActive()
             val page = cleanupDao.listPendingQuarantinePaged(afterId, RECONCILE_PAGE)
-            if (page.isEmpty()) break
+            if (page.isEmpty()) return reconciled
             afterId = page.last().id
-            for (record in page) {
-                if (record.sourceStamp != null) {
-                    if (record.groupId != null && !groups.add(record.groupId)) continue
-                    val bound=fileOpsClient.bind(provider.getAccessMode())?:continue
-                    try { linkedOperations(bound,provider).reconcileByRecord(record) }
-                    finally { bound.close() }
-                    continue
-                }
-                if (!inFlight.add(record.imageId)) continue
-                try {
-                    if (reconcileRecord(provider, record)) reconciled++
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Timber.e(t, "Quarantine reconcile failed for record=${record.id}")
-                } finally {
-                    inFlight.remove(record.imageId)
-                }
+            for (record in page.filter { groups.add(it.groupId) }) {
+                val bound = fileOpsClient.bind(provider.getAccessMode()) ?: return reconciled
+                try { reconciled += linkedOperations(bound).reconcileByRecord(record) }
+                finally { bound.close() }
             }
         }
-        if (reconciled > 0) Timber.i("QuarantineManager: reconciled $reconciled interrupted operations")
-        return reconciled
-    }
-
-    private suspend fun reconcileRecord(
-        provider: FileAccessProvider,
-        record: QuarantineEntity,
-    ): Boolean {
-        val image = imageDao.getById(record.imageId) ?: return false
-        val quarantineFile = quarantineFileOf(record, image)
-        val quarantineExists = pathExists(provider, quarantineFile.absolutePath)
-        return when (record.state) {
-            STATE_PENDING -> {
-                val originalExists = providerExists(provider, record.originalPath, defaultOnError = false)
-                when {
-                    originalExists -> {
-                        // copy 回退可能在删源前退出；保留原图，清理隔离副本并撤销日志。
-                        if (quarantineExists && !deletePath(provider, quarantineFile.absolutePath)) return false
-                        db.withTransaction {
-                            imageDao.rollbackQuarantinePending(listOf(image.id))
-                            cleanupDao.deleteQuarantine(record.id)
-                        }
-                        deterministicThumbnail(image.id).takeIf { it.exists() }?.delete()
-                        true
-                    }
-                    quarantineExists -> {
-                        db.withTransaction {
-                            val changed = imageDao.finalizeQuarantine(listOf(image.id))
-                            check(changed == 1 || image.status == "quarantined")
-                            cleanupDao.markQuarantineReady(
-                                record.id,
-                                deterministicThumbnail(image.id).takeIf { it.exists() }?.absolutePath,
-                            )
-                        }
-                        true
-                    }
-                    else -> {
-                        Timber.e(
-                            "Quarantine pending record has neither source nor destination: id=${record.id}, " +
-                                "source=${record.originalPath}, destination=${record.quarantinePath}"
-                        )
-                        false
-                    }
-                }
-            }
-            STATE_RESTORING -> {
-                val restoreTarget = image.path
-                val targetExists = providerExists(provider, restoreTarget, defaultOnError = false)
-                when {
-                    !quarantineExists && targetExists -> {
-                        finishReconciledRestore(record, image)
-                        true
-                    }
-                    quarantineExists && !targetExists -> {
-                        db.withTransaction {
-                            imageDao.rollbackRestorePending(image.id)
-                            cleanupDao.rollbackQuarantineRestore(record.id)
-                        }
-                        true
-                    }
-                    quarantineExists && targetExists -> {
-                        // copy 回退可能停在“目标写完、隔离源尚未删”；仅在大小吻合时完成。
-                        val targetSize = try {
-                            provider.getFileInfo(restoreTarget)?.size
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (t: Throwable) {
-                            Timber.w(t, "Restore reconcile: cannot stat $restoreTarget")
-                            null
-                        }
-                        if (record.size > 0 && targetSize != record.size) return false
-                        if (!deletePath(provider, quarantineFile.absolutePath)) return false
-                        finishReconciledRestore(record, image)
-                        true
-                    }
-                    else -> {
-                        Timber.e(
-                            "Restore pending record has neither source nor target: id=${record.id}, " +
-                                "source=${record.quarantinePath}, target=$restoreTarget"
-                        )
-                        false
-                    }
-                }
-            }
-            else -> false
-        }
-    }
-
-    private suspend fun finishReconciledRestore(record: QuarantineEntity, image: ImageEntity) {
-        db.withTransaction {
-            val changed = imageDao.finalizeRestore(image.id, System.currentTimeMillis())
-            check(changed == 1 || image.status == "active")
-            cleanupDao.deleteQuarantine(record.id)
-        }
-        record.thumbnailPath?.let { runCatching { File(it).delete() } }
-        deterministicThumbnail(image.id).takeIf { it.exists() }?.delete()
-    }
-
-    /** 原路径被重新下载的新文件占用时，恢复到同目录下确定性的无冲突文件名。 */
-    private suspend fun resolveRestoreTarget(
-        provider: FileAccessProvider,
-        originalPath: String,
-        imageId: Long,
-    ): String? {
-        suspend fun isFree(path: String): Boolean =
-            imageDao.getByPath(path) == null && !providerExists(provider, path, defaultOnError = true)
-
-        if (isFree(originalPath)) return originalPath
-        val slash = originalPath.lastIndexOf('/')
-        val parent = if (slash >= 0) originalPath.substring(0, slash + 1) else ""
-        val filename = if (slash >= 0) originalPath.substring(slash + 1) else originalPath
-        val dot = filename.lastIndexOf('.').takeIf { it > 0 } ?: filename.length
-        val stem = filename.substring(0, dot)
-        val extension = filename.substring(dot)
-        for (attempt in 0 until RESTORE_NAME_ATTEMPTS) {
-            val suffix = if (attempt == 0) "" else "_$attempt"
-            val candidate = "$parent${stem}_qalbum_restored_${imageId}$suffix$extension"
-            if (isFree(candidate)) {
-                Timber.i("Restore target occupied; using $candidate instead of $originalPath")
-                return candidate
-            }
-        }
-        return null
-    }
-
-    private suspend fun pathExists(provider: FileAccessProvider, path: String): Boolean =
-        File(path).exists() || providerExists(provider, path, defaultOnError = false)
-
-    private suspend fun deletePath(provider: FileAccessProvider, path: String): Boolean {
-        val file = File(path)
-        if (file.exists() && file.delete()) return true
-        if (!file.exists() && !providerExists(provider, path, defaultOnError = true)) return true
-        return try {
-            provider.deleteFile(path)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Timber.w(t, "Quarantine reconcile: cannot delete $path")
-            false
-        }
-    }
-
-    private suspend fun providerExists(
-        provider: FileAccessProvider,
-        path: String,
-        defaultOnError: Boolean,
-    ): Boolean = try {
-        provider.exists(path)
-    } catch (ce: CancellationException) {
-        throw ce
-    } catch (t: Throwable) {
-        Timber.w(t, "Quarantine: cannot stat $path")
-        defaultOnError
-    }
-
-    private fun deterministicThumbnail(imageId: Long): File = File(thumbDir, "$imageId.jpg")
-
-    /**
-     * 回收站文件位置：新记录 [QuarantineEntity.quarantinePath] 是完整文件路径，直接用；
-     * 存量记录该字段是目录（旧 filesDir 根），按 `id_sourceType_filename` 在**记录里存的目录**
-     * 内重建——根目录已迁外部存储，不能再用当前 rootDir 解析旧记录。
-     */
-    private fun quarantineFileOf(record: QuarantineEntity, image: ImageEntity): File {
-        val byPath = File(record.quarantinePath)
-        if (byPath.isFile) return byPath
-        if (byPath.isDirectory) return File(byPath, "${image.id}_${image.sourceType}_${image.filename}")
-        return byPath
-    }
-
-    /**
-     * 定位待清除的回收站文件。存量旧记录重建文件名必须用**无状态过滤**的 [ImageDao.getById]：
-     * 回收站行 status='quarantined'，带 active 过滤的查询查不到它，会导致旧记录的文件
-     * 永远删不掉却被清了记录。返回 null = 图片行已不存在、无法定位；调用方必须保留记录。
-     */
-    private suspend fun locateQuarantineFile(record: QuarantineEntity): File? {
-        val byPath = File(record.quarantinePath)
-        if (byPath.isFile) return byPath
-        if (!byPath.isDirectory) return byPath
-        val image = imageDao.getById(record.imageId) ?: return null
-        return quarantineFileOf(record, image)
-    }
-
-    /** 打开原图读取流：特权服务给 fd 直读，服务断开时改用 provider。返回 null = 文件打不开 */
-    private suspend fun openSourceStream(bound: BoundFileOps, provider: FileAccessProvider, path: String): InputStream? {
-        try {
-            val pfd = bound.callWithTimeout(
-                onAbandoned = { pfd: ParcelFileDescriptor? -> pfd?.close() },
-            ) { it.openRead(path) }
-            return pfd?.let { ParcelFileDescriptor.AutoCloseInputStream(it) }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Timber.w(t, "AIDL openRead 失效，改用 provider：$path")
-        }
-        return provider.readFile(path)
     }
 
     /**
@@ -832,16 +436,11 @@ class QuarantineManager(
      * 按 EXIF Orientation 校正 → JPEG 压缩写入 App 私有 [thumbDir]（App 可读）；本身就很小的图原样存下。
      * 超过 [THUMB_SOURCE_MAX] 的超大图直接跳过，避免整读进内存的瞬时堆压力。
      */
-    private suspend fun generateThumbnail(
-        bound: BoundFileOps,
-        provider: FileAccessProvider,
-        image: ImageEntity,
-    ): String? {
+    private suspend fun generateThumbnail(bound: BoundFileOps, image: ImageEntity): String? {
         if (image.size > THUMB_SOURCE_MAX) return null
         return try {
-            val bytes = openSourceStream(bound, provider, image.path)
-                ?.use { it.readUpTo(THUMB_SOURCE_MAX) }
-                ?: return null
+            val source = bound.callWithTimeout(onAbandoned = { it?.close() }) { it.openRead(image.path) } ?: return null
+            val bytes = ParcelFileDescriptor.AutoCloseInputStream(source).use { it.readUpTo(THUMB_SOURCE_MAX) } ?: return null
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             if (opts.outWidth <= 0) return null
@@ -925,11 +524,8 @@ class QuarantineManager(
 
         /** 同时进行的恢复批数：一批移动文件（特权进程）时另一批写数据库，两边错开 */
         private const val RESTORE_PARALLEL = 2
-        private const val RESTORE_NAME_ATTEMPTS = 1_000
 
-        private const val STATE_PENDING = "pending"
         private const val STATE_READY = "ready"
-        private const val STATE_RESTORING = "restoring"
 
         /** 缩略图源文件读取上限：超过则跳过缩略图。 */
         private const val THUMB_SOURCE_MAX = 32 * 1024 * 1024
@@ -937,12 +533,6 @@ class QuarantineManager(
         /** 不超过这个大小与边长的源图直接当缩略图存下 */
         private const val THUMB_COPY_MAX_BYTES = 160 * 1024
         private const val THUMB_COPY_MAX_PX = 640
-    }
-
-    private enum class RestoreFileResult {
-        COMPLETE,
-        NOT_WRITTEN,
-        NEEDS_RECONCILIATION,
     }
 }
 

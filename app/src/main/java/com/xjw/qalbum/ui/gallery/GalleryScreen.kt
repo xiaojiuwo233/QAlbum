@@ -121,7 +121,6 @@ fun GalleryScreen(
     val stackVariants by viewModel.stackVariants.collectAsState()
     val directory by viewModel.timelineDirectory.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()
-    val deleteProgress by viewModel.deleteProgress.collectAsState()
     val archiveVisible by viewModel.archiveVisible.collectAsState()
     val chatAvailable by viewModel.chatAvailable.collectAsState()
     // 换排序 / 合并方式后回到顶部（网格带占位、知道总数，不回顶会停在新列表的中间）；旋转屏幕不算
@@ -136,10 +135,8 @@ fun GalleryScreen(
     // 多选状态与 rememberSaveable 的弹窗开关成对存亡：否则旋转 / 进程重建后
     // 确认框恢复显示而选中集已清空，出现「删除 0 张」的幽灵对话框
     var selectedIds by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
-    var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var dialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
     var showPrefsSheet by rememberSaveable { mutableStateOf(false) }
-    var showSaveSheet by rememberSaveable { mutableStateOf(false) }
-    val exportSubdirs by viewModel.exportSubdirs.collectAsState()
     val compression = koinInject<CompressionCoordinator>()
     val selectionMode = selectedIds.isNotEmpty()
     val clearSelection = { selectedIds = emptySet() }
@@ -237,35 +234,22 @@ fun GalleryScreen(
                     compression.start(selectedIds)
                     clearSelection()
                 })
-                ToolbarIconAction(Icons.Outlined.Download, "保存到相册", onClick = { showSaveSheet = true })
-                ToolbarPrimaryAction(Icons.Outlined.Delete, "删除", onClick = { showDeleteConfirm = true })
+                ToolbarIconAction(Icons.Outlined.Download, "保存到相册", onClick = { dialog = SelectionDialog.SAVE })
+                ToolbarPrimaryAction(Icons.Outlined.Delete, "删除", onClick = { dialog = SelectionDialog.DELETE })
             }
         }
     }
 
-    if (showDeleteConfirm && selectedIds.isNotEmpty()) {
-        val ids = selectedIds
-        DeleteImagesDialog(
-            imageIds = ids,
-            onDismiss = { showDeleteConfirm = false },
-            onTrash = { options ->
-                showDeleteConfirm = false
-                viewModel.moveImagesToTrash(ids, options) { count ->
-                    Toast.makeText(context, deleteResultText("已移入回收站", count, ids.size), Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    items.refresh()
-                }
-            },
-            onPermanent = { options ->
-                showDeleteConfirm = false
-                viewModel.deleteImagesPermanently(ids, options) { count ->
-                    Toast.makeText(context, deleteResultText("已永久删除", count, ids.size), Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    items.refresh()
-                }
-            },
-        )
-    }
+    SelectionDialogs(
+        open = dialog,
+        ids = selectedIds,
+        viewModel = viewModel,
+        onClose = { dialog = null },
+        onDone = {
+            clearSelection()
+            items.refresh()
+        },
+    )
 
     if (showPrefsSheet) {
         GalleryPreferenceSheet(
@@ -278,26 +262,6 @@ fun GalleryScreen(
             onDismiss = { showPrefsSheet = false },
         )
     }
-
-    if (showSaveSheet && selectedIds.isNotEmpty()) {
-        SaveToAlbumSheet(
-            imageCount = selectedIds.size,
-            subdirs = exportSubdirs,
-            onCreateSubdir = viewModel::createSubdir,
-            onDismiss = { showSaveSheet = false },
-            onConfirm = { subdir, alsoTrash ->
-                val ids = selectedIds
-                showSaveSheet = false
-                viewModel.saveImages(ids, subdir, alsoTrash) { saved, failed ->
-                    Toast.makeText(context, saveResultMessage(saved, failed), Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    items.refresh()
-                }
-            },
-        )
-    }
-
-    deleteProgress?.let { PurgeProgressDialog(it) }
 }
 
 /**
@@ -328,6 +292,54 @@ private fun RefreshableGrid(items: LazyPagingItems<*>, topInset: Dp = 0.dp, cont
     ) { content() }
 }
 
+private enum class SelectionDialog { DELETE, SAVE }
+
+/** 多选后的删除确认、保存面板与删除进度，图库与归档共用；[includeArchived] 时归档的图也一起处理。[onDone] 在做完后调用 */
+@Composable
+private fun SelectionDialogs(
+    open: SelectionDialog?,
+    ids: Set<Long>,
+    includeArchived: Boolean = false,
+    viewModel: GalleryViewModel,
+    onClose: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val context = LocalContext.current
+    val subdirs by viewModel.exportSubdirs.collectAsState()
+    val deleteProgress by viewModel.deleteProgress.collectAsState()
+    fun finish(text: String) {
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        onDone()
+    }
+    if (ids.isNotEmpty()) when (open) {
+        SelectionDialog.DELETE -> DeleteImagesDialog(
+            imageIds = ids,
+            includeArchived = includeArchived,
+            onDismiss = onClose,
+            onTrash = { options ->
+                onClose()
+                viewModel.moveImagesToTrash(ids, options) { finish(deleteResultText("已移入回收站", it, ids.size)) }
+            },
+            onPermanent = { options ->
+                onClose()
+                viewModel.deleteImagesPermanently(ids, options) { finish(deleteResultText("已永久删除", it, ids.size)) }
+            },
+        )
+        SelectionDialog.SAVE -> SaveToAlbumSheet(
+            imageCount = ids.size,
+            subdirs = subdirs,
+            onCreateSubdir = viewModel::createSubdir,
+            onDismiss = onClose,
+            onConfirm = { subdir, alsoTrash ->
+                onClose()
+                viewModel.saveImages(ids, subdir, alsoTrash, includeArchived) { saved, failed -> finish(saveResultMessage(saved, failed)) }
+            },
+        )
+        null -> Unit
+    }
+    deleteProgress?.let { PurgeProgressDialog(it) }
+}
+
 /** 保存结果文案：失败的图不会被移入回收站，必须显式告知张数 */
 private fun saveResultMessage(saved: Int, failed: Int): String =
     if (failed > 0) "已保存 $saved 张，$failed 张保存失败（未移入回收站）" else "已保存 $saved 张"
@@ -349,7 +361,6 @@ fun ArchiveScreen(
     viewModel: GalleryViewModel = koinViewModel(),
 ) {
     val items = viewModel.archiveTimeline.collectAsLazyPagingItems()
-    val deleteProgress by viewModel.deleteProgress.collectAsState()
     val directory by viewModel.archiveDirectory.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()
     val largeThreshold by viewModel.largeThresholdBytes.collectAsState()
@@ -366,9 +377,7 @@ fun ArchiveScreen(
         }
     }
     var selectedIds by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
-    var showSaveSheet by rememberSaveable { mutableStateOf(false) }
-    var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
-    val exportSubdirs by viewModel.exportSubdirs.collectAsState()
+    var dialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
     val compression = koinInject<CompressionCoordinator>()
     val selectionMode = selectedIds.isNotEmpty()
     val clearSelection = { selectedIds = emptySet() }
@@ -440,56 +449,23 @@ fun ArchiveScreen(
                     compression.start(selectedIds)
                     clearSelection()
                 })
-                ToolbarIconAction(Icons.Outlined.Download, "保存到相册", onClick = { showSaveSheet = true })
-                ToolbarPrimaryAction(Icons.Outlined.Delete, "删除", onClick = { showDeleteConfirm = true })
+                ToolbarIconAction(Icons.Outlined.Download, "保存到相册", onClick = { dialog = SelectionDialog.SAVE })
+                ToolbarPrimaryAction(Icons.Outlined.Delete, "删除", onClick = { dialog = SelectionDialog.DELETE })
             }
         }
     }
 
-    if (showDeleteConfirm && selectedIds.isNotEmpty()) {
-        val ids = selectedIds
-        DeleteImagesDialog(
-            imageIds = ids,
-            includeArchived = true,
-            onDismiss = { showDeleteConfirm = false },
-            onTrash = { options ->
-                showDeleteConfirm = false
-                viewModel.moveImagesToTrash(ids, options) { count ->
-                    Toast.makeText(context, deleteResultText("已移入回收站", count, ids.size), Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    items.refresh()
-                }
-            },
-            onPermanent = { options ->
-                showDeleteConfirm = false
-                viewModel.deleteImagesPermanently(ids, options) { count ->
-                    Toast.makeText(context, deleteResultText("已永久删除", count, ids.size), Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    items.refresh()
-                }
-            },
-        )
-    }
-
-    if (showSaveSheet && selectedIds.isNotEmpty()) {
-        SaveToAlbumSheet(
-            imageCount = selectedIds.size,
-            subdirs = exportSubdirs,
-            onCreateSubdir = viewModel::createSubdir,
-            onDismiss = { showSaveSheet = false },
-            onConfirm = { subdir, alsoTrash ->
-                val ids = selectedIds
-                showSaveSheet = false
-                viewModel.saveImages(ids, subdir, alsoTrash, includeArchived = true) { saved, failed ->
-                    Toast.makeText(context, saveResultMessage(saved, failed), Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    items.refresh()
-                }
-            },
-        )
-    }
-
-    deleteProgress?.let { PurgeProgressDialog(it) }
+    SelectionDialogs(
+        open = dialog,
+        ids = selectedIds,
+        includeArchived = true,
+        viewModel = viewModel,
+        onClose = { dialog = null },
+        onDone = {
+            clearSelection()
+            items.refresh()
+        },
+    )
 }
 
 /** 归档结果：不在图库显示归档时告诉用户去哪里找 */

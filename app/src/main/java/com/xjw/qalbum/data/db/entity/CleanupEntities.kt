@@ -30,7 +30,7 @@ data class QuarantineEntity(
     @ColumnInfo(name = "expires_at") val expiresAt: Long,
     /** pending=移入前日志，ready=可恢复，restoring=恢复前日志。 */
     @ColumnInfo(name = "state") val state: String = "ready",
-    /** 关联缓存一次操作的同组标识；旧记录为 null，仍按单文件恢复。 */
+    /** 一次删除的同一张图的各个版本共用一个组号（列可空是历史原因，记录都有值） */
     @ColumnInfo(name = "group_id") val groupId: String? = null,
     @ColumnInfo(name = "file_count", defaultValue = "1") val fileCount: Int = 1,
     /** 移动前的 inode/大小/纳秒时间戳，用于中断后的副本安全核查。 */

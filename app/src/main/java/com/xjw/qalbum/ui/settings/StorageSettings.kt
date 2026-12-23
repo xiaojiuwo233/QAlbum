@@ -81,15 +81,10 @@ fun StorageSettingsScreen(
                             WavyProgress(if (running.total > 0) running.done.toFloat() / running.total else null)
                         }
                         database == null -> Unit
-                        database.reclaimableBytes >= MIN_SLIM_BYTES -> {
-                            SettingsBlurb(
-                                buildList {
-                                    if (database.legacyBytes > 0) add("旧版存下的图片路径约 ${formatBytes(database.legacyBytes)}，现在用不上了")
-                                    if (database.freeBytes > 0) add("空闲 ${formatBytes(database.freeBytes)}")
-                                }.joinToString("；") + "。",
-                            )
+                        database.freeBytes >= MIN_SLIM_BYTES -> {
+                            SettingsBlurb("空闲 ${formatBytes(database.freeBytes)}。")
                             Button(onClick = viewModel::slim, shapes = ButtonDefaults.shapes()) {
-                                Text("精简数据库，约省 ${formatBytes(database.reclaimableBytes)}")
+                                Text("精简数据库，约省 ${formatBytes(database.freeBytes)}")
                             }
                         }
                         else -> SettingsBlurb("已经很精简了。")
@@ -97,7 +92,7 @@ fun StorageSettingsScreen(
                 }
             }
         }
-        if (progress != null || (database?.reclaimableBytes ?: 0) >= MIN_SLIM_BYTES) {
+        if (progress != null || (database?.freeBytes ?: 0) >= MIN_SLIM_BYTES) {
             SettingsNote(if ((database?.sources ?: 0) > 0) "精简时不能读取聊天来源，离开页面也会继续。" else "精简在后台进行，离开页面也会继续。")
         }
 

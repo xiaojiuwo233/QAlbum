@@ -4,7 +4,6 @@ import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.TestSettings
-import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
@@ -22,6 +21,7 @@ import com.xjw.qalbum.md5
 import com.xjw.qalbum.qq.QqSourceScope
 import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
+import com.xjw.qalbum.reconcileLinks
 import com.xjw.qalbum.solidJpeg
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -148,9 +148,7 @@ class PictureBatchDeleteTest {
 
     private fun archive() = ArchiveManager(db, GlobalContext.get().get<SettingsRepository>(), GlobalContext.get().get<CoroutineScope>())
 
-    private suspend fun operations(manager: QuarantineManager, files: BoundFileOps = bound) =
-        manager.linkedOperations(files, GlobalContext.get().get<AccessManager>().current())
-
+    private fun operations(manager: QuarantineManager, files: BoundFileOps = bound) = manager.linkedOperations(files)
 
     private fun records(): List<List<String?>> = db.query("SELECT state, thumbnail_path, quarantine_path, group_id FROM quarantine", null).use { c ->
         generateSequence { if (c.moveToNext()) listOf(c.getString(0), c.getString(1), c.getString(2), c.getString(3)) else null }.toList()

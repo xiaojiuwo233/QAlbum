@@ -47,10 +47,6 @@ internal object FileOpsImpl {
     const val REPLACE_IO = 3
     const val REPLACE_MISSING = 4
 
-    const val REPAIR_NONE = 0
-    const val REPAIR_DONE = 1
-    const val REPAIR_FAILED = 2
-
     /** [pathStats] 的状态 */
     const val PATH_PRESENT = 1L
     const val PATH_MISSING = 0L
@@ -371,29 +367,8 @@ internal object FileOpsImpl {
     }
 
     /**
-     * 修正 QQ 目录里属主不对的文件（0.2.1 压缩 / 还原时由 root / shell 新建，QQ 读不到）：与所在目录属主不同的，
-     * 改成目录的属主，改不了就放开读写。每个路径返回 0 无需修改、1 已修正、2 失败。
-     */
-    fun repairOwnership(paths: Array<String>): IntArray {
-        val guard = MutationGuard()
-        return IntArray(paths.size) { i ->
-            try {
-                if (!guard.allowed(paths[i])) return@IntArray REPAIR_FAILED
-                val file = Os.lstat(paths[i])
-                if (!OsConstants.S_ISREG(file.st_mode)) return@IntArray REPAIR_FAILED
-                val reference = ownerReference(paths[i])
-                if (file.st_uid == reference.st_uid) return@IntArray REPAIR_NONE
-                matchOwnership(paths[i], reference)
-                REPAIR_DONE
-            } catch (_: Exception) {
-                REPAIR_FAILED
-            }
-        }
-    }
-
-    /**
      * 新文件该跟谁一致：原文件属于所在目录的属主时照抄原文件（连同权限）；没有原文件、或原文件本身属主就不对
-     * （0.2.1 留下的）时按所在目录（QQ 的目录属于 QQ）。
+     * （Shizuku 改不了属主时留下的）时按所在目录（QQ 的目录属于 QQ）。
      */
     private fun ownerReference(target: String): StructStat {
         val dir = Os.lstat(File(target).parent ?: "/")

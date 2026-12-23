@@ -2,7 +2,6 @@ package com.xjw.qalbum.access
 
 import android.content.pm.PackageManager
 import com.xjw.qalbum.domain.model.AccessMode
-import com.xjw.qalbum.domain.model.FileInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -83,34 +82,6 @@ class ShizukuFileAccess : FileAccessProvider {
             }
         }
         return result
-    }
-
-    override suspend fun getFileInfo(path: String): FileInfo? {
-        if (!isAvailable()) return null
-        val out = runShell(
-            "stat -c '%s|%Y|%n' '${path.escape()}' 2>/dev/null"
-        ).lineSequence().firstOrNull() ?: return null
-        return parseShellStatLine(out)
-    }
-
-    override suspend fun deleteFile(path: String): Boolean {
-        if (!isAvailable()) return false
-        return runShellExit("rm -f '${path.escape()}'") == 0
-    }
-
-    override suspend fun moveFileNoReplace(src: String, dst: String): Boolean {
-        if (!isAvailable()) return false
-        val quotedSrc = src.shellSingleQuote()
-        val quotedDst = dst.shellSingleQuote()
-        // 检查与移动放在同一个 shell，mv -n 在最终 rename 时拒绝覆盖并发新建的目标。
-        val script = "[ ! -e $quotedDst ] || exit 1; " +
-            "mv -n -- $quotedSrc $quotedDst 2>/dev/null; " +
-            "[ ! -e $quotedSrc ] && [ -e $quotedDst ] || exit 1; " +
-            // 跨应用目录时 mv 退化为复制，新文件属于 shell / root：改成与所在目录同属主，改不了就放开读写，否则 QQ 读不到
-            "o=\$(stat -c %u:%g -- \"\$(dirname -- $quotedDst)\"); " +
-            "[ \"\$(stat -c %u -- $quotedDst)\" = \"\${o%%:*}\" ] || chown \"\$o\" -- $quotedDst 2>/dev/null || chmod 666 -- $quotedDst 2>/dev/null; " +
-            "exit 0"
-        return runShellExit(script) == 0
     }
 
     // ---- 内部实现 ----

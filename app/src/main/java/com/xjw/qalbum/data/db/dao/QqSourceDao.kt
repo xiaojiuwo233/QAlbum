@@ -417,9 +417,6 @@ interface QqSourceDao {
         ranges(baseline.paths, last.paths, ::linkPaths)
     }
 
-    /** 全部重新对一遍（升级后图片家族键变化时） */
-    suspend fun reconcileLinks() = linkAfter(QqReadBaseline.START)
-
     /**
      * 发送图片缓存的候选：[senders]（各账号自己）发的消息关联的 chatraw，配上修改时间比它早 [after] 毫秒到晚 [before] 毫秒内、
      * 还没核对过（或文件变了）、也没关联任何消息的 chatimg（按消息 MD5 命名、QQ 显示用的都关联得上）。

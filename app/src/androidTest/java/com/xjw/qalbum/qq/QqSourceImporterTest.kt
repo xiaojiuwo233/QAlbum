@@ -20,6 +20,7 @@ import com.xjw.qalbum.imageRow
 import com.xjw.qalbum.int
 import com.xjw.qalbum.long
 import com.xjw.qalbum.protobuf
+import com.xjw.qalbum.reconcileLinks
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.cleanup.rules.RuleSql

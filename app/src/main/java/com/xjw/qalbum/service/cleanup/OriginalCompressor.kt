@@ -475,29 +475,6 @@ class OriginalCompressor(
         }
     }
 
-    /**
-     * 0.2.1 压缩 / 还原时新文件由 root / shell 创建，属主不是 QQ，QQ 读不到自己的缓存：修正一次。
-     * 返回修正的张数；没有文件访问时下次启动再试。
-     */
-    suspend fun repairOwnership(): Int = withContext(Dispatchers.IO) {
-        if (settings.ownershipRepaired.first()) return@withContext 0
-        val fixed = withBound { bound ->
-            var afterId = 0L
-            var count = 0
-            while (true) {
-                val page = images.optimizedPaths(afterId, PURGE_CHUNK)
-                if (page.isEmpty()) break
-                afterId = page.last().id
-                count += bound.callWithTimeout { it.repairOwnership(page.map { row -> row.path }.toTypedArray()) }
-                    .count { it == FileOpsImpl.REPAIR_DONE }
-            }
-            count
-        } ?: return@withContext 0
-        settings.setOwnershipRepaired()
-        if (fixed > 0) Timber.i("Compress: repaired ownership of $fixed files")
-        fixed
-    }
-
     private fun cleanTempFiles() {
         workDir.walkBottomUp().filter { it != workDir }.forEach { file ->
             if (file.isDirectory) file.delete() else if (file.lastModified() < startedAt) file.delete()

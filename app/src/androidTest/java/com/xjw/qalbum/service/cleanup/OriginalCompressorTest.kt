@@ -237,19 +237,6 @@ class OriginalCompressorTest {
     }
 
     @Test
-    fun ownershipRepairLeavesCorrectFilesAloneAndRunsOnce() = runBlocking {
-        val (file, id) = original(800, 600)
-        db.exec("UPDATE images SET optimized = 1 WHERE id = $id")
-        val before = file.readBytes()
-        val compressor = compressor()
-        // 文件与目录同属主（本应用）：不用修
-        assertEquals(0, compressor.repairOwnership())
-        assertTrue(settings.ownershipRepaired.first())
-        assertArrayEquals(before, file.readBytes())
-        assertEquals(0, compressor.repairOwnership())
-    }
-
-    @Test
     fun opaquePngIsStoredAsJpegAndRestoredAsPng() = runBlocking {
         val (file, id) = original(1600, 1200, format = Bitmap.CompressFormat.PNG)
         val before = file.readBytes()

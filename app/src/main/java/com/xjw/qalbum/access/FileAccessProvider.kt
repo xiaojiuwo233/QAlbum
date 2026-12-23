@@ -1,7 +1,6 @@
 package com.xjw.qalbum.access
 
 import com.xjw.qalbum.domain.model.AccessMode
-import com.xjw.qalbum.domain.model.FileInfo
 import java.io.InputStream
 import java.util.Base64
 
@@ -38,15 +37,6 @@ interface FileAccessProvider {
 
     /** 批量读文件头（一次进程 / 命令读一批）：返回与 [paths] 等长、顺序对应的结果，失败/空文件为 null */
     suspend fun readHeaders(paths: List<String>, n: Int): List<ByteArray?>
-
-    /** 获取单个文件的元信息 */
-    suspend fun getFileInfo(path: String): FileInfo?
-
-    /** 删除文件，返回是否成功 */
-    suspend fun deleteFile(path: String): Boolean
-
-    /** 不覆盖目标的移动：同一个 shell 里 `mv -n` 再复核结果，恢复旧图片时不会盖掉原路径上重新下载的新文件 */
-    suspend fun moveFileNoReplace(src: String, dst: String): Boolean
 }
 
 class AccessException(message: String) : RuntimeException(message)
@@ -99,23 +89,4 @@ internal fun parseBatchHeaderOutput(out: String, expected: Int): List<ByteArray?
         }
     }
     return if (result.size == expected) result else null
-}
-
-/**
- * 解析 `stat -c '%s|%Y|%n'` 的一行输出：`size|mtimeSec|/full/path`。path 放行尾，limit 切分容忍路径里的 '|'。
- */
-internal fun parseShellStatLine(line: String): FileInfo? {
-    if (line.isBlank()) return null
-    val parts = line.split('|', limit = 3)
-    if (parts.size < 3) return null
-    val size = parts[0].trim().toLongOrNull() ?: 0L
-    val mtimeSec = parts[1].trim().toLongOrNull() ?: 0L
-    val path = parts[2]
-    if (path.isEmpty()) return null
-    return FileInfo(
-        path = path,
-        name = path.substringAfterLast('/'),
-        size = size,
-        lastModified = mtimeSec * 1000L,
-    )
 }

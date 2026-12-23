@@ -18,8 +18,6 @@ import com.xjw.qalbum.log.LogcatCapture
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.QuarantineManager
-import com.xjw.qalbum.service.indexer.ImageSizeBackfill
-import com.xjw.qalbum.service.indexer.PictureVariantIndexer
 import com.xjw.qalbum.worker.IncrementalScanWorker
 import com.xjw.qalbum.worker.QqSourceRefreshWorker
 import com.xjw.qalbum.worker.QuarantinePurgeWorker
@@ -100,17 +98,11 @@ class App : Application() {
         get<CoroutineScope>().launch {
             quarantineManager.reconcilePending()
             runCatching { compressor.reconcile() }.onFailure { Timber.w(it, "Compress reconcile failed") }
-            runCatching { compressor.repairOwnership() }.onFailure { Timber.w(it, "Compress ownership repair failed") }
         }
         // 后台任务通知的渠道（Android 8+）；没有任务时不显示任何通知
         TaskForegroundService.createChannel(this)
-        // 归档与「是否在图库显示」设置保持一致（首次运行把旧版逐张收藏补齐为整张图）
+        // 归档与「是否在图库显示」设置保持一致
         get<ArchiveManager>().start()
-        // 升级后一次性回填图片家族（同一张 QQ 图片的原图 / 预览图 / 缩略图），已完成则立即返回
-        val variantIndexer = get<PictureVariantIndexer>()
-        get<CoroutineScope>().launch { runCatching { variantIndexer.ensureIndexed() }.onFailure { Timber.w(it, "Picture family indexing failed") } }
-        // 以前入库、还没有宽高的图补读一次（只读文件头；没有就什么也不做）
-        get<ImageSizeBackfill>().startIfNeeded()
 
         // 后台任务排程（均 KEEP 幂等，重复调用无副作用）：
         // - 回收站到期清理：每日一次，兑现 UI 承诺的「N 天后自动删除」（含压缩前的原图）

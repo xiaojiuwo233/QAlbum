@@ -202,13 +202,6 @@ class SettingsRepository(
     suspend fun setCompressQuality(quality: Int) =
         setByUser(Keys.COMPRESS_QUALITY, quality.coerceIn(MIN_COMPRESS_QUALITY, MAX_COMPRESS_QUALITY))
 
-    /** 0.2.1 压缩 / 还原留下的文件属主已修正（只需做一次） */
-    val ownershipRepaired: Flow<Boolean> = prefsData.map { it[Keys.OWNERSHIP_REPAIRED] ?: false }
-
-    suspend fun setOwnershipRepaired() {
-        ds.edit { it[Keys.OWNERSHIP_REPAIRED] = true }
-    }
-
     /** 压缩后先对比：压缩结果先放在缓存里给用户对比，点「应用」才替换原图；关闭则直接替换 */
     val compressCompare: Flow<Boolean> = prefsData.map { it[Keys.COMPRESS_COMPARE] ?: true }
 
@@ -288,20 +281,6 @@ class SettingsRepository(
     val archiveVisible: Flow<Boolean> = prefsData.map { it[Keys.ARCHIVE_VISIBLE] ?: false }.distinctUntilChanged()
 
     suspend fun setArchiveVisible(visible: Boolean) = setByUser(Keys.ARCHIVE_VISIBLE, visible, onOff(visible))
-
-    /** 已完成的图片家族回填版本（见 PictureVariantIndexer） */
-    val variantIndexVersion: Flow<Int> = prefsData.map { it[Keys.VARIANT_INDEX_VERSION] ?: 0 }
-
-    suspend fun setVariantIndexVersion(version: Int) {
-        ds.edit { it[Keys.VARIANT_INDEX_VERSION] = version }
-    }
-
-    /** 已完成的图片尺寸核对版本（见 ImageSizeBackfill） */
-    val imageSizeCheckVersion: Flow<Int> = prefsData.map { it[Keys.IMAGE_SIZE_CHECK_VERSION] ?: 0 }
-
-    suspend fun setImageSizeCheckVersion(version: Int) {
-        ds.edit { it[Keys.IMAGE_SIZE_CHECK_VERSION] = version }
-    }
 
     // ---- 外观 ----
 
@@ -475,7 +454,6 @@ class SettingsRepository(
         val COMPRESS_KEEP_ORIGINAL = booleanPreferencesKey("compress_keep_original")
         val COMPRESS_QUALITY = intPreferencesKey("compress_quality")
         val COMPRESS_COMPARE = booleanPreferencesKey("compress_compare")
-        val OWNERSHIP_REPAIRED = booleanPreferencesKey("compress_ownership_repaired")
 
         val GALLERY_COLUMNS = intPreferencesKey("gallery_columns")
         val GALLERY_SORT = stringPreferencesKey("gallery_sort")
@@ -484,8 +462,6 @@ class SettingsRepository(
         val GALLERY_STACK_VARIANTS = booleanPreferencesKey("gallery_stack_variants")
         val FAST_SCROLL = booleanPreferencesKey("fast_scroll")
         val ARCHIVE_VISIBLE = booleanPreferencesKey("archive_visible")
-        val VARIANT_INDEX_VERSION = intPreferencesKey("variant_index_version")
-        val IMAGE_SIZE_CHECK_VERSION = intPreferencesKey("image_size_check_version")
         val QQ_SOURCE_SORT = stringPreferencesKey("qq_source_sort")
         val CLEANUP_RULE_SORT = stringPreferencesKey("cleanup_rule_sort")
         val RECYCLE_BIN_SORT = stringPreferencesKey("recycle_bin_sort")

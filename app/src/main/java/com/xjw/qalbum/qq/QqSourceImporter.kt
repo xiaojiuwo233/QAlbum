@@ -78,7 +78,6 @@ internal class QqSourceImporter(private val db: AppDatabase) {
         var incompleteTables = 0
         val conversationNames = mutableMapOf<String, String>()
         val senderNames = mutableMapOf<String, String>()
-        val fieldStats = QqPictureFieldStats()
         val marks = mutableMapOf<String, Long>()
         val displayName = names.person(account.uid, "").displayName.ifBlank { "QQ 账号 $accountNumber" }
         dao.addAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis(), 0))
@@ -118,7 +117,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
             val previousProcessed = processed
             val after = startAfter[table]
             val conversationKeys = HashMap<String, String>()
-            val stats = QqMessageReader(messages, fieldStats).forEachBatch(table, columns, after) { records, batchStats ->
+            val stats = QqMessageReader(messages).forEachBatch(table, columns, after) { records, batchStats ->
                 processed = previousProcessed + batchStats.inspected
                 onProgress(processed, 0)
                 for (record in records) {
@@ -184,7 +183,6 @@ internal class QqSourceImporter(private val db: AppDatabase) {
         }
         onProgress(processed, 0)
         // 诊断：图片段字段分布（只有字段号与小数值），用来核对表情子类型等字段
-        fieldStats.lines().forEach { Timber.i(it) }
         QqImportResult(pictures, skipped, unreadable, incompleteTables, marks, renamed)
     }
 

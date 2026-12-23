@@ -41,7 +41,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Download
@@ -68,7 +67,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -88,14 +86,13 @@ import com.xjw.qalbum.service.demo.DemoNames
 import com.xjw.qalbum.ui.common.LocalDemoMode
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatDateTime
-import com.xjw.qalbum.ui.common.formatTitleDate
 import com.xjw.qalbum.ui.components.ConfirmDialog
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.ViewerActionBar
 import com.xjw.qalbum.ui.components.ViewerChromeColor
 import com.xjw.qalbum.ui.components.ViewerIconButton
-import com.xjw.qalbum.ui.components.viewerTopInsets
+import com.xjw.qalbum.ui.components.ViewerTopBar
 import kotlinx.coroutines.delay
 
 /**
@@ -161,31 +158,8 @@ internal fun VideoPlayerPager(
                 exit = fadeOut(fade),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                        .viewerTopInsets()
-                        .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ViewerIconButton(Icons.Outlined.Close, "关闭", onClose)
-                    Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
-                        Text(
-                            formatTitleDate(current.mtime),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            listOfNotNull("${page + 1}/${videos.size}", formatBytes(current.size), formatDuration(current.durationMs)).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                val info = listOfNotNull("${page + 1}/${videos.size}", formatBytes(current.size), formatDuration(current.durationMs)).joinToString(" · ")
+                ViewerTopBar(time = current.mtime, info = info, onBack = onClose) {
                     ViewerIconButton(Icons.Outlined.Info, "详情") { detailsVisible = !detailsVisible }
                 }
             }

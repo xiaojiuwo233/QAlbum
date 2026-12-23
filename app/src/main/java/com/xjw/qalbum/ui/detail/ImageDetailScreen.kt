@@ -7,27 +7,23 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -45,36 +41,23 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.ui.anim.aboveSharedImages
 import com.xjw.qalbum.ui.anim.sharedImage
 import com.xjw.qalbum.ui.common.formatBytes
-import com.xjw.qalbum.ui.common.formatTitleDate
 import com.xjw.qalbum.ui.common.sourceLabel
 import com.xjw.qalbum.ui.components.DeleteImagesDialog
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator
@@ -84,13 +67,15 @@ import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.VariantStrip
 import com.xjw.qalbum.ui.components.ViewerActionBar
 import com.xjw.qalbum.ui.components.ViewerIconButton
-import com.xjw.qalbum.ui.components.viewerTopInsets
+import com.xjw.qalbum.ui.components.ViewerState
+import com.xjw.qalbum.ui.components.ViewerTopBar
+import com.xjw.qalbum.ui.components.viewerGestures
+import com.xjw.qalbum.ui.components.viewerLayer
 import com.xjw.qalbum.ui.components.ZoomableImage
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 import com.xjw.qalbum.ui.imageloading.TileImageKeys
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -197,21 +182,8 @@ private fun ImmersivePhotoViewer(
     animatedScope: AnimatedVisibilityScope? = null,
     imageTransition: Boolean = false,
 ) {
-    var chromeVisible by rememberSaveable { mutableStateOf(true) }
-    var detailsVisible by rememberSaveable { mutableStateOf(false) }
+    val viewer = remember { ViewerState() }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    var currentZoom by remember { mutableFloatStateOf(1f) }
-    var zoomReset by remember { mutableIntStateOf(0) }
-    var dismissOffsetY by remember { mutableFloatStateOf(0f) }
-    val scope = rememberCoroutineScope()
-    val velocityTracker = remember { VelocityTracker() }
-    var draggingClose by remember { mutableStateOf(false) }
-    var dragDirectionDecided by remember { mutableStateOf(false) }
-    val springBack = remember { Animatable(0f) }
-    val density = LocalDensity.current
-    val dismissDistance = with(density) { 120.dp.toPx() }
-    val dismissVelocity = with(density) { 600.dp.toPx() }
-    val dismissRange = with(density) { 400.dp.toPx() }
     val latestOnBack by rememberUpdatedState(onBack)
     val chromeFade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val chromeSlideIn = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
@@ -231,120 +203,10 @@ private fun ImmersivePhotoViewer(
             .distinctUntilChanged()
             .collect { id -> latestOnPageSelected(id) }
     }
-    BackHandler(enabled = detailsVisible || currentZoom > 1f) {
-        if (detailsVisible) detailsVisible = false else zoomReset++
-    }
+    BackHandler(enabled = viewer.handlesBack, onBack = viewer::back)
 
-    // 组合期只订阅「是否处于下滑位移中」的布尔翻转（derivedStateOf 只在翻转时失效）；
-    // 逐帧变化的偏移量本体延迟到绘制阶段读取，下滑关闭/回弹期间不会逐帧重组整个 viewer
-    val notDismissing by remember {
-        derivedStateOf { (if (draggingClose) dismissOffsetY else springBack.value) < 1f }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                val offsetY = if (draggingClose) dismissOffsetY else springBack.value
-                val progress = (offsetY / dismissRange).coerceIn(0f, 1f)
-                drawRect(Color.Black.copy(alpha = 1f - progress * 0.7f))
-            }
-            // 手势 lambda 内对 detailsVisible/currentZoom 的读取都是经 state 委托的实时读，
-            // 无需作为 key —— 以 currentZoom 作 key 会让捏合的每一帧都重启拖拽手势协程
-            .pointerInput(density.density) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        dragDirectionDecided = false
-                        draggingClose = false
-                        dismissOffsetY = 0f
-                        velocityTracker.resetTracking()
-                    },
-                    onDragEnd = {
-                        if (!draggingClose) {
-                            dragDirectionDecided = false
-                            return@detectVerticalDragGestures
-                        }
-                        val finalOffset = dismissOffsetY
-                        val velocity = try {
-                            velocityTracker.calculateVelocity().y
-                        } catch (_: Exception) {
-                            0f
-                        }
-                        dragDirectionDecided = false
-                        if (finalOffset > dismissDistance || (finalOffset > 0f && velocity > dismissVelocity)) {
-                            // 关闭：图片停在当前下滑位置（draggingClose 不复位，避免跳回原位），
-                            // 直接返回 —— 配合「图库 popEnter 立即显示 + 详情 popExit 缩小淡出」，
-                            // 图片淡出即露出图库，没有飞出后那段纯黑
-                            latestOnBack()
-                        } else {
-                            draggingClose = false
-                            scope.launch {
-                                springBack.snapTo(finalOffset)
-                                springBack.animateTo(
-                                    0f,
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium,
-                                    ),
-                                )
-                            }
-                            chromeVisible = true
-                        }
-                    },
-                    onDragCancel = {
-                        if (!draggingClose) return@detectVerticalDragGestures
-                        val finalOffset = dismissOffsetY
-                        draggingClose = false
-                        dragDirectionDecided = false
-                        scope.launch {
-                            springBack.snapTo(finalOffset)
-                            springBack.animateTo(
-                                0f,
-                                spring(stiffness = Spring.StiffnessMedium),
-                            )
-                        }
-                        chromeVisible = true
-                    },
-                ) { change, dragAmount ->
-                    if (!dragDirectionDecided) {
-                        dragDirectionDecided = true
-                        val canDismiss = !detailsVisible && currentZoom <= 1.05f
-                        draggingClose = canDismiss && dragAmount > 0f
-                    }
-                    if (draggingClose) {
-                        // 双向都累加并采样速度：往回拖能实时抵消偏移，拖回原位松手不会误关闭
-                        change.consume()
-                        chromeVisible = false
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        dismissOffsetY = (dismissOffsetY + dragAmount).coerceAtLeast(0f)
-                    } else if (currentZoom <= 1.01f && dragAmount < -8f && !detailsVisible) {
-                        change.consume()
-                        chromeVisible = true
-                        detailsVisible = true
-                    } else if (dragAmount > 8f && detailsVisible) {
-                        change.consume()
-                        detailsVisible = false
-                    }
-                }
-            },
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    // 偏移/进度在图层 lambda 内读取：状态逐帧变化只更新图层，不触发重组
-                    val offsetY = if (draggingClose) dismissOffsetY else springBack.value
-                    val progress = (offsetY / dismissRange).coerceIn(0f, 1f)
-                    translationY = offsetY
-                    val dismissScale = 1f - progress * 0.15f
-                    scaleX = dismissScale
-                    scaleY = dismissScale
-                    alpha = 1f - progress * 0.2f
-                    val radius = progress * 24.dp.toPx()
-                    shape = RoundedCornerShape(radius)
-                    clip = radius > 0f
-                },
-        ) {
+    Box(Modifier.fillMaxSize().viewerGestures(viewer) { latestOnBack() }) {
+        Box(Modifier.fillMaxSize().viewerLayer(viewer)) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
@@ -360,40 +222,39 @@ private fun ImmersivePhotoViewer(
                     isActive = page == pagerState.currentPage,
                     // 共享元素只挂在当前这张图上（按 id 认，不看 pager 的页码：补齐前后的图时页码会变）
                     shared = id == currentId,
-                    resetSignal = zoomReset,
-                    onTap = {
-                        chromeVisible = !chromeVisible
-                        if (!chromeVisible) detailsVisible = false
-                    },
-                    onZoomChanged = { zoom ->
-                        if (page == pagerState.currentPage) currentZoom = zoom
-                    },
+                    resetSignal = viewer.zoomReset,
+                    onTap = viewer::toggleChrome,
+                    onZoomChanged = { if (page == pagerState.currentPage) viewer.zoom = it },
                     sharedScope = sharedScope,
                     animatedScope = animatedScope,
                 )
             }
 
             AnimatedVisibility(
-                visible = chromeVisible && notDismissing,
+                visible = viewer.chromeShown,
                 enter = fadeIn(chromeFade),
                 exit = fadeOut(chromeFade),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .aboveSharedImages(sharedScope, animatedScope, imageTransition),
             ) {
-                TopChrome(
-                    image = state.current,
-                    // 窗口化后 ids 只是时间线片段：序号 = 窗口首元素全序 rank + 窗口内下标
-                    index = (state.rankOffset + state.currentIndex)
-                        .coerceIn(0, (state.totalCount - 1).coerceAtLeast(0)),
-                    total = state.totalCount,
+                // 窗口化后 ids 只是时间线片段：序号 = 窗口首元素全序 rank + 窗口内下标
+                val index = (state.rankOffset + state.currentIndex).coerceIn(0, (state.totalCount - 1).coerceAtLeast(0))
+                val image = state.current
+                ViewerTopBar(
+                    time = image.mtime,
+                    info = "${index + 1} / ${state.totalCount} · ${sourceLabel(image.sourceType)} · ${formatBytes(image.size)}",
                     onBack = onBack,
-                    onOpenExternal = onOpenExternal,
-                )
+                    backIcon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    backLabel = "返回",
+                ) {
+                    ViewerIconButton(Icons.AutoMirrored.Outlined.OpenInNew, "用其他应用打开", onOpenExternal)
+                    Spacer(Modifier.width(4.dp))
+                }
             }
 
             AnimatedVisibility(
-                visible = chromeVisible && !detailsVisible && notDismissing,
+                visible = viewer.chromeShown && !viewer.detailsVisible,
                 enter = slideInVertically(chromeSlideIn) { it / 2 } + fadeIn(chromeFade),
                 exit = slideOutVertically(chromeSlideOut) { it / 2 } + fadeOut(chromeFade),
                 modifier = Modifier
@@ -412,10 +273,7 @@ private fun ImmersivePhotoViewer(
                         image = state.current,
                         onToggleArchive = onToggleArchive,
                         onCompress = onCompress,
-                        onInfo = {
-                            chromeVisible = true
-                            detailsVisible = true
-                        },
+                        onInfo = viewer::showDetails,
                         onExport = onExport,
                         onDelete = { confirmDelete = true },
                     )
@@ -424,14 +282,14 @@ private fun ImmersivePhotoViewer(
         }
 
         AnimatedVisibility(
-            visible = detailsVisible,
+            visible = viewer.detailsVisible,
             enter = slideInVertically(chromeSlideIn) { it } + fadeIn(chromeFade),
             exit = slideOutVertically(chromeSlideOut) { it } + fadeOut(chromeFade),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             PhotoDetailsSheet(
                 image = state.current,
-                onClose = { detailsVisible = false },
+                onClose = { viewer.detailsVisible = false },
             )
         }
 
@@ -516,41 +374,6 @@ private fun FullscreenPhoto(
             leaving = leaving,
             modifier = Modifier.fillMaxSize(),
         )
-    }
-}
-
-@Composable
-private fun TopChrome(
-    image: ImageEntity,
-    index: Int,
-    total: Int,
-    onBack: () -> Unit,
-    onOpenExternal: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Brush.verticalGradient(colors = listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-            .viewerTopInsets()
-            .padding(start = 4.dp, top = 6.dp, end = 8.dp, bottom = 28.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ViewerIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回", onBack)
-        Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(
-                formatTitleDate(image.mtime),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "${index + 1} / $total · ${sourceLabel(image.sourceType)} · ${formatBytes(image.size)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.72f),
-            )
-        }
-        ViewerIconButton(Icons.AutoMirrored.Outlined.OpenInNew, "用其他应用打开", onOpenExternal)
     }
 }
 

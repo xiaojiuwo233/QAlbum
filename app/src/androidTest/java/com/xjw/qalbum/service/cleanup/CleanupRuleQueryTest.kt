@@ -16,6 +16,7 @@ import com.xjw.qalbum.int
 import com.xjw.qalbum.md5
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSentPreviewLinker
+import com.xjw.qalbum.reconcileLinks
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.service.cleanup.rules.RuleSql

@@ -101,7 +101,7 @@ object QqPictureCodec {
     /** 解析规则的版本：子类型等新读出的字段要重新完整读取一次，旧来源才补得上 */
     const val PARSE_VERSION = 2
 
-    internal fun decodeElements(blob: ByteArray, stats: QqPictureFieldStats? = null): QqDecodedElements {
+    internal fun decodeElements(blob: ByteArray): QqDecodedElements {
         require(blob.size <= MAX_MESSAGE_BYTES) { "消息段过大" }
         val input = CodedInputStream.newInstance(blob)
         val pictures = mutableListOf<QqPictureElement>()
@@ -111,7 +111,7 @@ object QqPictureCodec {
             if (tag == 0) break
             // 9.2.66 实测是重复 40800 消息段；旧版资料中也有 48000，均直接包含 MsgElement。
             if (WireFormat.getTagFieldNumber(tag) in setOf(40800, 48000) && WireFormat.getTagWireType(tag) == 2) {
-                val element = decodeElementInfo(input.readByteArray(), stats = stats)
+                val element = decodeElementInfo(input.readByteArray())
                 element.picture?.let(pictures::add)
                 hasForward = hasForward || element.hasForward
             } else if (!input.skipField(tag)) break
@@ -124,12 +124,7 @@ object QqPictureCodec {
 
     private data class ElementInfo(val hasForward: Boolean, val picture: QqPictureElement?)
 
-    private fun decodeElementInfo(
-        bytes: ByteArray,
-        offset: Int = 0,
-        length: Int = bytes.size,
-        stats: QqPictureFieldStats? = null,
-    ): ElementInfo {
+    private fun decodeElementInfo(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): ElementInfo {
         val input = CodedInputStream.newInstance(bytes, offset, length)
         var type = 0
         var id = ""
@@ -140,9 +135,6 @@ object QqPictureCodec {
         var picSubType = -1
         var original = false
         var stickerSummary = false
-        // 诊断统计（只在 stats 要的时候收集，见 QqPictureFieldStats）
-        val varints = if (stats?.wants() == true) ArrayList<Pair<Int, Long>>() else null
-        val blobs = if (varints != null) ArrayList<Pair<Int, ByteArray>>() else null
         while (!input.isAtEnd) {
             val tag = input.readTag()
             if (tag == 0) break
@@ -151,19 +143,13 @@ object QqPictureCodec {
             when {
                 field == 45001 && wire == 0 -> id = input.readUInt64().toString()
                 field == 45002 && wire == 0 -> type = input.readInt32()
-                wire == 0 && (field == PIC_TYPE_FIELD || field == ORIGINAL_FIELD || field == PIC_SUB_TYPE_FIELD ||
-                    (varints != null && field in DIAGNOSTIC_FIELDS)) -> {
-                    val value = input.readInt64()
-                    if (field == PIC_TYPE_FIELD) picType = value.toInt()
-                    if (field == ORIGINAL_FIELD) original = value != 0L
-                    if (field == PIC_SUB_TYPE_FIELD && picSubType <= 0) picSubType = value.toInt()
-                    varints?.add(field to value)
+                field == PIC_TYPE_FIELD && wire == 0 -> picType = input.readInt64().toInt()
+                field == ORIGINAL_FIELD && wire == 0 -> original = input.readInt64() != 0L
+                field == PIC_SUB_TYPE_FIELD && wire == 0 -> {
+                    val value = input.readInt64().toInt()
+                    if (picSubType <= 0) picSubType = value
                 }
-                field == SUMMARY_FIELD && wire == 2 -> {
-                    val bytes = input.readByteArray()
-                    if (bytes.contentEquals(STICKER_SUMMARY)) stickerSummary = true
-                    blobs?.add(field to bytes)
-                }
+                field == SUMMARY_FIELD && wire == 2 -> if (input.readByteArray().contentEquals(STICKER_SUMMARY)) stickerSummary = true
                 (field == 45406 || field == 45424) && WireFormat.getTagWireType(tag) == 2 -> {
                     decodeMd5(input.readByteArray())?.let(md5s::add)
                 }
@@ -176,19 +162,14 @@ object QqPictureCodec {
                         app?.content == "com.tencent.multimsg"
                     } catch (_: IllegalArgumentException) { false }
                 }
-                blobs != null && wire == 2 && field in DIAGNOSTIC_FIELDS -> blobs += field to input.readByteArray()
                 else -> if (!input.skipField(tag)) break
             }
         }
-        if (type == 2 && varints != null && blobs != null) stats?.record(picType, varints, blobs)
         // 子类型没标表情、摘要却是「[动画表情]」的，也按表情算
         if (stickerSummary && picSubType <= 0) picSubType = 1
         val picture = if (type == 2 && md5s.isNotEmpty()) QqPictureElement(id, md5s, paths, picType, picSubType, original) else null
         return ElementInfo(type == 16 || (type == 10 && forwardApp), picture)
     }
-
-    /** 诊断统计看的字段：图片段里除消息段 ID / 类型、MD5、路径之外的 45xxx 字段 */
-    private val DIAGNOSTIC_FIELDS = 45003..45999
 
     private val MD5_TEXT = Regex("[0-9a-fA-F]{32}")
 
@@ -224,9 +205,6 @@ object QqCachePaths {
         if (length !in 3..4) return path.length
         return if (ALIAS_EXTENSIONS.any { it.length == length && path.regionMatches(dot + 1, it, 0, length, ignoreCase = true) }) dot else path.length
     }
-
-    /** [path] 是别名（带后缀的缓存文件）时去掉后缀，否则 null */
-    fun aliasStem(path: String): String? = aliasStemEnd(path).takeIf { it < path.length }?.let { path.substring(0, it) }
 
     /** 去掉别名后缀（没有时原样返回） */
     fun stripAlias(path: String): String = path.substring(0, aliasStemEnd(path))

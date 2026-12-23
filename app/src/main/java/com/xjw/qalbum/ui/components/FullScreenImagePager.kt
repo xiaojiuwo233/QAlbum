@@ -2,84 +2,41 @@ package com.xjw.qalbum.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.xjw.qalbum.data.db.entity.ImageEntity
-import com.xjw.qalbum.ui.common.formatTitleDate
 import com.xjw.qalbum.ui.common.imageMeta
 import com.xjw.qalbum.ui.detail.PhotoDetailsSheet
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
-import kotlinx.coroutines.launch
-
-/** 看图页浮层统一用深色半透明容器，保证在任何图片上都清晰 */
-internal val ViewerChromeColor = Color(0xFF1E1F22).copy(alpha = 0.82f)
 
 /**
  * 全屏图片预览：左右滑动切换、双指 / 双击缩放（见 [ZoomableImage]），单击显隐浮层。
- * 与图库看图页手势一致：上滑查看详情、详情打开时下滑收起；未缩放时下滑可拖动关闭。
+ * 竖向手势见 [ViewerState]，与图库看图页一致。
  * 顶部「关闭 + 时间 + 详情 + 保存 + 分享」；底部操作由调用方经 [bottomBar] 提供，
  * 放在胶囊形浮动操作栏里（清理规则页：归档 / 压缩 / 移入回收站；聊天来源：归档 / 压缩 / 删除等）。
  *
@@ -110,22 +67,9 @@ internal fun FullScreenImagePager(
         return
     }
     val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, images.lastIndex)) { images.size }
-    var detailsVisible by remember { mutableStateOf(false) }
-    var chromeVisible by remember { mutableStateOf(true) }
+    val viewer = remember { ViewerState() }
     var showSaveSheet by remember { mutableStateOf(false) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var zoomReset by remember { mutableIntStateOf(0) }
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val dismissDistance = with(density) { 120.dp.toPx() }
-    val dismissVelocity = with(density) { 600.dp.toPx() }
-    val dismissRange = with(density) { 400.dp.toPx() }
-    val velocityTracker = remember { VelocityTracker() }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    var draggingClose by remember { mutableStateOf(false) }
-    var directionDecided by remember { mutableStateOf(false) }
-    val springBack = remember { Animatable(0f) }
     val latestOnClose by rememberUpdatedState(onClose)
     // 合并显示：各页的全部版本，以及每页正在显示的版本（页图片 id → 版本 id）
     var variantCache by remember { mutableStateOf(mapOf<Long, List<ImageEntity>>()) }
@@ -139,84 +83,12 @@ internal fun FullScreenImagePager(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        BackHandler(enabled = detailsVisible || zoom > 1f) {
-            if (detailsVisible) detailsVisible = false else zoomReset++
-        }
-        fun settleBack(from: Float) {
-            draggingClose = false
-            scope.launch {
-                springBack.snapTo(from)
-                springBack.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
-            }
-            chromeVisible = true
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val offset = if (draggingClose) dragOffset else springBack.value
-                    drawRect(Color.Black.copy(alpha = 1f - (offset / dismissRange).coerceIn(0f, 1f) * 0.7f))
-                }
-                // 竖向手势：上滑打开详情、详情中下滑收起；未缩放时下滑拖动关闭（横向交给 pager）
-                .pointerInput(density.density) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            directionDecided = false
-                            draggingClose = false
-                            dragOffset = 0f
-                            velocityTracker.resetTracking()
-                        },
-                        onDragEnd = {
-                            directionDecided = false
-                            if (!draggingClose) return@detectVerticalDragGestures
-                            val velocity = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
-                            if (dragOffset > dismissDistance || (dragOffset > 0f && velocity > dismissVelocity)) {
-                                latestOnClose()
-                            } else {
-                                settleBack(dragOffset)
-                            }
-                        },
-                        onDragCancel = {
-                            directionDecided = false
-                            if (draggingClose) settleBack(dragOffset)
-                        },
-                    ) { change, amount ->
-                        if (!directionDecided) {
-                            directionDecided = true
-                            draggingClose = !detailsVisible && zoom <= 1.05f && amount > 0f
-                        }
-                        if (draggingClose) {
-                            change.consume()
-                            chromeVisible = false
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            dragOffset = (dragOffset + amount).coerceAtLeast(0f)
-                        } else if (zoom <= 1.01f && amount < -8f && !detailsVisible) {
-                            change.consume()
-                            chromeVisible = true
-                            detailsVisible = true
-                        } else if (amount > 8f && detailsVisible) {
-                            change.consume()
-                            detailsVisible = false
-                        }
-                    }
-                },
-        ) {
+        BackHandler(enabled = viewer.handlesBack, onBack = viewer::back)
+        Box(Modifier.fillMaxSize().viewerGestures(viewer) { latestOnClose() }) {
             HorizontalPager(
                 state = pagerState,
                 key = { images[it].id },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        // 下滑关闭时图片跟手下移、缩小并圆角；在图层里读偏移，拖动不触发重组
-                        val offset = if (draggingClose) dragOffset else springBack.value
-                        val progress = (offset / dismissRange).coerceIn(0f, 1f)
-                        translationY = offset
-                        scaleX = 1f - progress * 0.15f
-                        scaleY = 1f - progress * 0.15f
-                        val radius = progress * 24.dp.toPx()
-                        shape = RoundedCornerShape(radius)
-                        clip = radius > 0f
-                    },
+                modifier = Modifier.fillMaxSize().viewerLayer(viewer),
             ) { page ->
                 val shown = shownOn(images[page])
                 ZoomableImage(
@@ -225,12 +97,9 @@ internal fun FullScreenImagePager(
                     modifier = Modifier.fillMaxSize(),
                     stateKey = shown.id,
                     isActive = page == pagerState.currentPage,
-                    resetSignal = zoomReset,
-                    onTap = {
-                        chromeVisible = !chromeVisible
-                        if (!chromeVisible) detailsVisible = false
-                    },
-                    onZoomChanged = { if (page == pagerState.currentPage) zoom = it },
+                    resetSignal = viewer.zoomReset,
+                    onTap = viewer::toggleChrome,
+                    onZoomChanged = { if (page == pagerState.currentPage) viewer.zoom = it },
                 )
             }
 
@@ -243,44 +112,20 @@ internal fun FullScreenImagePager(
             val current = shownOn(pageImage)
 
             AnimatedVisibility(
-                visible = chromeVisible && !draggingClose,
+                visible = viewer.chromeShown,
                 enter = fadeIn(fade),
                 exit = fadeOut(fade),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                        .viewerTopInsets()
-                        .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ViewerIconButton(Icons.Outlined.Close, "关闭", onClose)
-                    Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
-                        Text(
-                            formatTitleDate(current.mtime),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            "${page + 1}/${images.size} · ${imageMeta(current)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    ViewerIconButton(Icons.Outlined.Info, "详情") { detailsVisible = true }
+                ViewerTopBar(time = current.mtime, info = "${page + 1}/${images.size} · ${imageMeta(current)}", onBack = onClose) {
+                    ViewerIconButton(Icons.Outlined.Info, "详情", viewer::showDetails)
                     if (onSave != null) ViewerIconButton(Icons.Outlined.Download, "保存") { showSaveSheet = true }
                     if (onShare != null) ViewerIconButton(Icons.Outlined.Share, "分享") { onShare(current.id) }
                 }
             }
 
             AnimatedVisibility(
-                visible = chromeVisible && !detailsVisible && !draggingClose,
+                visible = viewer.chromeShown && !viewer.detailsVisible,
                 enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 } + fadeIn(fade),
                 exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 2 } + fadeOut(fade),
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -299,24 +144,24 @@ internal fun FullScreenImagePager(
             }
 
             // 「查看详情」：复用图库详情卡（文件信息 + QQ 来源），从底部滑入
-            if (detailsVisible) {
+            if (viewer.detailsVisible) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                            detailsVisible = false
+                            viewer.detailsVisible = false
                         },
                 )
             }
             AnimatedVisibility(
-                visible = detailsVisible,
+                visible = viewer.detailsVisible,
                 enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(fade),
                 exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(fade),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 PhotoDetailsSheet(
                     image = current,
-                    onClose = { detailsVisible = false },
+                    onClose = { viewer.detailsVisible = false },
                     header = detailsHeader?.let { content -> { content(current) } },
                 )
             }
@@ -335,60 +180,5 @@ internal fun FullScreenImagePager(
                 )
             }
         }
-    }
-}
-
-/** 看图页底部的胶囊操作栏（深色半透明，导航栏之上留白） */
-@Composable
-internal fun ViewerActionBar(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = ViewerChromeColor,
-            contentColor = Color.White,
-            modifier = Modifier.widthIn(max = 520.dp),
-        ) {
-            Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) { content() }
-        }
-    }
-}
-
-/** 看图页顶栏避开状态栏；横屏时还要避开侧边的导航栏与挖孔，否则按钮被压住 */
-@Composable
-internal fun Modifier.viewerTopInsets(): Modifier =
-    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-
-@Composable
-internal fun ViewerIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
-        Icon(icon, contentDescription = label, tint = Color.White)
-    }
-}
-
-/** 预览操作项（图标 + 文案的竖排按钮）：放在 [ViewerActionBar] 里 */
-@Composable
-internal fun PreviewAction(
-    icon: ImageVector,
-    label: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val color = if (enabled) Color.White else Color.White.copy(alpha = 0.4f)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(MaterialTheme.shapes.large)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-    ) {
-        Icon(icon, contentDescription = label, tint = color)
-        Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = color)
     }
 }

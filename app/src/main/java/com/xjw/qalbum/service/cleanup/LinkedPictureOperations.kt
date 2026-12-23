@@ -366,7 +366,7 @@ internal class LinkedPictureOperations(
     }
 
     suspend fun reconcileByRecord(record:QuarantineEntity):Int {
-        val records=record.groupId?.let { cleanup.getQuarantineGroup(it) }?:listOf(record)
+        val records=cleanup.getQuarantineGroup(record.groupId?:return 0)
         if(!inFlight.claim(records.map { it.imageId }))return 0
         try {
             return if(records.any { it.state=="restoring" }) {

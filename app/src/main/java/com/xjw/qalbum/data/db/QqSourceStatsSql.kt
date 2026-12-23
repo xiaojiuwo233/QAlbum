@@ -38,15 +38,6 @@ object QqSourceStatsSql {
     private fun facetsOf(imageId: String) = """id IN (
         SELECT conversation_id FROM qq_image_contexts WHERE image_id = $imageId
         UNION SELECT sender_id FROM qq_image_contexts WHERE image_id = $imageId)"""
-    private const val CONTEXTS_OF_NEW_PATH = """INSERT OR IGNORE INTO qq_image_contexts(image_id, conversation_id, sender_id)
-        SELECT NEW.id, cf.id, sf.id FROM qq_origin_paths p
-        CROSS JOIN qq_origins o ON o.id = p.origin_id
-        CROSS JOIN qq_source_facets cf ON cf.kind = 0 AND cf.`key` = o.conversation_key
-        CROSS JOIN qq_source_facets sf ON sf.kind = 1 AND sf.`key` = o.sender_key
-        WHERE p.path = NEW.path"""
-
-    /** v16 及以前「任何变化都标脏、整体重建」的触发器，v17 起由增量触发器取代 */
-    val legacyTriggers = listOf("dirty_qq_links_insert", "dirty_qq_image_state", "dirty_qq_image_size")
 
     /** 汇总行（缺失时补上，标脏等待重建） */
     const val ENSURE_CACHE_ROW =
@@ -54,11 +45,8 @@ object QqSourceStatsSql {
 
     const val MARK_DIRTY = "UPDATE qq_source_cache SET dirty = 1 WHERE id = 1"
 
-    /** v27 换掉的两个按路径补关联的触发器（改由 [createTriggers] 里按关联增量的 qq_stats_link_insert 处理） */
-    val replacedInV27 = listOf("qq_stats_image_insert", "qq_stats_image_path")
-
     /**
-     * v27 的触发器：关联删除 / 名称变化仍标脏；图片状态、大小变化与新增的关联走增量。
+     * 触发器：关联删除 / 名称变化仍标脏；图片状态、大小变化与新增的关联走增量。
      * 关联由 images 上的 link_qq_image_origin_* 触发器（新入库、改路径、改家族键）与读取来源时补上，新增一条就把
      * 这张图计入它第一次出现的会话 / 发送人；分类还没建（新群、新发送人）的跳过，由读取结束时的 [applyNew] 补上。
      */
@@ -92,7 +80,7 @@ object QqSourceStatsSql {
             END""")
     }
 
-    /** 名称变化标脏、图片状态 / 大小变化与删除走增量（v17 起相同） */
+    /** 名称变化标脏、图片状态 / 大小变化与删除走增量 */
     private fun createNameAndStateTriggers(db: SupportSQLiteDatabase) {
         val dirty = "UPDATE qq_source_cache SET dirty = 1 WHERE id = 1 AND dirty = 0;"
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS dirty_qq_links_delete
@@ -123,40 +111,6 @@ object QqSourceStatsSql {
               UPDATE qq_source_facets SET ${deltas("OLD", null)} WHERE $CLEAN AND ${counted("OLD")} AND ${facetsOf("OLD.id")};
               UPDATE qq_source_cache SET ${deltas("OLD", null)} WHERE id = 1 AND dirty = 0 AND ${counted("OLD")};
               DELETE FROM qq_image_contexts WHERE image_id = OLD.id;
-            END""")
-    }
-
-    /** v17～v26 的触发器（旧版本迁移里用，保持当时的样子）：关联删除 / 名称变化仍标脏；图片变化按路径走增量 */
-    fun createTriggersV17(db: SupportSQLiteDatabase) {
-        createNameAndStateTriggers(db)
-        // 扫描新入库的缓存文件：按路径找到已导入的消息，补上关联并计入统计
-        db.execSQL("""CREATE TRIGGER IF NOT EXISTS qq_stats_image_insert
-            AFTER INSERT ON images
-            WHEN $CLEAN AND EXISTS (SELECT 1 FROM qq_origin_paths WHERE path = NEW.path)
-            BEGIN
-              $CONTEXTS_OF_NEW_PATH;
-              UPDATE qq_source_facets SET ${deltas(null, "NEW")} WHERE ${counted("NEW")} AND ${facetsOf("NEW.id")};
-              UPDATE qq_source_cache SET ${deltas(null, "NEW")}
-                WHERE id = 1 AND ${counted("NEW")} AND EXISTS (SELECT 1 FROM qq_image_contexts WHERE image_id = NEW.id);
-            END""")
-        // 路径变化（如恢复到新位置）：只给新增的会话 / 发送人计数，再补关联
-        db.execSQL("""CREATE TRIGGER IF NOT EXISTS qq_stats_image_path
-            AFTER UPDATE OF path ON images
-            WHEN OLD.path <> NEW.path AND $CLEAN AND EXISTS (SELECT 1 FROM qq_origin_paths WHERE path = NEW.path)
-            BEGIN
-              UPDATE qq_source_facets SET ${deltas(null, "NEW")} WHERE ${counted("NEW")} AND id IN (
-                SELECT cf.id FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id
-                  CROSS JOIN qq_source_facets cf ON cf.kind = 0 AND cf.`key` = o.conversation_key
-                  WHERE p.path = NEW.path
-                    AND NOT EXISTS (SELECT 1 FROM qq_image_contexts c WHERE c.image_id = NEW.id AND c.conversation_id = cf.id)
-                UNION
-                SELECT sf.id FROM qq_origin_paths p CROSS JOIN qq_origins o ON o.id = p.origin_id
-                  CROSS JOIN qq_source_facets sf ON sf.kind = 1 AND sf.`key` = o.sender_key
-                  WHERE p.path = NEW.path
-                    AND NOT EXISTS (SELECT 1 FROM qq_image_contexts c WHERE c.image_id = NEW.id AND c.sender_id = sf.id));
-              UPDATE qq_source_cache SET ${deltas(null, "NEW")}
-                WHERE id = 1 AND ${counted("NEW")} AND NOT EXISTS (SELECT 1 FROM qq_image_contexts WHERE image_id = NEW.id);
-              $CONTEXTS_OF_NEW_PATH;
             END""")
     }
 

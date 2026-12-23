@@ -87,8 +87,8 @@ class QqCachePathsTest {
         assertNull(QqCachePaths.familyKey(paths.first() + ".txt"))
         assertNull(QqCachePaths.familyKey("$root/chatraw/png/Cache_abc.png"))
         val raw = paths.first { "/chatraw/" in it }
-        assertEquals(raw, QqCachePaths.aliasStem("$raw.gif"))
-        assertNull(QqCachePaths.aliasStem(raw))
+        assertEquals(raw, QqCachePaths.stripAlias("$raw.gif"))
+        assertEquals(raw, QqCachePaths.stripAlias(raw))
         assertEquals("Cache_1_hd", QqCachePaths.stripAlias("Cache_1_hd.webp"))
         // 清理时连同这些别名一起找，读格子小图时只带 .jpg
         assertEquals(4 * (1 + QqCachePaths.ALIAS_EXTENSIONS.size), QqCachePaths.familyPaths(raw, QqCachePaths.ALIAS_EXTENSIONS).size)

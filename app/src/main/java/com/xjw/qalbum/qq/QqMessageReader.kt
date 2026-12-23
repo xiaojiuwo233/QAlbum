@@ -27,9 +27,8 @@ internal data class QqMessageReadStats(
  * 只读副本：先枚举有限数量的 rowid，再读这些记录，避免 CursorWindow 隐式扫描整张表。
  * 表里有坏页（QQ 库本来就坏的几页）时，从索引里按行号顺序取接下来的一批绕过去，过了坏页再回到按表顺序读：
  * 记录仍按行号顺序读（顺着文件读，不在几 GB 的副本里来回跳），也不必把整张表的行号一次取出来。
- * [fieldStats] 不为空时顺带统计图片段的字段分布（诊断日志用）。
  */
-internal class QqMessageReader(private val database: SQLiteDatabase, private val fieldStats: QqPictureFieldStats? = null) {
+internal class QqMessageReader(private val database: SQLiteDatabase) {
     /** 按 rowid 顺序分批读 [table]；[startAfter] 不为空时只读之后的新消息（增量） */
     suspend fun forEachBatch(
         table: String,
@@ -65,7 +64,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase, private val
                         val decoded = if (cursor.isNull(10)) {
                             if (cursor.getLong(13) > QqPictureCodec.MAX_MESSAGE_BYTES) skipped++
                             QqDecodedElements(emptyList(), false)
-                        } else try { QqPictureCodec.decodeElements(cursor.getBlob(10), fieldStats) }
+                        } else try { QqPictureCodec.decodeElements(cursor.getBlob(10)) }
                         catch (_: InvalidProtocolBufferException) { skipped++; QqDecodedElements(emptyList(), false) }
                         // 11 是合并转发；旧版用元素类型 16。回复（9）中的缓存不可归给回复者。
                         val forwarded = if (cursor.getInt(9) == 11 || (cursor.getInt(9) != 9 && decoded.hasForward)) {

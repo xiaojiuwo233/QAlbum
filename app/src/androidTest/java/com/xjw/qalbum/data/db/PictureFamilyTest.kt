@@ -4,7 +4,6 @@ import androidx.paging.PagingSource
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.CHATPIC
 import com.xjw.qalbum.TestDatabase
-import com.xjw.qalbum.TestSettings
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqScopeIds
@@ -16,32 +15,29 @@ import com.xjw.qalbum.domain.model.TimelineSection
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.imageRow
-import com.xjw.qalbum.long
 import com.xjw.qalbum.longs
 import com.xjw.qalbum.md5
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.QqSourceStatsBuilder
 import com.xjw.qalbum.qqOrigin
-import com.xjw.qalbum.service.indexer.PictureVariantIndexer
+import com.xjw.qalbum.reconcileLinks
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 图片家族（同一张图的原图 / 预览图 / 缩略图）：触发器维护代表图、版本数与合计大小，回填后的分段重算；
+ * 图片家族（同一张图的原图 / 预览图 / 缩略图）：触发器维护代表图、版本数与合计大小；
  * 合并显示时的时间线计数、按整组合计的排序与分组、点标题全选的范围、删除确认用的家族大小；
  * 带后缀的别名并进家族并保留聊天来源。
  */
 @RunWith(AndroidJUnit4::class)
 class PictureFamilyTest {
     @get:Rule val database = TestDatabase()
-    @get:Rule val settings = TestSettings()
     private val db get() = database.db
 
     @Test
@@ -77,48 +73,6 @@ class PictureFamilyTest {
         assertRow(plain, hidden = 0, count = 0, bytes = 100)
         db.exec("UPDATE images SET size = 150 WHERE id = $plain")
         assertRow(plain, hidden = 0, count = 0, bytes = 150)
-    }
-
-    @Test
-    fun backfillAndRecompute() = runBlocking {
-        val (img, raw, thumb) = familyPaths("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        val (otherImg) = familyPaths("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-        val (thirdImg, thirdRaw) = familyPaths("cccccccccccccccccccccccccccccccc")
-        // 升级前入库：没有家族键
-        val imgId = insert(img, "chatimg", 300, family = false)
-        val rawId = insert(raw, "chatraw", 2_000, family = false)
-        insert(thumb, "chatthumb", 20, family = false)
-        insert(otherImg, "chatimg", 400, family = false)
-        val thirdImgId = insert(thirdImg, "chatimg", 100, family = false)
-        val thirdRawId = insert(thirdRaw, "chatraw", 900, family = false)
-
-        // 回填：撤掉家族索引与触发器 → 写家族键 → 恢复 → 分段重算
-        val sql = db.openHelper.writableDatabase
-        val familySchema = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'index_images_variant_group' OR name LIKE 'image_variants_%'"
-        ImageVariantSql.suspendForBackfill(sql)
-        assertEquals(0L, db.long(familySchema))
-        db.exec("UPDATE images SET variant_group = ${QqCachePaths.familyKey(img)} WHERE path IN (?, ?, ?)", img, raw, thumb)
-        db.exec("UPDATE images SET variant_group = ${QqCachePaths.familyKey(otherImg)} WHERE path = ?", otherImg)
-        db.exec("UPDATE images SET variant_group = ${QqCachePaths.familyKey(thirdImg)} WHERE path IN (?, ?)", thirdImg, thirdRaw)
-        // 写键期间的变化不维护：第三张图的原图被移入回收站
-        db.exec("UPDATE images SET status = 'quarantine_pending' WHERE id = $thirdRawId")
-        assertRow(rawId, hidden = 0, count = 0, bytes = 2_000)
-        ImageVariantSql.resumeAfterBackfill(sql)
-        assertEquals(4L, db.long(familySchema))
-        db.exec(ImageVariantSql.recomputeRange, 0, 2)
-        db.exec(ImageVariantSql.recomputeRange, 2, Long.MAX_VALUE)
-        assertRow(rawId, hidden = 0, count = 3, bytes = 2_320)
-        assertRow(imgId, hidden = 1, count = 0, bytes = 300)
-        // 重算按当前状态：第三张图只剩预览图一个版本
-        assertRow(thirdImgId, hidden = 0, count = 0, bytes = 100)
-        assertRow(thirdRawId, hidden = 0, count = 0, bytes = 900)
-        // 重复执行结果不变
-        db.exec(ImageVariantSql.recomputeRange, 0, Long.MAX_VALUE)
-        assertRow(rawId, hidden = 0, count = 3, bytes = 2_320)
-
-        // 图库计数：合并后同一张图只算一次（缩略图本就不计）
-        assertEquals(4L, db.long("SELECT COUNT(*) FROM images WHERE status = 'active' AND source_type <> 'chatthumb'"))
-        assertEquals(3L, db.long("SELECT COUNT(*) FROM images WHERE status = 'active' AND source_type <> 'chatthumb' AND variant_hidden = 0"))
     }
 
     @Test
@@ -194,26 +148,14 @@ class PictureFamilyTest {
     }
 
     @Test
-    fun upgradingV2RestacksJpegsAndRetainsSources() = runBlocking {
+    fun jpegAliasStacksWithItsFamilyAndKeepsBothChats() = runBlocking {
         val (img, raw, thumb) = seedSources()
-        val dao = db.imageDao()
         insert(img, "chatimg", 300)
         insert(raw, "chatraw", 2_000)
         insert(thumb, "chatthumb", 20)
-        val jpgId = dao.insert(imageRow("$raw.jpg", "chatraw", 3_000, archived = true, variantGroup = null))
-        QqSourceStatsBuilder(db).rebuild {}
-        assertEquals(2, dao.countActiveTimeline(stacked = true))
-        settings.repository.setVariantIndexVersion(2)
-
-        val indexer = PictureVariantIndexer(db, settings.repository)
-        indexer.ensureIndexed()
-        assertEquals(4, settings.repository.variantIndexVersion.first())
-        assertEquals(1, dao.countActiveTimeline(stacked = true))
-        val jpg = dao.getAnyByIds(listOf(jpgId)).single()
-        assertEquals(QqCachePaths.familyKey(raw), jpg.variantGroup)
-        assertEquals(4, jpg.variantCount)
-        assertEquals(5_320L, jpg.variantBytes)
-        assertTrue(jpg.isArchived)
+        val jpgId = insert("$raw.jpg", "chatraw", 3_000)
+        assertRow(jpgId, hidden = 0, count = 4, bytes = 5_320)
+        assertEquals(1, db.imageDao().countActiveTimeline(stacked = true))
         QqSourceStatsBuilder(db).rebuild {}
         val sources = db.qqSourceDao()
         val group = sources.facetId(0, "group")!!
@@ -222,13 +164,9 @@ class PictureFamilyTest {
         assertEquals(listOf(jpgId), sources.queryIds(QqScopeSql.ids(QqScopeIds(group, sender), QqContent.IMAGES, stacked = true)))
         assertEquals(listOf(jpgId), sources.queryIds(QqScopeSql.ids(QqScopeIds(conversationId = forwarded), QqContent.IMAGES, stacked = true)))
         // 别名所在的家族出现在两个会话里：删除规划据此判断「共用」
-        val range = sources.familyContextRange(listOf(jpg.variantGroup!!)).single()
+        val range = sources.familyContextRange(listOf(QqCachePaths.familyKey(raw)!!)).single()
         assertNotEquals(range.low, range.high)
         assertEquals(setOf("Alice", "Forwarder"), sources.observeImageOrigins(jpgId).first().map { it.senderName }.toSet())
-        assertFalse(sources.observeSummary().first()!!.dirty)
-        // 同一版本再次启动不回填、不触发来源重建
-        indexer.ensureIndexed()
-        assertFalse(sources.observeSummary().first()!!.dirty)
     }
 
     @Test
@@ -261,9 +199,8 @@ class PictureFamilyTest {
         return familyPaths(md5)
     }
 
-    /** [family] 为 false 时像升级前入库的那样没有家族键 */
-    private suspend fun insert(path: String, sourceType: String, size: Long, family: Boolean = true): Long =
-        db.imageDao().insert(imageRow(path, sourceType, size, variantGroup = if (family) QqCachePaths.familyKey(path) else null))
+    private suspend fun insert(path: String, sourceType: String, size: Long): Long =
+        db.imageDao().insert(imageRow(path, sourceType, size))
 
     private fun assertRow(id: Long, hidden: Long, count: Long, bytes: Long) {
         db.query("SELECT variant_hidden, variant_count, variant_bytes FROM images WHERE id = $id", null).use { c ->

@@ -2,8 +2,6 @@ package com.xjw.qalbum.qq
 
 import com.google.protobuf.CodedOutputStream
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 
@@ -75,34 +73,6 @@ class QqPictureCodecTest {
     }
 
     @Test
-    fun `诊断统计只记字段号和小数值`() {
-        val stats = QqPictureFieldStats()
-        QqPictureCodec.decodeElements(
-            message(
-                element(1, picType = 1000, varints = mapOf(45500 to 7L, 45501 to 123_456_789L), texts = mapOf(45815 to "[动画表情]", 45402 to "私密文件名.jpg")),
-                element(2, picType = 2000, varints = mapOf(45500 to 1L)),
-                // 文本消息段不统计
-                element(3, type = 1, varints = mapOf(45500 to 9L)),
-            ),
-            stats,
-        )
-        val text = stats.lines().joinToString("\n")
-        assertTrue(text, text.contains("pictures=2"))
-        assertTrue(text, text.contains("45416×2{"))
-        assertTrue(text, text.contains("45500×2{"))
-        assertTrue(text, text.contains("1000/7=1"))
-        assertTrue(text, text.contains("2000/1=1"))
-        assertTrue(text, text.contains("45501×1{1000/big=1}"))
-        assertTrue(text, text.contains("45815×1{1000/[动画表情]=1}"))
-        assertTrue(text, text.contains("45402×1{}"))
-        // 不记大数值、文件名、MD5，也不统计文本消息段
-        assertFalse(text, text.contains("123456789"))
-        assertFalse(text, text.contains("私密文件名"))
-        assertFalse(text, text.contains(md5Hex))
-        assertFalse(text, text.contains("/9="))
-    }
-
-    @Test
     fun `来源键与 MD5 的十六进制和逐字节格式化的结果相同`() {
         // 每个字节值都过一遍：高位为 1 的（负数字节）、不足两位要补 0 的
         val all = ByteArray(256) { it.toByte() }
@@ -120,14 +90,5 @@ class QqPictureCodecTest {
         val bytes = ByteArray(16) { (0xf0 + it).toByte() }
         assertEquals("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", md5Of(bytes))
         assertEquals("00ff".repeat(8), md5Of("00FF".repeat(8).toByteArray()))
-    }
-
-    @Test
-    fun `统计到上限就不再收集`() {
-        val stats = QqPictureFieldStats(limit = 1)
-        QqPictureCodec.decodeElements(message(element(1, picType = 1000), element(2, picType = 2000)), stats)
-        val text = stats.lines().joinToString("\n")
-        assertTrue(text, text.contains("pictures=1"))
-        assertFalse(text, text.contains("2000"))
     }
 }

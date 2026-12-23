@@ -109,8 +109,7 @@ val appModule = module {
     single {
         val transports = get<ScanTransportFactory>()
         ImageSizeBackfill(
-            imageDao = get(), backups = get<AppDatabase>().originalBackupDao(), settings = get(),
-            openTransport = transports::create, tasks = get(), appScope = get(),
+            imageDao = get(), openTransport = transports::create, tasks = get(), appScope = get(),
         )
     }
     single { ScanController(settings = get(), pipeline = get(), tasks = get(), sizeBackfill = get(), analytics = get()) }
@@ -134,7 +133,6 @@ val appModule = module {
     single { ArchiveManager(db = get(), settings = get(), appScope = get(), analytics = get()) }
     // 清理页、规则页的统计缓存（图片变了才重算，清理执行期间暂停）
     single { com.xjw.qalbum.data.db.StatsCache(db = get(), scope = get()) }
-    single { com.xjw.qalbum.service.indexer.PictureVariantIndexer(db = get(), settings = get()) }
     single { ImageFileManager(context = get(), accessManager = get(), imageDao = get(), analytics = get()) }
     single { OriginalCompressor(context = get(), db = get(), accessManager = get(), fileOpsClient = get(), settings = get()) }
     single { CleanupRunner(quarantine = get(), compressor = get(), tasks = get(), appScope = get(), statsCache = get(), analytics = get()) }

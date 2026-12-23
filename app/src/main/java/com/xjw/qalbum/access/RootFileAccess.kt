@@ -4,8 +4,6 @@ import com.topjohnwu.superuser.Shell
 import com.topjohnwu.superuser.io.SuFile
 import com.topjohnwu.superuser.io.SuFileInputStream
 import com.xjw.qalbum.domain.model.AccessMode
-import com.xjw.qalbum.domain.model.FileInfo
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -87,40 +85,6 @@ class RootFileAccess : FileAccessProvider {
             }
             result
         }
-
-    override suspend fun getFileInfo(path: String): FileInfo? = withContext(Dispatchers.IO) {
-        val f = SuFile(path)
-        if (!f.exists()) return@withContext null
-        FileInfo(
-            path = f.absolutePath,
-            name = f.name,
-            size = f.length(),
-            lastModified = f.lastModified(),
-        )
-    }
-
-    override suspend fun deleteFile(path: String): Boolean = withContext(Dispatchers.IO) {
-        SuFile(path).delete()
-    }
-
-    override suspend fun moveFileNoReplace(src: String, dst: String): Boolean = withContext(Dispatchers.IO) {
-        val quotedSrc = src.shellSingleQuote()
-        val quotedDst = dst.shellSingleQuote()
-        val script = "[ ! -e $quotedDst ] || exit 1; " +
-            "mv -n -- $quotedSrc $quotedDst 2>/dev/null; " +
-            "[ ! -e $quotedSrc ] && [ -e $quotedDst ] || exit 1; " +
-            // 跨应用目录时 mv 退化为复制，新文件属于 shell / root：改成与所在目录同属主，改不了就放开读写，否则 QQ 读不到
-            "o=\$(stat -c %u:%g -- \"\$(dirname -- $quotedDst)\"); " +
-            "[ \"\$(stat -c %u -- $quotedDst)\" = \"\${o%%:*}\" ] || chown \"\$o\" -- $quotedDst 2>/dev/null || chmod 666 -- $quotedDst 2>/dev/null; " +
-            "exit 0"
-        try {
-            Shell.cmd(script).exec().isSuccess
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            false
-        }
-    }
 
     /** 在 libsu 常驻 root shell 执行脚本，返回 stdout 各行拼接（失败返回空串） */
     private fun runScriptOut(script: String): String =

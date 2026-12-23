@@ -64,8 +64,6 @@ interface IFileOps {
     // 从回收站送回：target 必须不存在；content 写成同目录临时文件，属主与权限跟所在目录一致（QQ 才读得到），
     // 修改时间设为 mtimeMs，再改名成 target（期间 target 被占用则放弃）。返回码同上。
     int writeFileChecked(String target, in ParcelFileDescriptor content, long mtimeMs) = 15;
-    // 修正属主：与所在目录属主不同的文件改成目录的属主，改不了就放开读写。每个路径 0 无需修改、1 已修正、2 失败。
-    int[] repairOwnership(in String[] paths) = 16;
 
     // 读取 QQ 数据库期间暂停它的 checkpoint（仅 Root）：QQ 在运行时对 name-shm 的 checkpoint 锁、1 号读锁与 DMS 字节
     // 加共享锁，不写任何内容；QQ 的 checkpoint 得到 BUSY，写入照常进 WAL，复制期间主库文件不变。
