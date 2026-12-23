@@ -1,5 +1,9 @@
 package com.xjw.qalbum.data.db
 
+import android.os.Looper
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.appContext
@@ -18,10 +22,12 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +50,21 @@ class StatsCacheTest {
     private suspend fun count(): Int {
         queries.incrementAndGet()
         return db.query("SELECT COUNT(*) FROM images", null).use { it.moveToFirst(); it.getInt(0) }
+    }
+
+    /** 启动时在主线程创建，这时数据库可能要升级很久 */
+    @Test
+    fun theDatabaseIsOpenedInTheBackground() = runBlocking {
+        val opener = CompletableDeferred<Thread>()
+        val callback = object : RoomDatabase.Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                opener.complete(Thread.currentThread())
+            }
+        }
+        val fresh = Room.inMemoryDatabaseBuilder(appContext, AppDatabase::class.java).addCallback(callback).build()
+        withContext(Dispatchers.Main) { StatsCache(fresh, scope) }
+        assertNotEquals(Looper.getMainLooper().thread, withTimeout(5_000) { opener.await() })
+        fresh.close()
     }
 
     @Test

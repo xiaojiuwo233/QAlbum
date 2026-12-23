@@ -1,6 +1,5 @@
 package com.xjw.qalbum.data.db
 
-import androidx.room.InvalidationTracker
 import com.xjw.qalbum.data.paging.BulkWrites
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,22 +43,27 @@ class StatsCache(db: AppDatabase, private val scope: CoroutineScope) {
     private val version = MutableStateFlow(0L)
     private val holds = MutableStateFlow(0)
     private val wake = Channel<Unit>(Channel.CONFLATED)
-    @Volatile private var quiet: Job? = null
+    private var quiet: Job? = null
 
     init {
-        db.invalidationTracker.addObserver(object : InvalidationTracker.Observer(TABLES) {
-            override fun onInvalidated(tables: Set<String>) {
+        // 在后台监听。addObserver 会在当前线程打开数据库，启动时用它就成了在主线程里升级
+        scope.launch {
+            var listening = false
+            db.invalidationTracker.createFlow(*TABLES).collect {
+                if (!listening) {
+                    // 第一次是初始状态，之后的写入都收得到，可以开始算了
+                    listening = true
+                    launch { for (signal in wake) refreshStale() }
+                    return@collect
+                }
                 version.update { it + 1 }
                 // 每次写入都重新计时
                 quiet?.cancel()
-                quiet = scope.launch {
+                quiet = launch {
                     delay(QUIET_MS)
                     wake.trySend(Unit)
                 }
             }
-        })
-        scope.launch {
-            for (signal in wake) refreshStale()
         }
     }
 
