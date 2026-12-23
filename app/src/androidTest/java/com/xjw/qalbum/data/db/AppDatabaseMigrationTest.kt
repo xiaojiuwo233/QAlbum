@@ -103,6 +103,12 @@ class AppDatabaseMigrationTest {
             assertTrue(plan, "COVERING INDEX index_images_variant_hidden_status_${if (sort.byDate) "mtime" else "variant_bytes"}" in plan && "TEMP B-TREE" !in plan)
         }
         // 规则的查询不走图库的索引，否则要按时间顺序逐张查表
+        // 规则里逐张查的部分只能按家族、路径或编号找，不能每张都把统计索引翻一遍
+        for (each in CleanupRule.listed + CleanupRule.chat) {
+            val part = each.where(each.defaultOption, now = 0)
+            val lookups = plan(db, RuleSql.stats(part, each.scope).sql.replace("?", "1")).split(", ").filter { "SEARCH p " in it || "SEARCH m " in it }
+            assertTrue("${each.id}: $lookups", lookups.none { "index_images_stats" in it || "index_images_status" in it })
+        }
         val rule = plan(db, "SELECT i.* FROM images i WHERE ${CleanupRule.PICTURE} ORDER BY i.mtime DESC, i.id DESC")
         assertFalse(rule, "index_images_variant_hidden" in rule)
 

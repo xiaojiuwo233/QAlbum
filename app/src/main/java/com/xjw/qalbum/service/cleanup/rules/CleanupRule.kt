@@ -59,7 +59,7 @@ sealed class CleanupRule(val id: String) {
         )
     }
 
-    /** 原图瘦身：有预览图的只删原图 */
+    /** 原图瘦身：有预览图的只删原图。`+` 让预览图按家族查，否则每张原图都要翻遍全部预览图 */
     data object SlimOriginals : CleanupRule("slim") {
         override val title = "原图瘦身"
         override val description = "删除 1 MB 以上的原图，保留预览图，查看时清晰度会降低。" +
@@ -73,7 +73,7 @@ sealed class CleanupRule(val id: String) {
             """i.source_type = 'chatraw' AND i.status = 'active' AND i.is_protected = 0
                 AND i.is_animated = 0 AND i.mime <> 'image/gif' AND i.size >= $SLIM_MIN_BYTES
                 AND EXISTS (SELECT 1 FROM images p WHERE p.variant_group = i.variant_group
-                    AND p.source_type = 'chatimg' AND p.status = 'active' AND NOT ${sentPreview("p")})
+                    AND +p.source_type = 'chatimg' AND +p.status = 'active' AND NOT ${sentPreview("p")})
                 AND NOT ${hasMessage("i", STICKER, each = true)}""",
             option, now,
         )
