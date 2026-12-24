@@ -83,6 +83,11 @@ class SettingsRepository(
 
     suspend fun setAccessMode(mode: AccessMode) = setByUser(Keys.ACCESS_MODE, mode.name, mode.name.lowercase())
 
+    /** 还没选过时先选上 [mode] */
+    suspend fun preselectAccessMode(mode: AccessMode) {
+        ds.edit { if (Keys.ACCESS_MODE !in it) it[Keys.ACCESS_MODE] = mode.name }
+    }
+
     // ---- 扫描路径 ----
 
     val chatpicPath: Flow<String> = prefsData.map { it[Keys.CHATPIC_PATH] ?: DEFAULT_CHATPIC_PATH }

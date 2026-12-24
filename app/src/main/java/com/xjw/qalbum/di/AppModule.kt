@@ -2,7 +2,9 @@ package com.xjw.qalbum.di
 
 import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.access.ChatFeatures
+import com.xjw.qalbum.access.DirectFileAccess
 import com.xjw.qalbum.analytics.Analytics
+import com.xjw.qalbum.analytics.directFailed
 import com.xjw.qalbum.access.RootFileAccess
 import com.xjw.qalbum.access.ShizukuFileAccess
 import com.xjw.qalbum.data.db.AppDatabase
@@ -92,12 +94,13 @@ val appModule = module {
 
     single { ShizukuFileAccess() }
     single { RootFileAccess() }
-    single { AccessManager(get(), get<ShizukuFileAccess>(), get<RootFileAccess>()) }
+    single { DirectFileAccess(context = get(), settings = get()) { operation, error -> get<Analytics>().directFailed(operation, error) } }
+    single { AccessManager(get(), get<ShizukuFileAccess>(), get<RootFileAccess>(), get()) }
     single { ChatFeatures(settings = get(), sources = get()) }
 
     // ---- 索引服务 ----
 
-    single { FileOpsClient(context = get()) }
+    single { FileOpsClient(context = get(), direct = get()) }
     single { ScanTransportFactory(accessManager = get(), fileOpsClient = get()) }
     single {
         val archive = get<ArchiveManager>()

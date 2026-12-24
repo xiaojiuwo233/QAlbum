@@ -257,8 +257,8 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                     val old = rows[path]
                     // 扫描不收空文件
                     if (old == null && size == 0L) continue
-                    if (old != null && (old.size != size || old.mtime != mtime || old.status == "missing")) { unavailable = true; continue }
-                    assets += PictureAsset(old?.id, path, old?.sourceType ?: cacheType(path) ?: "unknown", size, mtime, parts[3])
+                    if (old != null && (!old.isSameFile(size, mtime) || old.status == "missing")) { unavailable = true; continue }
+                    assets += PictureAsset(old?.id, path, old?.sourceType ?: cacheType(path) ?: "unknown", size, old?.mtime ?: mtime, parts[3])
                 }
                 val block = when {
                     protected -> PictureFileGroup.Block.PROTECTED

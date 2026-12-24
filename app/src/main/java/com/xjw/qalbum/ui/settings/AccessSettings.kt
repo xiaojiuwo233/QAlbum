@@ -1,5 +1,12 @@
 package com.xjw.qalbum.ui.settings
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.material.icons.Icons
@@ -30,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.xjw.qalbum.access.DirectFileAccess
 import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.ui.common.openUrl
 import com.xjw.qalbum.ui.components.SegmentPosition
@@ -55,6 +63,7 @@ fun AccessSettingsScreen(
     val acknowledged by viewModel.advancedRiskAcknowledged.collectAsState()
     var confirmAdvanced by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    val requestDirect = rememberDirectRequest(viewModel)
     LaunchedEffect(mode) { viewModel.checkAccess(mode) }
     LifecycleResumeEffect(Unit) {
         viewModel.checkAccess()
@@ -70,24 +79,7 @@ fun AccessSettingsScreen(
         },
     ) { _ ->
         SegmentedGroup(header = "访问方式") {
-            item("shizuku") { position ->
-                RadioOptionItem(
-                    position = position,
-                    selected = mode == AccessMode.SHIZUKU,
-                    title = "Shizuku",
-                    subtitle = "无需 Root，授权后即可使用",
-                    onClick = { viewModel.setAccessMode(AccessMode.SHIZUKU) },
-                )
-            }
-            item("root") { position ->
-                RadioOptionItem(
-                    position = position,
-                    selected = mode == AccessMode.ROOT,
-                    title = "Root",
-                    subtitle = "可开启高级功能，按群聊和发送人整理图片",
-                    onClick = { viewModel.setAccessMode(AccessMode.ROOT) },
-                )
-            }
+            accessModeItems(mode, viewModel::setAccessMode, rootSubtitle = "可开启高级功能，按群聊和发送人整理图片")
         }
         SegmentedGroup(header = "状态") {
             accessStatusItems(
@@ -97,6 +89,7 @@ fun AccessSettingsScreen(
                 onRequestShizuku = viewModel::requestShizuku,
                 onOpenShizuku = { openShizuku(context) },
                 onInstallShizuku = { openUrl(context, SHIZUKU_SITE) },
+                onRequestDirect = requestDirect,
             )
         }
         if (mode == AccessMode.SHIZUKU) SettingsNote("设备重启后，需在 Shizuku 中重新启动服务。")
@@ -179,6 +172,48 @@ private fun AdvancedRiskDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     )
 }
 
+internal val AccessMode.label: String
+    get() = when (this) {
+        AccessMode.ROOT -> "Root"
+        AccessMode.SHIZUKU -> "Shizuku"
+        AccessMode.DIRECT -> "直接访问"
+    }
+
+/** 三种访问方式，设置页与首次引导共用 */
+internal fun SegmentedGroupScope.accessModeItems(
+    selected: AccessMode, onSelect: (AccessMode) -> Unit, rootSubtitle: String, recommended: AccessMode? = null,
+) {
+    val subtitles = listOf(
+        AccessMode.ROOT to rootSubtitle,
+        AccessMode.SHIZUKU to "无需 Root，授权后即可使用",
+        AccessMode.DIRECT to "由系统直接授权，仅适用于部分旧版 Android",
+    )
+    for ((mode, subtitle) in subtitles) item(mode.name) { position ->
+        RadioOptionItem(
+            position = position,
+            selected = selected == mode,
+            title = if (mode == recommended) "${mode.label} · 推荐" else mode.label,
+            subtitle = subtitle,
+            onClick = { onSelect(mode) },
+        )
+    }
+}
+
+/** 申请直接访问：Android 10 及以下请求存储权限，Android 11 起打开系统的目录选择页 */
+@Composable
+internal fun rememberDirectRequest(viewModel: SettingsViewModel): () -> Unit {
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), viewModel::onStoragePermission)
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), viewModel::onFolderPicked)
+    return {
+        if (DirectFileAccess.BY_PATH) {
+            permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            // 个别系统去掉了目录选择页
+            runCatching { folder.launch(viewModel.directFolder()) }.onFailure { viewModel.onFolderPicked(null) }
+        }
+    }
+}
+
 /** 访问方式的状态，设置页与首次引导共用 */
 internal fun SegmentedGroupScope.accessStatusItems(
     state: AccessState?,
@@ -187,6 +222,7 @@ internal fun SegmentedGroupScope.accessStatusItems(
     onRequestShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
     onInstallShizuku: () -> Unit,
+    onRequestDirect: () -> Unit,
 ) {
     if (state == null || state.checking) {
         item("checking") { position -> StatusItem(position, StatusTone.BUSY, "正在检测…") }
@@ -204,14 +240,23 @@ internal fun SegmentedGroupScope.accessStatusItems(
             StatusItem(position, StatusTone.WARNING, "未授权", "允许 QAlbum 使用 Shizuku", "授权", onRequestShizuku)
         }
         state.granted == false -> item("permission") { position ->
-            if (state.mode == AccessMode.ROOT) {
-                StatusItem(position, StatusTone.ERROR, "未获得 Root 权限", "请在 Magisk、KernelSU 等 Root 管理器中允许 QAlbum", "重试", onRetry)
-            } else {
-                StatusItem(position, StatusTone.ERROR, "无法连接 Shizuku", "请在 Shizuku 中重新启动服务后重试", "重试", onRetry)
+            when (state.mode) {
+                AccessMode.ROOT -> StatusItem(
+                    position, StatusTone.ERROR, "未获得 Root 权限", "请在 Magisk、KernelSU 等 Root 管理器中允许 QAlbum", "重试", onRetry,
+                )
+                AccessMode.SHIZUKU -> StatusItem(position, StatusTone.ERROR, "无法连接 Shizuku", "请在 Shizuku 中重新启动服务后重试", "重试", onRetry)
+                AccessMode.DIRECT -> DirectRequestItem(position, state.directIssue, onRequestDirect)
             }
         }
         else -> item("permission") { position ->
-            StatusItem(position, StatusTone.GOOD, if (state.mode == AccessMode.ROOT) "已获得 Root 权限" else "已授权 Shizuku")
+            StatusItem(
+                position, StatusTone.GOOD,
+                when (state.mode) {
+                    AccessMode.ROOT -> "已获得 Root 权限"
+                    AccessMode.SHIZUKU -> "已授权 Shizuku"
+                    AccessMode.DIRECT -> "已授权直接访问"
+                },
+            )
         }
     }
     if (state.granted == true) {
@@ -221,12 +266,35 @@ internal fun SegmentedGroupScope.accessStatusItems(
                 state.folderReadable == true -> StatusItem(position, StatusTone.GOOD, "可以读取 QQ 图片目录", shortPath(path))
                 else -> StatusItem(
                     position, StatusTone.ERROR, "无权读取图片目录",
-                    if (state.mode == AccessMode.SHIZUKU) "QQ 目录拒绝 Shizuku 访问，已 Root 的设备可切换到 Root 方式"
-                    else "请检查目录权限与路径",
+                    when (state.mode) {
+                        AccessMode.ROOT -> "请检查目录权限与路径"
+                        AccessMode.SHIZUKU -> "高版本 Android 或新版 QQ 可能禁止 Shizuku 访问该目录，请改用 Root"
+                        AccessMode.DIRECT -> "当前系统或 QQ 版本禁止直接访问该目录，请改用 Root"
+                    },
                 )
             }
         }
     }
+}
+
+@Composable
+private fun DirectRequestItem(position: SegmentPosition, issue: DirectIssue?, onRequest: () -> Unit) {
+    val context = LocalContext.current
+    when {
+        issue == DirectIssue.WRONG_FOLDER ->
+            StatusItem(position, StatusTone.ERROR, "所选目录不正确", "请勿切换目录，直接点按「使用此文件夹」", "重试", onRequest)
+        DirectFileAccess.BY_PATH ->
+            if (issue == null) StatusItem(position, StatusTone.WARNING, "未授权", "允许 QAlbum 访问存储空间", "授权", onRequest)
+            else StatusItem(position, StatusTone.ERROR, "未授权", "存储权限已被拒绝，请在系统设置中允许", "设置") { openAppSettings(context) }
+        issue == null ->
+            StatusItem(position, StatusTone.WARNING, "未授权", "请在打开的页面中点按「使用此文件夹」", "授权", onRequest)
+        else ->
+            StatusItem(position, StatusTone.ERROR, "未授权", "如系统提示无法使用此文件夹，则不支持直接访问，请改用 Root", "重试", onRequest)
+    }
+}
+
+private fun openAppSettings(context: Context) {
+    runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }
 }
 
 /** 长路径只留最后几段 */

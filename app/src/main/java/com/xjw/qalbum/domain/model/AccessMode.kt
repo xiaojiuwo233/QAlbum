@@ -4,4 +4,7 @@ package com.xjw.qalbum.domain.model
 enum class AccessMode {
     SHIZUKU,
     ROOT,
+
+    /** 不借助其他应用，用系统授予的权限读写（见 DirectFileAccess） */
+    DIRECT,
 }

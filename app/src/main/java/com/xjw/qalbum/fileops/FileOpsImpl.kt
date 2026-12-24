@@ -15,7 +15,8 @@ import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -64,17 +65,20 @@ internal object FileOpsImpl {
         val listings = names.mapIndexed { i, listed ->
             listed.get()?.asList()?.chunked(IO_CHUNK)?.map { page -> io.submit(Callable { page.mapNotNull { entry(readable[i], it, directories) } }) }
         }
+        writeListings(out, listings.asSequence().mapIndexed { i, pages ->
+            try {
+                if (pages == null) DirListingCodec.Listing(unreadable(readable[i])) else DirListingCodec.Listing(0, pages.flatMap { it.get() })
+            } catch (e: ExecutionException) {
+                // 有一项没有权限就算整个目录读不了，免得没列到的图被标成已消失
+                DirListingCodec.Listing((e.cause as? ErrnoException)?.errno ?: OsConstants.EIO)
+            }
+        })
+    }
+
+    fun writeListings(out: ParcelFileDescriptor, listings: Sequence<DirListingCodec.Listing>) {
         try {
             DataOutputStream(BufferedOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(out), 64 * 1024)).use { stream ->
-                listings.forEachIndexed { i, pages ->
-                    val listing = try {
-                        if (pages == null) DirListingCodec.Listing(unreadable(readable[i])) else DirListingCodec.Listing(0, pages.flatMap { it.get() })
-                    } catch (e: ExecutionException) {
-                        // 有一项没有权限就算整个目录读不了，免得没列到的图被标成已消失
-                        DirListingCodec.Listing((e.cause as? ErrnoException)?.errno ?: OsConstants.EIO)
-                    }
-                    DirListingCodec.write(stream, listing)
-                }
+                listings.forEach { DirListingCodec.write(stream, it) }
             }
         } catch (_: IOException) {
             // 扫描已停止，另一头不再读
@@ -104,18 +108,20 @@ internal object FileOpsImpl {
     fun probeImages(paths: Array<String>): IntArray {
         val out = IntArray(paths.size * 3)
         paths.indices.chunked(IO_CHUNK).map { page ->
-            io.submit { for (i in page) probe(fastPath(paths[i])).copyInto(out, i * 3) }
+            io.submit { for (i in page) probe { FileInputStream(fastPath(paths[i])) }.copyInto(out, i * 3) }
         }.forEach { it.get() }
         return out
     }
 
-    private fun probe(path: String): IntArray = try {
-        RandomAccessFile(path, "r").use { file ->
+    /** 格式、宽、高，见 IFileOps.probeImages */
+    fun probe(open: () -> FileInputStream): IntArray = try {
+        open().use { stream ->
+            val file = stream.channel
             // 大多数图片的格式与宽高都在这一块里
             val head = file.readAt(0, HEAD_BYTES)
             val type = MagicBytesDetector.detect(head)
             val size = if (type == null) null else runCatching {
-                ImageHeaderParser.parse(file.length()) { offset, length ->
+                ImageHeaderParser.parse(file.size()) { offset, length ->
                     if (offset + length <= head.size) head.copyOfRange(offset.toInt(), offset.toInt() + length) else file.readAt(offset, length)
                 }
             }.getOrNull()
@@ -286,17 +292,11 @@ internal object FileOpsImpl {
         }
     }
 
-    private fun RandomAccessFile.readAt(offset: Long, length: Int): ByteArray {
-        if (offset < 0 || offset >= length()) return ByteArray(0)
-        seek(offset)
-        val buf = ByteArray(minOf(length.toLong(), length() - offset).toInt())
-        var total = 0
-        while (total < buf.size) {
-            val r = read(buf, total, buf.size - total)
-            if (r < 0) break
-            total += r
-        }
-        return if (total == buf.size) buf else buf.copyOf(total)
+    private fun FileChannel.readAt(offset: Long, length: Int): ByteArray {
+        if (offset < 0 || offset >= size()) return ByteArray(0)
+        val buf = ByteBuffer.allocate(minOf(length.toLong(), size() - offset).toInt())
+        while (buf.hasRemaining()) if (read(buf, offset + buf.position()) < 0) break
+        return if (buf.hasRemaining()) buf.array().copyOf(buf.position()) else buf.array()
     }
 
     /** 替换原图（见 IFileOps.replaceFileChecked）：备份用复制，新内容先写成临时文件，最后改名覆盖，原路径始终有文件 */
@@ -611,10 +611,10 @@ internal object FileOpsImpl {
     private var walkSnapshot: WalkSnapshot? = null
 
     /** 递归列出 [root] 下的普通文件（见 IFileOps.walkFiles），连续翻页用同一份快照 */
-    fun walkFiles(root: String, offset: Int, limit: Int): Array<String> {
+    fun walkFiles(root: String, offset: Int, limit: Int, collect: (String) -> Array<String> = { collectFiles(fastPath(it)) }): Array<String> {
         val cached = walkSnapshot
         val snap = if (offset > 0 && cached != null && cached.root == root) cached else {
-            WalkSnapshot(root, collectFiles(fastPath(root))).also { walkSnapshot = it }
+            WalkSnapshot(root, collect(root)).also { walkSnapshot = it }
         }
         val entries = snap.entries
         if (offset >= entries.size) {
@@ -668,7 +668,7 @@ internal object FileOpsImpl {
         return (if (unreadable) listOf("$DIRECTORY_ERROR_MARKER|$root") + entries else entries).toTypedArray()
     }
 
-    private const val MAX_WALK_DEPTH = 12
+    const val MAX_WALK_DEPTH = 12
 
     private fun readHeader(path: String, n: Int, buf: ByteArray): ByteArray? = try {
         FileInputStream(path).use { stream ->

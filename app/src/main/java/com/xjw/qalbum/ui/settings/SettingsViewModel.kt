@@ -1,12 +1,14 @@
 package com.xjw.qalbum.ui.settings
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.access.ChatFeatures
 import com.xjw.qalbum.analytics.Analytics
 import com.xjw.qalbum.analytics.advancedRisk
+import com.xjw.qalbum.analytics.directRequested
 import com.xjw.qalbum.analytics.onboardingDone
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.dao.RuleStats
@@ -98,7 +100,7 @@ class SettingsViewModel(
         shizuku?.state == ShizukuState.NotInstalled -> "not_installed"
         shizuku?.state == ShizukuState.NotRunning -> "not_running"
         shizuku?.state == ShizukuState.PermissionDenied -> "denied"
-        granted == false -> if (mode == AccessMode.ROOT) "denied" else "unavailable"
+        granted == false -> if (mode == AccessMode.SHIZUKU) "unavailable" else "denied"
         folderFound == false -> "no_folder"
         folderReadable == false -> "folder_unreadable"
         else -> "ok"
@@ -108,17 +110,49 @@ class SettingsViewModel(
         val provider = accessManager.providerOf(mode)
         val shizuku = if (mode == AccessMode.SHIZUKU) probeShizuku(context) else null
         if (shizuku != null && shizuku.state != ShizukuState.Granted) return AccessState(mode, shizuku = shizuku)
-        val granted = runCatching { provider.isAvailable() }.getOrDefault(false)
-        if (!granted) return AccessState(mode, shizuku = shizuku, granted = false)
+        // 路径可能还没保存，直接访问的授权要按它判断
+        val granted = runCatching { if (mode == AccessMode.DIRECT) accessManager.direct.isGranted(path) else provider.isAvailable() }.getOrDefault(false)
+        if (!granted) return AccessState(mode, shizuku = shizuku, granted = false, directIssue = directIssue.takeIf { mode == AccessMode.DIRECT })
         val folder = runCatching { provider.exists(path) }.getOrDefault(false)
         val readable = folder && runCatching { provider.canReadDir(path) }.getOrDefault(false)
         return AccessState(mode, shizuku = shizuku, granted = true, folderFound = folder, folderReadable = readable)
     }
 
     fun setAccessMode(mode: AccessMode) {
+        directIssue = null
         persist { settings.setAccessMode(mode) }
         // 设置还没保存，直接检测选中的方式
         checkAccess(mode)
+    }
+
+    /** 首次引导时先选上推荐的 Root，选过的不变 */
+    fun preselectRoot() = persist { settings.preselectAccessMode(AccessMode.ROOT) }
+
+    // ---- 直接访问的授权 ----
+
+    private var directIssue: DirectIssue? = null
+
+    /** 目录选择页打开的位置 */
+    fun directFolder(): Uri? = accessManager.direct.folderToRequest(chatpicPath.value)
+
+    fun onStoragePermission(granted: Boolean) = onDirectResult("permission", if (granted) null else DirectIssue.REFUSED)
+
+    /** 没有选目录时 [folder] 为 null */
+    fun onFolderPicked(folder: Uri?) {
+        viewModelScope.launch {
+            val issue = when {
+                folder == null -> DirectIssue.REFUSED
+                accessManager.direct.accept(folder, settings.chatpicPath.first()) -> null
+                else -> DirectIssue.WRONG_FOLDER
+            }
+            onDirectResult("folder", issue)
+        }
+    }
+
+    private fun onDirectResult(via: String, issue: DirectIssue?) {
+        directIssue = issue
+        analytics?.directRequested(via, issue?.name?.lowercase() ?: "granted")
+        checkAccess(AccessMode.DIRECT, showProgress = true)
     }
 
     val advancedFeatures: StateFlow<Boolean> = settings.advancedFeatures.state(false)
@@ -298,6 +332,9 @@ class SettingsViewModel(
     }
 }
 
+/** 申请直接访问没有成功的原因：没有授权，或选了别的目录 */
+enum class DirectIssue { REFUSED, WRONG_FOLDER }
+
 /** [granted] 为 null 表示还没检测到这一步；[folderFound] 能否找到图片目录，[folderReadable] 能否列出内容 */
 data class AccessState(
     val mode: AccessMode,
@@ -306,6 +343,7 @@ data class AccessState(
     val granted: Boolean? = null,
     val folderFound: Boolean? = null,
     val folderReadable: Boolean? = null,
+    val directIssue: DirectIssue? = null,
 ) {
     /** 可以扫描与清理 */
     val ready: Boolean get() = granted == true && folderFound == true && folderReadable == true

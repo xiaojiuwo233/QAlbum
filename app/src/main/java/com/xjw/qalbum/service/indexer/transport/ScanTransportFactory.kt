@@ -25,6 +25,7 @@ class ScanTransportFactory(
         val shell = when (mode) {
             AccessMode.ROOT -> RootStreamingShell()
             AccessMode.SHIZUKU -> ShizukuStreamingShell()
+            AccessMode.DIRECT -> return null
         }
         // 要整批读取文件头，不能逐个文件启动进程
         return ShellScanTransport(mode, shell, provider::readHeaders)

@@ -84,11 +84,12 @@ import com.xjw.qalbum.ui.components.SegmentedGroup
 import com.xjw.qalbum.ui.components.SegmentedListItem
 import com.xjw.qalbum.ui.components.ShapeIcon
 import com.xjw.qalbum.ui.settings.PathDialog
-import com.xjw.qalbum.ui.settings.RadioOptionItem
 import com.xjw.qalbum.ui.settings.SHIZUKU_SITE
 import com.xjw.qalbum.ui.settings.SettingsViewModel
+import com.xjw.qalbum.ui.settings.accessModeItems
 import com.xjw.qalbum.ui.settings.accessStatusItems
 import com.xjw.qalbum.ui.settings.openShizuku
+import com.xjw.qalbum.ui.settings.rememberDirectRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import org.koin.androidx.compose.koinViewModel
@@ -377,6 +378,8 @@ private fun AccessPage(viewModel: SettingsViewModel, onBack: () -> Unit, onNext:
     val access by viewModel.access.collectAsState()
     val path by viewModel.chatpicPath.collectAsState()
     val context = LocalContext.current
+    val requestDirect = rememberDirectRequest(viewModel)
+    LaunchedEffect(Unit) { viewModel.preselectRoot() }
     LaunchedEffect(mode) { viewModel.checkAccess(mode) }
     LifecycleResumeEffect(Unit) {
         viewModel.checkAccess()
@@ -400,26 +403,9 @@ private fun AccessPage(viewModel: SettingsViewModel, onBack: () -> Unit, onNext:
             iconSize = 30.dp,
         )
         Spacer(Modifier.height(20.dp))
-        PageTitle("文件访问", "QQ 图片保存在其专属目录中，需通过 Shizuku 或 Root 读取。")
+        PageTitle("文件访问", "QQ 图片保存在其专属目录中，需选择一种方式授权后读取。")
         SegmentedGroup {
-            item("shizuku") { position ->
-                RadioOptionItem(
-                    position = position,
-                    selected = mode == AccessMode.SHIZUKU,
-                    title = "Shizuku · 推荐",
-                    subtitle = "无需 Root，授权后即可使用",
-                    onClick = { viewModel.setAccessMode(AccessMode.SHIZUKU) },
-                )
-            }
-            item("root") { position ->
-                RadioOptionItem(
-                    position = position,
-                    selected = mode == AccessMode.ROOT,
-                    title = "Root",
-                    subtitle = "可在设置中开启高级功能，按聊天整理图片",
-                    onClick = { viewModel.setAccessMode(AccessMode.ROOT) },
-                )
-            }
+            accessModeItems(mode, viewModel::setAccessMode, rootSubtitle = "可在设置中开启高级功能，按聊天整理图片", recommended = AccessMode.ROOT)
         }
         SegmentedGroup(header = "状态") {
             accessStatusItems(
@@ -429,6 +415,7 @@ private fun AccessPage(viewModel: SettingsViewModel, onBack: () -> Unit, onNext:
                 onRequestShizuku = viewModel::requestShizuku,
                 onOpenShizuku = { openShizuku(context) },
                 onInstallShizuku = { openUrl(context, SHIZUKU_SITE) },
+                onRequestDirect = requestDirect,
             )
         }
     }

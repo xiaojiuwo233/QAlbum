@@ -4,7 +4,7 @@ import com.xjw.qalbum.domain.model.AccessMode
 import java.io.InputStream
 import java.util.Base64
 
-/** 文件访问接口，屏蔽 Shizuku 与 Root 的差异。在 IO 线程执行，路径用绝对路径，失败时抛 [AccessException] 或返回失败值 */
+/** 文件访问接口，屏蔽各访问方式的差异。在 IO 线程执行，路径用绝对路径，失败时抛 [AccessException] 或返回失败值 */
 interface FileAccessProvider {
 
     fun getAccessMode(): AccessMode

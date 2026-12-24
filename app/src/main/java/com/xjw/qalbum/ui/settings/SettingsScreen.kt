@@ -254,7 +254,7 @@ private fun AccessStatusCard(
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    "文件访问 · " + (if (mode == AccessMode.ROOT) "Root" else "Shizuku") + if (advanced) " · 高级功能" else "",
+                    "文件访问 · " + mode.label + if (advanced) " · 高级功能" else "",
                     style = MaterialTheme.typography.labelLarge,
                     color = content.copy(alpha = 0.8f),
                 )
@@ -276,10 +276,14 @@ internal fun accessHeadline(access: AccessState?): String = when {
     access.shizuku?.state == ShizukuState.NotInstalled -> "未安装 Shizuku"
     access.shizuku?.state == ShizukuState.NotRunning -> "Shizuku 未运行"
     access.shizuku?.state == ShizukuState.PermissionDenied -> "未授权"
-    access.granted == false -> if (access.mode == AccessMode.ROOT) "未获得 Root 权限" else "无法连接 Shizuku"
+    access.granted == false -> when (access.mode) {
+        AccessMode.ROOT -> "未获得 Root 权限"
+        AccessMode.SHIZUKU -> "无法连接 Shizuku"
+        AccessMode.DIRECT -> "未授权"
+    }
     access.folderFound == false -> "未找到图片目录"
     access.folderReadable == false -> "无权读取目录"
-    else -> "可以使用"
+    else -> "已授权"
 }
 
 internal fun scanSummary(path: String): String =

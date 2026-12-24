@@ -30,9 +30,10 @@ class ShizukuFileAccess : FileAccessProvider {
         }
     }
 
+    /** 上级目录不让进时看不出有没有，按存在处理，由 [canReadDir] 判断没有权限 */
     override suspend fun exists(path: String): Boolean {
         if (!isAvailable()) return false
-        return runShell("test -e '${path.escape()}' && echo 1 || echo 0").trim() == "1"
+        return runShell("ls -d '${path.escape()}' 2>&1").let { it.isNotBlank() && "No such file" !in it }
     }
 
     override suspend fun canReadDir(dir: String): Boolean {

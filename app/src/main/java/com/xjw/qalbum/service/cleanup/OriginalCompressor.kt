@@ -300,7 +300,7 @@ class OriginalCompressor(
         db.withTransaction {
             images.applyOptimization(
                 record.imageId, record.compressedSize, record.compressedWidth, record.compressedHeight,
-                COMPRESSED, JPEG, record.originalSize, record.originalMtime,
+                COMPRESSED, JPEG, record.originalSize, record.originalMtime, System.currentTimeMillis(),
             )
             backups.markReady(record.id)
         }
@@ -310,7 +310,7 @@ class OriginalCompressor(
     private suspend fun diskStamp(bound: BoundFileOps, image: ImageEntity): String? {
         val state = bound.callWithTimeout { it.statFiles(arrayOf(image.path)) }.firstOrNull()?.split('|')
         if (state == null || state.size != 4 || state[0] != "S") return null
-        if (state[1].toLongOrNull() != image.size || state[2].toLongOrNull() != image.mtime) return null
+        if (!image.isSameFile(state[1].toLong(), state[2].toLong())) return null
         return state[3]
     }
 
@@ -360,7 +360,7 @@ class OriginalCompressor(
             // 还原后不再列入压缩规则
             images.applyOptimization(
                 record.imageId, record.originalSize, record.originalWidth, record.originalHeight,
-                NOT_WORTH, record.originalMime ?: JPEG, record.compressedSize, record.originalMtime,
+                NOT_WORTH, record.originalMime ?: JPEG, record.compressedSize, record.originalMtime, System.currentTimeMillis(),
             )
             images.reviveByIds(listOf(record.imageId))
             backups.delete(record.id)
@@ -439,10 +439,9 @@ class OriginalCompressor(
                         val parts = states.getOrNull(i)?.split('|').orEmpty()
                         val size = if (parts.firstOrNull() == "S") parts.getOrNull(1)?.toLongOrNull() else null
                         when (record.state) {
-                            STATE_PENDING -> when (size) {
-                                record.compressedSize -> finishReplace(record)
-                                else -> discard(bound, record)
-                            }
+                            STATE_PENDING ->
+                                if (size == record.compressedSize || size == null && finishRename(bound, record)) finishReplace(record)
+                                else discard(bound, record)
                             STATE_RESTORING -> when (size) {
                                 record.originalSize -> {
                                     finishRestore(record)
@@ -460,6 +459,14 @@ class OriginalCompressor(
                 count
             } ?: 0
         }
+    }
+
+    /** 直接访问不能改名覆盖，替换时可能停在旧文件已删、新文件还没改名 */
+    private suspend fun finishRename(bound: BoundFileOps, record: OriginalBackupEntity): Boolean {
+        val temp = record.path + FileOpsImpl.TEMP_SUFFIX
+        val state = bound.callWithTimeout { it.statFiles(arrayOf(temp)) }.single().split('|')
+        return state[0] == "S" && state[1].toLong() == record.compressedSize &&
+            bound.callWithTimeout { it.moveFilesChecked(arrayOf(temp), arrayOf(record.path), arrayOf(state[3])) }.single()
     }
 
     private fun cleanTempFiles() {

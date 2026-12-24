@@ -23,6 +23,7 @@ class FileClassifierTest {
         id: Long,
         size: Long = 100,
         mtime: Long = 1_000_000,
+        lastSeen: Long = 1_500_000,
         status: String = "active",
         mime: String = "image/jpeg",
         isAnimated: Boolean = false,
@@ -31,6 +32,7 @@ class FileClassifierTest {
         path = "$dir/$name",
         size = size,
         mtime = mtime,
+        lastSeen = lastSeen,
         status = status,
         mime = mime,
         isAnimated = isAnimated,
@@ -61,6 +63,20 @@ class FileClassifierTest {
         val r = FileClassifier.classify(fs, rows)
         assertEquals(2, r.changedFiles.size)
         assertTrue(r.newFiles.isEmpty())
+    }
+
+    @Test
+    fun `应用写回的文件只是时间变新，不算变化`() {
+        val rows = listOf(row("Cache_a", 1, status = "missing"), row("Cache_b", 2), row("Cache_c", 3))
+        val fs = listOf(
+            file("Cache_a", mtime = 1_400_000),
+            // 大小变了，或时间在最后看到之后，是 QQ 重新下载的
+            file("Cache_b", size = 99, mtime = 1_400_000),
+            file("Cache_c", mtime = 1_600_000),
+        )
+        val r = FileClassifier.classify(fs, rows)
+        assertEquals(listOf(1L), r.reviveIds)
+        assertEquals(listOf("Cache_b", "Cache_c"), r.changedFiles.map { it.name })
     }
 
     @Test

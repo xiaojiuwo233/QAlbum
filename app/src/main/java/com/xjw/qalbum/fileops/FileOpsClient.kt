@@ -11,6 +11,7 @@ import android.os.RemoteException
 import android.os.SystemClock
 import com.topjohnwu.superuser.ipc.RootService
 import com.xjw.qalbum.BuildConfig
+import com.xjw.qalbum.access.DirectFileAccess
 import com.xjw.qalbum.domain.model.AccessMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -81,9 +82,10 @@ class BoundFileOps(
 
 /**
  * 绑定特权文件服务：Root 用 [RootService]，Shizuku 用 UserService；失败或超时返回 null，由调用方改用 shell。
- * 连接按引用计数共用：同一个 Shizuku 服务只有一个进程，各自解绑会把别人在用的一起关掉
+ * 连接按引用计数共用：同一个 Shizuku 服务只有一个进程，各自解绑会把别人在用的一起关掉。
+ * 直接访问在应用进程里执行，不用绑定
  */
-class FileOpsClient(private val context: Context) {
+class FileOpsClient(private val context: Context, private val direct: DirectFileAccess) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -113,14 +115,17 @@ class FileOpsClient(private val context: Context) {
         }
     }
 
-    suspend fun bind(mode: AccessMode): BoundFileOps? = bindMutex.withLock {
+    suspend fun bind(mode: AccessMode): BoundFileOps? =
+        if (mode == AccessMode.DIRECT) BoundFileOps(direct.ops) {} else bindMutex.withLock { bindService(mode) }
+
+    private suspend fun bindService(mode: AccessMode): BoundFileOps? {
         var before: SharedBinding? = null
         var stale: SharedBinding? = null
         synchronized(stateLock) {
             val cur = sharedByMode[mode]
             if (cur != null && cur.mode == mode && cur.ops.asBinder().pingBinder()) {
                 cur.refCount++
-                return@withLock BoundFileOps(cur.ops) { release(cur) }
+                return BoundFileOps(cur.ops) { release(cur) }
             }
             // 记住旧连接，用来识别本次新建的
             before = cur
@@ -135,10 +140,7 @@ class FileOpsClient(private val context: Context) {
             withTimeoutOrNull(BIND_TIMEOUT_MS) {
                 // 要在主线程调用
                 withContext(Dispatchers.Main.immediate) {
-                    when (mode) {
-                        AccessMode.ROOT -> bindRoot()
-                        AccessMode.SHIZUKU -> bindShizuku()
-                    }
+                    if (mode == AccessMode.ROOT) bindRoot() else bindShizuku()
                 }
             }
         } catch (ce: CancellationException) {
@@ -153,9 +155,9 @@ class FileOpsClient(private val context: Context) {
         if (binding == null) {
             // 回调可能已登记连接但结果被丢弃，一并回收
             releaseOrphan(mode, before)
-            return@withLock null
+            return null
         }
-        BoundFileOps(binding.ops) { release(binding) }
+        return BoundFileOps(binding.ops) { release(binding) }
     }
 
     private suspend fun bindRoot(): SharedBinding? = suspendCancellableCoroutine { cont ->

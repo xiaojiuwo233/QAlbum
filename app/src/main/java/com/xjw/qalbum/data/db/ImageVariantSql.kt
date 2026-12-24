@@ -7,17 +7,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * - 代表图：图库可见的成员里最大的那张，其余 `variant_hidden = 1`；
  * - `variant_count`：代表图记录家族的版本数，至少 2 个才记；
  * - `variant_bytes`：代表图为整组合计，其余为自身大小，合并显示时按它排序与分组。
+ *
+ * `+f.status` 让它走家族索引：Android 15 及以下的 SQLite 会改用状态索引，每写一张图都翻遍整个图库。
  */
 object ImageVariantSql {
 
     private fun rep(group: String) =
-        "(SELECT f.id FROM images f WHERE f.variant_group = $group AND f.status = 'active' AND f.source_type <> 'chatthumb' ORDER BY f.size DESC, f.id LIMIT 1)"
+        "(SELECT f.id FROM images f WHERE f.variant_group = $group AND +f.status = 'active' AND f.source_type <> 'chatthumb' ORDER BY f.size DESC, f.id LIMIT 1)"
 
     private fun count(group: String) =
-        "(SELECT COUNT(*) FROM images f WHERE f.variant_group = $group AND f.status IN ('active', 'thumbnail_trash'))"
+        "(SELECT COUNT(*) FROM images f WHERE f.variant_group = $group AND +f.status IN ('active', 'thumbnail_trash'))"
 
     private fun bytes(group: String) =
-        "(SELECT COALESCE(SUM(f.size), 0) FROM images f WHERE f.variant_group = $group AND f.status IN ('active', 'thumbnail_trash'))"
+        "(SELECT COALESCE(SUM(f.size), 0) FROM images f WHERE f.variant_group = $group AND +f.status IN ('active', 'thumbnail_trash'))"
 
     private fun hidden(group: String) = "(status = 'active' AND source_type <> 'chatthumb' AND id <> COALESCE(${rep(group)}, id))"
     private fun stackCount(group: String) = "(CASE WHEN id = ${rep(group)} AND ${count(group)} >= 2 THEN ${count(group)} ELSE 0 END)"

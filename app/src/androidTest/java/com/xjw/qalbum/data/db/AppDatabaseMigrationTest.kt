@@ -45,7 +45,7 @@ class AppDatabaseMigrationTest {
 
     @Test
     fun everyVersionKeepsPicturesAndSourcesAndMatchesAFreshDatabase() {
-        for (migration in AppDatabase.allMigrations()) {
+        for (migration in AppDatabase.allMigrations().filter { it.startVersion < 33 }) {
             val from = migration.startVersion
             val name = "migration-$from"
             val md5 = "0123456789abcdef0123456789abcdef"
@@ -96,8 +96,26 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun version33OnlyGetsNewTriggers() {
+        val (_, raw) = familyPaths("0123456789abcdef0123456789abcdef")
+        helper.createDatabase("migration-33", 33).use { db ->
+            db.execSQL("CREATE TRIGGER image_variants_insert AFTER INSERT ON images BEGIN SELECT 1; END")
+            image(db, 33, 1, raw)
+        }
+        val migration = AppDatabase.allMigrations().single { it.startVersion == 33 }
+        helper.runMigrationsAndValidate("migration-33", AppDatabase.VERSION, true, migration).use { db ->
+            assertEquals(1L, scalarLong(db, "SELECT COUNT(*) FROM images WHERE path = '$raw'"))
+            assertEquals(freshTriggers(), triggers(db))
+            checkPlans(db)
+        }
+    }
+
     /** 清单与统计只读索引，索引里少一列就要逐张查表 */
     private fun checkPlans(db: SupportSQLiteDatabase) {
+        // 触发器重算家族只能走家族索引，否则每写一张图都要翻遍图库
+        val family = plan(db, ImageVariantSql.recomputeGroup.replace("?1", "1"))
+        assertTrue(family, "index_images_status" !in family && "index_images_stats" !in family)
         for (sort in SourceSort.entries) {
             val plan = plan(db, TimelineSql.index(sort, stacked = true).sql)
             assertTrue(plan, "COVERING INDEX index_images_variant_hidden_status_${if (sort.byDate) "mtime" else "variant_bytes"}" in plan && "TEMP B-TREE" !in plan)

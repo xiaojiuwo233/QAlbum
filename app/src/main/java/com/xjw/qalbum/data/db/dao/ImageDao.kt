@@ -117,7 +117,7 @@ interface ImageDao {
 
     /** 一个目录下各行的比对字段。[low] = "dir/"、[high] = "dir0"，正好覆盖以 "dir/" 开头的路径，走路径索引 */
     @Query("""
-        SELECT id, path, size, mtime, status, mime, is_animated AS isAnimated
+        SELECT id, path, size, mtime, last_seen AS lastSeen, status, mime, is_animated AS isAnimated
         FROM images
         WHERE path >= :low AND path < :high
     """)
@@ -128,6 +128,7 @@ interface ImageDao {
         val path: String,
         val size: Long,
         val mtime: Long,
+        val lastSeen: Long,
         val status: String,
         val mime: String,
         val isAnimated: Boolean,
@@ -235,11 +236,11 @@ interface ImageDao {
 
     /** 压缩或还原后写回大小、宽高与格式；文件在此期间变过时不匹配，返回 0 */
     @Query("""
-        UPDATE images SET size = :size, width = :width, height = :height, optimized = :optimized, mime = :mime
+        UPDATE images SET size = :size, width = :width, height = :height, optimized = :optimized, mime = :mime, last_seen = :lastSeen
         WHERE id = :id AND size = :expectedSize AND mtime = :expectedMtime
     """)
     suspend fun applyOptimization(
-        id: Long, size: Long, width: Int, height: Int, optimized: Int, mime: String, expectedSize: Long, expectedMtime: Long,
+        id: Long, size: Long, width: Int, height: Int, optimized: Int, mime: String, expectedSize: Long, expectedMtime: Long, lastSeen: Long,
     ): Int
 
     /** 压缩不划算或无法处理的记下，规则不再列出 */

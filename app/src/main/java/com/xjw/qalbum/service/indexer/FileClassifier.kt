@@ -2,6 +2,7 @@ package com.xjw.qalbum.service.indexer
 
 import com.xjw.qalbum.data.db.dao.ImageDao.ScanRow
 import com.xjw.qalbum.domain.model.FileInfo
+import com.xjw.qalbum.domain.model.isSameFile
 
 /** 一个目录里的文件与库里的行比对，分成新增、变化、复活、消失、未变 */
 object FileClassifier {
@@ -38,7 +39,7 @@ object FileClassifier {
                 row == null -> newFiles.add(f)
                 // 正在移动的图，路径由文件操作占着，不能改写或重复插入
                 row.status == STATUS_QUARANTINE_PENDING || row.status == STATUS_RESTORE_PENDING -> Unit
-                row.size != f.size || row.mtime != f.lastModified -> changedFiles.add(f)
+                !isSameFile(row.size, row.mtime, row.lastSeen, f.size, f.lastModified) -> changedFiles.add(f)
                 else -> {
                     if (row.status == STATUS_MISSING) reviveIds.add(row.id)
                     unchangedPairs?.add(f to row)

@@ -9,6 +9,7 @@ class AccessManager(
     private val settingsRepository: SettingsRepository,
     private val shizukuFileAccess: FileAccessProvider,
     private val rootFileAccess: FileAccessProvider,
+    val direct: DirectFileAccess,
 ) {
 
     suspend fun current(): FileAccessProvider {
@@ -19,5 +20,6 @@ class AccessManager(
     fun providerOf(mode: AccessMode): FileAccessProvider = when (mode) {
         AccessMode.SHIZUKU -> shizukuFileAccess
         AccessMode.ROOT -> rootFileAccess
+        AccessMode.DIRECT -> direct
     }
 }

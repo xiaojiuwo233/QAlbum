@@ -135,6 +135,15 @@ fun Analytics.advancedRisk(confirmed: Boolean) = event("advanced_risk", "action"
 
 fun Analytics.chatIndexCleared() = event("chat_index_clear")
 
+// ---- 直接访问 ----
+
+/** [via]：permission 存储权限 / folder 目录选择页；[result]：granted / refused / wrong_folder */
+fun Analytics.directRequested(via: String, result: String) = event("direct_request", "via" to via, "result" to result)
+
+/** 每次启动后同一种失败只记一次；[operation]：list / stat / open / write / rename / delete */
+fun Analytics.directFailed(operation: String, error: Throwable) =
+    event("direct_failure", "operation" to operation, "error" to errorName(error))
+
 // ---- 工具 ----
 
 fun mb(bytes: Long): Double = (bytes / 1_048_576.0 * 100).roundToLong() / 100.0

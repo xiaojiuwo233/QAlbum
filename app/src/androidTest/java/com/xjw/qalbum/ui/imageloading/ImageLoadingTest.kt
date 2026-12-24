@@ -9,6 +9,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.xjw.qalbum.TestSettings
 import com.xjw.qalbum.access.AccessManager
+import com.xjw.qalbum.access.DirectFileAccess
 import com.xjw.qalbum.access.FileAccessProvider
 import com.xjw.qalbum.access.ShizukuFileAccess
 import com.xjw.qalbum.appContext
@@ -84,7 +85,7 @@ class ImageLoadingTest {
     }
 
     private fun loader(bind: () -> BoundFileOps?) = runBlocking {
-        val access = AccessManager(settings.repository, slow, slow)
+        val access = AccessManager(settings.repository, slow, slow, DirectFileAccess(appContext, settings.repository))
         val fastPath = FdFastPath(access) { bind() }
         fastPath.awaitReady(500)
         buildImageLoader(appContext, access, fastPath, DemoMode(settings.repository, settings.scope))

@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.xjw.qalbum.domain.model.dayKey
+import com.xjw.qalbum.domain.model.isSameFile
 
 /**
  * 图片表，只记录扫描能直接得到的文件信息。
@@ -64,4 +65,6 @@ data class ImageEntity(
     @ColumnInfo(name = "deleted_at") val deletedAt: Long? = null,
 ) {
     val filename: String get() = path.substringAfterLast('/')
+
+    fun isSameFile(diskSize: Long, diskMtime: Long): Boolean = isSameFile(size, mtime, lastSeen, diskSize, diskMtime)
 }

@@ -68,11 +68,11 @@ abstract class AppDatabase : RoomDatabase() {
         const val DB_NAME = "qalbum.db"
 
         /** 启动时据此判断是否需要升级 */
-        const val VERSION = 33
+        const val VERSION = 34
 
         /**
-         * v28–v32 → v33：图片表去掉能由路径算出的三列（v32 起已没有），换成翻页与统计用的索引；聊天来源改用整数编号，名称只存一份，
-         * 图片出现在哪些消息里由家族键直接查出。v29–v32 与 v28 只有索引和这三列不同
+         * v28–v32：图片表去掉能由路径算出的三列（v32 起已没有），换成翻页与统计用的索引；聊天来源改用整数编号，名称只存一份，
+         * 图片出现在哪些消息里由家族键直接查出。v29–v32 与 v28 只有索引和这三列不同。v33 只换触发器
          */
         private fun rebuild(from: Int) = object : Migration(from, VERSION) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -82,7 +82,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.long("PRAGMA auto_vacuum = 2")
                 db.names("trigger").forEach { db.execSQL("DROP TRIGGER `$it`") }
                 if (from < 32) rebuildImages(db)
-                rebuildSources(db)
+                if (from < 33) rebuildSources(db)
                 createTriggers(db)
 
                 // 空页随这次提交还给系统；太多时要写很久，留给「精简数据库」

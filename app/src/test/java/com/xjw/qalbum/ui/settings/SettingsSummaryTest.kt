@@ -21,14 +21,22 @@ class SettingsSummaryTest {
         assertEquals("未获得 Root 权限", accessHeadline(AccessState(AccessMode.ROOT, granted = false)))
         assertEquals("未找到图片目录", accessHeadline(AccessState(AccessMode.ROOT, granted = true, folderFound = false)))
         assertEquals("无权读取目录", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = true, folderFound = true, folderReadable = false)))
-        assertEquals("可以使用", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = true, folderFound = true, folderReadable = true)))
+        assertEquals("已授权", accessHeadline(shizuku(ShizukuState.Granted).copy(granted = true, folderFound = true, folderReadable = true)))
+    }
+
+    @Test
+    fun `直接访问没有授权时不提 Shizuku`() {
+        val direct = AccessState(AccessMode.DIRECT, granted = false, directIssue = DirectIssue.REFUSED)
+        assertEquals("未授权", accessHeadline(direct))
+        assertEquals("无权读取目录", accessHeadline(direct.copy(granted = true, folderFound = true, folderReadable = false)))
+        assertEquals("已授权", accessHeadline(direct.copy(granted = true, folderFound = true, folderReadable = true)))
     }
 
     @Test
     fun `Root 模式不看 Shizuku 的状态`() {
         // Root 方式下不检测 Shizuku
         val root = AccessState(AccessMode.ROOT, granted = true, folderFound = true, folderReadable = true)
-        assertEquals("可以使用", accessHeadline(root))
+        assertEquals("已授权", accessHeadline(root))
         assertTrue(root.ready)
     }
 

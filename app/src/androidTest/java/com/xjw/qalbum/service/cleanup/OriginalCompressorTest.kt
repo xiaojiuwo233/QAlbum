@@ -14,6 +14,8 @@ import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.data.db.entity.OriginalBackupEntity
 import com.xjw.qalbum.exec
 import com.xjw.qalbum.fileops.BoundFileOps
+import com.xjw.qalbum.fileops.DocumentFileOps
+import com.xjw.qalbum.fileops.FileDocumentTree
 import com.xjw.qalbum.fileops.FileOpsImpl
 import com.xjw.qalbum.fileops.IFileOps
 import com.xjw.qalbum.fileops.InProcessFileOps
@@ -372,6 +374,20 @@ class OriginalCompressorTest {
         assertNull(db.originalBackupDao().getByImageId(untouchedId))
         assertFalse(strayBackup.exists())
         assertEquals(0, db.imageDao().getById(untouchedId)!!.optimized)
+    }
+
+    /** 直接访问停在旧文件已删、新文件还没改名：接着改名，原图备份留着 */
+    @Test
+    fun reconcileFinishesAReplacementStoppedBeforeTheRename() = runBlocking {
+        val (file, id) = original(800, 600)
+        val backup = File(root, "backup").apply { writeBytes(file.readBytes()) }
+        insertPending(id, file, backup, originalSize = file.length(), compressedSize = 5_000)
+        file.delete()
+        File(file.path + FileOpsImpl.TEMP_SUFFIX).writeBytes(ByteArray(5_000))
+        assertEquals(1, compressor(DocumentFileOps(FileDocumentTree(root))).reconcile())
+        assertEquals(5_000L to "ready", file.length() to db.originalBackupDao().getByImageId(id)!!.state)
+        assertEquals(5_000L to 1, db.imageDao().getById(id)!!.let { it.size to it.optimized })
+        assertTrue(backup.exists())
     }
 
     // ---- 先对比再替换（CompressionCoordinator）----
