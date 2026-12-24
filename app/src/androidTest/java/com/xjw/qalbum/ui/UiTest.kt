@@ -53,6 +53,8 @@ import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -81,7 +83,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 界面行为：看图手势、换窗口时停在当前图、网格删图后不越界、捏合改列数、快速滚动条、转场与入场动画、进度对话框 */
+/** 界面行为：看图手势、换窗口时停在当前图、网格删图与刷新、捏合改列数、快速滚动条、转场与入场动画、进度对话框 */
 @RunWith(AndroidJUnit4::class)
 class UiTest {
     @get:Rule val rule = createComposeRule()
@@ -224,6 +226,38 @@ class UiTest {
         rule.runOnIdle { data.value = PagingData.from(after) }
         rule.waitForIdle()
         rule.runOnIdle { assertEquals(after.size, grid.layoutInfo.totalItemsCount) }
+    }
+
+    /** 刷新时新目录先到、图片还是旧的：排法不变，屏幕外不多建格子，否则会卡顿，还会去很远的地方加载 */
+    @Test
+    fun aRefreshInTheMiddleOnlyBuildsWhatIsOnScreen() {
+        // 300 天每天两张，只加载了中间一段
+        fun days(first: Int) = ScrollDirectory(List(300) { ScrollDirectory.Entry(if (it == 0) first else 2, "第 $it 天", null) })
+        val loaded = (100 until 200).flatMap { day -> listOf(GalleryTimelineItem.Header(day.toLong(), "第 $day 天"), photo(day * 2L), photo(day * 2L + 1)) }
+        val idle = LoadState.NotLoading(false)
+        fun page(before: Int) = PagingData.from(loaded, LoadStates(idle, idle, idle), placeholdersBefore = before, placeholdersAfter = 300)
+        val rows = MutableStateFlow(page(300))
+        val days = mutableStateOf(days(first = 2))
+        val built = mutableSetOf<Long>()
+        rule.setContent {
+            QAlbumTheme {
+                LookaheadScope {
+                    grid = rememberLazyGridState(initialFirstVisibleItemIndex = 450)
+                    PhotoGrid(rows.collectAsLazyPagingItems(), columns = 4, selectedIds = emptySet(), onOpen = {}, onSelectedIdsChange = {}, gridState = grid,
+                        directory = days.value, tileModel = { built += it.image.id; it.image.id }, modifier = Modifier.testTag("grid"))
+                }
+            }
+        }
+        touch { swipe(center, center - Offset(0f, 300f), 400) }
+        // 最前面一天少了一张
+        built.clear()
+        days.value = days(first = 1)
+        rule.waitForIdle()
+        rows.value = page(299)
+        rule.waitForIdle()
+        val visible = grid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
+        assertTrue("${visible.size}", visible.size > 10)
+        assertTrue("多建了 ${built - visible.toSet()}", (built - visible.toSet()).size <= 8)
     }
 
     @Test

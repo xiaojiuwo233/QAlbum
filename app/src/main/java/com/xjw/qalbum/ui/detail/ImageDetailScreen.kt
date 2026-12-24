@@ -284,7 +284,9 @@ private fun ImmersivePhotoViewer(
             visible = viewer.detailsVisible,
             enter = slideInVertically(chromeSlideIn) { it } + fadeIn(chromeFade),
             exit = slideOutVertically(chromeSlideOut) { it } + fadeOut(chromeFade),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .aboveSharedImages(sharedScope, animatedScope, imageTransition),
         ) {
             PhotoDetailsSheet(
                 image = state.current,

@@ -59,6 +59,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +78,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
@@ -86,6 +89,7 @@ import androidx.paging.ItemSnapshotList
 import androidx.paging.LoadState
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.paging.compose.LazyPagingItems
@@ -210,9 +214,16 @@ fun PhotoGrid(
         bottom = contentPadding.calculateBottomPadding() + 16.dp,
     )
     val scroller = rememberFastScrollState(gridState, directory, columns, gridPadding)
-    // 与已加载的内容对得上的目录。只按它排布，加载新的一页后就不必重算前面几十万项占了几行
+    // 与已加载的内容对得上的目录。只按它排布，加载新的一页后就不必重算前面几十万项占了几行。
+    // 刷新时新目录先到，图片换上之前仍用原来的：换成别的排法，前面的每个标题都会让行号错开
     val currentDirectory by rememberUpdatedState(directory)
-    val fittingDirectory by remember(items) { derivedStateOf { currentDirectory?.takeIf { it.fits(items.itemSnapshotList) } } }
+    val fittingDirectory by remember(items) {
+        var used: ScrollDirectory? = null
+        derivedStateOf { listOf(currentDirectory, used).firstOrNull { it?.fits(items.itemSnapshotList) == true }.also { used = it } }
+    }
+    LoadVisible(items, gridState, scroller)
+    // 除不尽时各列差一像素，都按同一个大小取图，换了列也不必重新加载
+    val tilePixels = LocalWindowInfo.current.containerSize.width / columns
 
     Box(modifier.fillMaxSize().then(if (fastScroll) Modifier.fastScroll(scroller) else Modifier)) {
         LazyVerticalGrid(
@@ -351,13 +362,7 @@ fun PhotoGrid(
                 span = { index -> if (isHeader(index)) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
                 contentType = { index -> if (isHeader(index)) "header" else if (items.peekOrNull(index) == null) "loading" else "photo" },
             ) { index ->
-                val item = when {
-                    // 翻得太快时不必加载这一页
-                    scroller.skimming -> items.peekOrNull(index)
-                    index < items.itemCount -> items[index]
-                    else -> null
-                }
-                when (item) {
+                when (val item = items.peekOrNull(index)) {
                     is GalleryTimelineItem.Header -> {
                         val selectable = sectionIds != null
                         val key = sectionKey(item)
@@ -384,6 +389,7 @@ fun PhotoGrid(
                         PhotoTile(
                             image = image,
                             model = tileModel(item),
+                            pixels = tilePixels,
                             selected = selected,
                             selectionMode = selectionMode,
                             badges = badges,
@@ -427,6 +433,27 @@ fun PhotoGrid(
         }
 
         if (fastScroll) FastScrollbar(scroller)
+    }
+}
+
+/**
+ * 按看得见的位置加载前后的页，格子里只取已有的内容。网格可能在屏幕外多排一些，按它们加载的话，刷新后看得见的反而是占位，
+ * 离得远时还会两头来回加载，停不下来
+ */
+@Composable
+private fun LoadVisible(items: LazyPagingItems<GalleryTimelineItem>, gridState: LazyGridState, scroller: FastScrollState) {
+    LaunchedEffect(items, gridState, scroller) {
+        snapshotFlow {
+            val visible = gridState.layoutInfo.visibleItemsInfo
+            // 换了新的清单要重新取一次，但等排好以后：刚换上时，可见的位置还是旧的
+            val list = Snapshot.withoutReadObservation { items.itemSnapshotList }
+            // 翻得太快时不必加载
+            if (visible.isEmpty() || scroller.skimming) null else Triple(visible.first().index, visible.last().index, System.identityHashCode(list))
+        }.filterNotNull().collect { (first, last) ->
+            val before = (gridState.layoutInfo.totalItemsCount - items.itemCount).coerceAtLeast(0)
+            // 刷新时以最后取的为中心，所以中间的放在最后
+            for (index in intArrayOf(first, last, (first + last) / 2)) if (index - before in 0 until items.itemCount) items[index - before]
+        }
     }
 }
 
@@ -486,6 +513,8 @@ fun PhotoSectionHeader(
 fun PhotoTile(
     image: ImageEntity,
     model: Any = ImageEntityModel(image, tile = true),
+    /** 按多大取图 */
+    pixels: Int,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
@@ -524,7 +553,7 @@ fun PhotoTile(
         if (showImage) {
             // 优先读同一张图更小的版本
             AsyncImage(
-                model = ImageRequest.Builder(context).data(model).crossfade(true).build(),
+                model = ImageRequest.Builder(context).data(model).size(pixels).crossfade(true).build(),
                 contentDescription = image.filename,
                 contentScale = ContentScale.Crop,
                 // 记下小图的缓存键，看图页用作占位图

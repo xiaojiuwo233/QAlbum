@@ -1,6 +1,8 @@
 package com.xjw.qalbum
 
 import android.app.Application
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -46,6 +48,10 @@ class App : Application() {
         // 应用数据的挂载隔离会被 su 进程继承，不加这个参数即使是 root 也看不到 QQ 的私有目录；
         // 必须在第一次使用 Root 前设置
         Shell.setDefaultBuilder(Shell.Builder.create().setFlags(Shell.FLAG_MOUNT_MASTER))
+
+        // 新的预取方式按行号保留可见区旁边的行，列表一变就可能在屏幕外多留几百个格子
+        @OptIn(ExperimentalFoundationApi::class)
+        ComposeFoundationFlags.isPreferDefaultCacheWindowOverPrefetchStrategyLazyGrid = false
 
         // 日志要最早初始化，才能记录之后的一切。LogcatCapture 只在 release 启动，不与 Timber 的输出重复
         AppLog.init(this)

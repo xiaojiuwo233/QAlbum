@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -126,9 +127,9 @@ fun AppNavigation() {
     val scaleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     // 看图转场：true 从缩略图放大，false 缩放进入
     val sharedTransition by settings.detailSharedTransition.collectAsState(initial = true)
-    // 看图转场进行中，顶栏与底栏画在图片上面
+    // 看图转场进行中，顶栏与底栏画在图片上面。用状态传给页面：已经返回的页面不再更新参数
     val visibleEntries by navController.visibleEntries.collectAsState()
-    val imageTransition = sharedTransition && visibleEntries.size > 1 && visibleEntries.any { it.isImage() }
+    val imageTransition by remember { derivedStateOf { sharedTransition && visibleEntries.size > 1 && visibleEntries.any { it.isImage() } } }
 
     // 返回键与返回手势用同一套动画，不指定手势的，导航库会把整页缩小且不淡出
     val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
