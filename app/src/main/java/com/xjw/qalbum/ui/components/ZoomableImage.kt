@@ -95,6 +95,8 @@ internal fun ZoomableImage(
     imageModifier: Modifier = Modifier,
     /** 加载完成前显示的缓存小图 */
     placeholderKey: MemoryCache.Key? = null,
+    /** 加载完成，附上它的缓存键 */
+    onLoaded: (MemoryCache.Key) -> Unit = {},
     /** 打开的转场已结束，长图这时才放大 */
     settled: Boolean = true,
     /** 正在返回：先缩回整张，取消时恢复 */
@@ -365,6 +367,7 @@ internal fun ZoomableImage(
                 imageSize = it.painter.intrinsicSize
                 staticImage = it.result.image is BitmapImage
                 failed = false
+                it.result.memoryCacheKey?.let(onLoaded)
             },
             onError = { failed = true },
             modifier = (if (ratio != null) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize())

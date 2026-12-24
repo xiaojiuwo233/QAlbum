@@ -110,6 +110,7 @@ import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ReturnToTop
+import com.xjw.qalbum.ui.components.ReturnToolbar
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.SearchField
 import com.xjw.qalbum.ui.components.SegmentPosition
@@ -158,6 +159,7 @@ fun QqSourceBrowseScreen(
     val exportSubdirs by viewModel.exportSubdirs.collectAsState()
     val stacked by viewModel.stacked.collectAsState()
     val directory by viewModel.directory.collectAsState()
+    val located by viewModel.locator.located.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -195,7 +197,7 @@ fun QqSourceBrowseScreen(
         preview?.update(viewModel.changes(ids))
     }
     LaunchedEffect(compressor) { compressor.changes.collect(::refreshPreview) }
-    ReturnToTop(gridState, key = "${filter?.id}/$content/$sort/$stacked")
+    ReturnToTop(gridState, key = "${filter?.id}/$content/$sort/$stacked", viewModel.locator::isActive)
 
     val filterNoun = when {
         target.kind == SourceKind.SENDER -> "会话"
@@ -332,6 +334,8 @@ fun QqSourceBrowseScreen(
                         directory = directory,
                         fastScroll = fastScroll,
                         contentPadding = PaddingValues(bottom = bottomInset + if (selectionMode) 88.dp else 0.dp),
+                        located = located,
+                        onLocated = { preview = null },
                         leadingContent = {
                             if (target.kind != SourceKind.ALL) {
                                 item(key = "filters", span = { GridItemSpan(maxLineSpan) }, contentType = "filters") {
@@ -363,6 +367,7 @@ fun QqSourceBrowseScreen(
                 }
             }
 
+            ReturnToolbar(viewModel.locator, enabled = !selectionMode, modifier = Modifier.align(Alignment.BottomCenter))
             FloatingActionToolbar(
                 visible = selectionMode,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -466,6 +471,7 @@ fun QqSourceBrowseScreen(
         FullScreenImagePager(
             snapshot = current,
             variantsOf = viewModel::versionsOf,
+            onLocate = if (sort.byDate) null else viewModel.locator::locate,
             onClose = { preview = null },
             onShare = { id -> viewModel.share(id) { context.startActivity(shareChooser(it)) } },
             exportSubdirs = exportSubdirs,

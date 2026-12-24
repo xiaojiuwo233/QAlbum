@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -89,6 +91,7 @@ import com.xjw.qalbum.ui.components.LoadingState
 import com.xjw.qalbum.ui.components.PhotoBadges
 import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.ReturnToTop
+import com.xjw.qalbum.ui.components.ReturnToolbar
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
 import com.xjw.qalbum.ui.components.SectionHeader
 import com.xjw.qalbum.ui.components.SelectionTopBar
@@ -126,10 +129,11 @@ fun GalleryScreen(
     val largeThreshold by viewModel.largeThresholdBytes.collectAsState()
     val stackVariants by viewModel.stackVariants.collectAsState()
     val directory by viewModel.timelineDirectory.collectAsState()
+    val located by viewModel.timelineLocator.located.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()
     val archiveVisible by viewModel.archiveVisible.collectAsState()
     val chatAvailable by viewModel.chatAvailable.collectAsState()
-    ReturnToTop(gridState, key = "${sort.name}/$stackVariants")
+    ReturnToTop(gridState, key = "${sort.name}/$stackVariants", viewModel.timelineLocator::isActive)
     // 选中的图与弹窗开关一起保存，否则重建后会出现「删除 0 张」
     var selectedIds by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var dialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
@@ -210,12 +214,22 @@ fun GalleryScreen(
                         directory = directory,
                         fastScroll = fastScroll,
                         contentPadding = PaddingValues(top = topInset, bottom = contentPadding.calculateBottomPadding()),
+                        located = located,
                         sharedScope = if (imageShared) sharedScope else null,
                         animatedScope = animatedScope,
                     )
                 }
             }
 
+            ReturnToolbar(
+                viewModel.timelineLocator,
+                enabled = !selectionMode,
+                // 在底部导航栏上方
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = contentPadding.calculateBottomPadding())
+                    .consumeWindowInsets(WindowInsets.navigationBars),
+            )
             FloatingActionToolbar(visible = selectionMode, modifier = Modifier.align(Alignment.BottomCenter)) {
                 ToolbarIconAction(Icons.Outlined.Archive, "归档", onClick = {
                     val ids = selectedIds
@@ -347,13 +361,14 @@ fun ArchiveScreen(
 ) {
     val items = viewModel.archiveTimeline.collectAsLazyPagingItems()
     val directory by viewModel.archiveDirectory.collectAsState()
+    val located by viewModel.archiveLocator.located.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()
     val largeThreshold by viewModel.largeThresholdBytes.collectAsState()
     val sort by viewModel.archiveSort.collectAsState()
     val gridState = rememberLazyGridState()
     val context = LocalContext.current
     var columns by rememberSaveable { mutableIntStateOf(4) }
-    ReturnToTop(gridState, key = sort.name)
+    ReturnToTop(gridState, key = sort.name, viewModel.archiveLocator::isActive)
     var selectedIds by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(setOf<Long>()) }
     var dialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
     val compression = koinInject<CompressionCoordinator>()
@@ -402,11 +417,13 @@ fun ArchiveScreen(
                     directory = directory,
                     fastScroll = fastScroll,
                     contentPadding = contentPadding,
+                    located = located,
                     sharedScope = if (imageShared) sharedScope else null,
                     animatedScope = animatedScope,
                 )
             }
 
+            ReturnToolbar(viewModel.archiveLocator, enabled = !selectionMode, modifier = Modifier.align(Alignment.BottomCenter))
             FloatingActionToolbar(visible = selectionMode, modifier = Modifier.align(Alignment.BottomCenter)) {
                 ToolbarIconAction(Icons.Outlined.Unarchive, "取消归档", onClick = {
                     val ids = selectedIds

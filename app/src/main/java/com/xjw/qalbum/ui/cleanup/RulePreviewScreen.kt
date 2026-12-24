@@ -82,6 +82,7 @@ import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ReturnToTop
+import com.xjw.qalbum.ui.components.ReturnToolbar
 import com.xjw.qalbum.ui.components.SelectAllButton
 import com.xjw.qalbum.ui.components.SelectionTopBar
 import com.xjw.qalbum.ui.components.ShapeIcon
@@ -108,6 +109,7 @@ fun RulePreviewScreen(
     val stats by viewModel.stats.collectAsState()
     val columns by viewModel.columns.collectAsState()
     val directory by viewModel.directory.collectAsState()
+    val located by viewModel.locator.located.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()
     val running by viewModel.running.collectAsState()
     val message by viewModel.message.collectAsState()
@@ -134,7 +136,7 @@ fun RulePreviewScreen(
         viewModel.consumeMessage()
         scope.launch { snackbar.showSnackbar(text) }
     }
-    ReturnToTop(gridState, key = sort.name)
+    ReturnToTop(gridState, key = sort.name, viewModel.locator::isActive)
     // 操作或压缩后更新看图清单
     suspend fun refreshPreview(ids: Collection<Long>) {
         preview?.update(viewModel.changes(ids))
@@ -195,6 +197,8 @@ fun RulePreviewScreen(
                     directory = directory,
                     fastScroll = fastScroll,
                     contentPadding = PaddingValues(bottom = bottomInset + 96.dp),
+                    located = located,
+                    onLocated = { preview = null },
                     leadingContent = {
                         item(key = "explain", span = { GridItemSpan(maxLineSpan) }, contentType = "explain") {
                             RuleHeader(
@@ -224,6 +228,7 @@ fun RulePreviewScreen(
                 )
             }
 
+            ReturnToolbar(viewModel.locator, enabled = !selecting, modifier = Modifier.align(Alignment.BottomCenter))
             FloatingActionToolbar(visible = selecting, modifier = Modifier.align(Alignment.BottomCenter)) {
                 ToolbarIconAction(Icons.Outlined.Archive, "归档", onClick = { viewModel.archive(selected, onDone = clearSelection) })
                 if (compressFirst) {
@@ -266,6 +271,7 @@ fun RulePreviewScreen(
             onShare = { id -> viewModel.share(id) { context.startActivity(shareChooser(it)) } },
             exportSubdirs = exportSubdirs,
             onCreateSubdir = viewModel::createSubdir,
+            onLocate = if (sort.byDate) null else viewModel.locator::locate,
             onSave = { image, subdir, alsoTrash -> viewModel.save(image.id, subdir, alsoTrash) { scope.launch { refreshPreview(listOf(image.id)) } } },
             bottomBar = { _, image ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

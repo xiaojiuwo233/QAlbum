@@ -25,6 +25,7 @@ import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
+import com.xjw.qalbum.ui.gallery.GridLocator
 import com.xjw.qalbum.ui.gallery.IndexedGrid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +94,8 @@ class RulePreviewViewModel(
 
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val locator = GridLocator(grid, viewModelScope, settings::setCleanupRuleSort)
 
     val columns: StateFlow<Int> = settings.galleryColumns
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsRepository.DEFAULT_GALLERY_COLUMNS)

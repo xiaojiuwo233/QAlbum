@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -66,6 +67,7 @@ import com.xjw.qalbum.ui.dashboard.DashboardScreen
 import com.xjw.qalbum.ui.detail.ImageDetailScreen
 import com.xjw.qalbum.ui.gallery.ArchiveScreen
 import com.xjw.qalbum.ui.gallery.GalleryScreen
+import com.xjw.qalbum.ui.gallery.GalleryViewModel
 import com.xjw.qalbum.data.db.dao.ImageDao
 import com.xjw.qalbum.ui.logs.LogScreen
 import com.xjw.qalbum.ui.onboarding.AgreementScreen
@@ -86,6 +88,7 @@ import com.xjw.qalbum.ui.settings.StorageSettingsScreen
 import com.xjw.qalbum.ui.sources.QqSourceBrowseScreen
 import com.xjw.qalbum.ui.sources.QqSourcesScreen
 import com.xjw.qalbum.ui.sources.SourceBrowseTarget
+import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
 /** 应用的导航。NavHost 始终铺满，不随底栏显隐改变内边距；进入二级页、清理子页或多选时隐藏底栏 */
@@ -356,9 +359,12 @@ fun AppNavigation() {
                     arguments = listOf(navArgument("imageId") { type = NavType.LongType }),
                 ) { entry ->
                     val id = entry.arguments?.getLong("imageId") ?: 0L
+                    val gallery = navController.galleryBelow(entry)
+                    val sort by gallery.gallerySort.collectAsState()
                     ImageDetailScreen(
                         imageId = id,
-                        onBack = { navController.popBackStack() },
+                        onBack = { navController.close(entry) },
+                        locate = if (sort.order.byDate) null else gallery::locate,
                         sharedScope = if (sharedTransition) this@SharedTransitionLayout else null,
                         animatedScope = this,
                         imageTransition = imageTransition,
@@ -369,10 +375,13 @@ fun AppNavigation() {
                     arguments = listOf(navArgument("imageId") { type = NavType.LongType }),
                 ) { entry ->
                     val id = entry.arguments?.getLong("imageId") ?: 0L
+                    val gallery = navController.galleryBelow(entry)
+                    val sort by gallery.archiveSort.collectAsState()
                     ImageDetailScreen(
                         imageId = id,
                         archiveOnly = true,
-                        onBack = { navController.popBackStack() },
+                        onBack = { navController.close(entry) },
+                        locate = if (sort.byDate) null else gallery::locateArchived,
                         sharedScope = if (sharedTransition) this@SharedTransitionLayout else null,
                         animatedScope = this,
                         imageTransition = imageTransition,
@@ -425,6 +434,16 @@ private fun NavGraphBuilder.page(
     // 返回后离开的页面降到 CREATED，手势还没松开时不变
     val lifecycle by entry.lifecycle.currentStateAsState()
     TransitionPage(entry, popped = lifecycle == Lifecycle.State.CREATED) { content(entry) }
+}
+
+/** 看图页 [entry] 下面的图库或归档页 */
+@Composable
+private fun NavController.galleryBelow(entry: NavBackStackEntry): GalleryViewModel =
+    koinViewModel(viewModelStoreOwner = remember(entry) { checkNotNull(previousBackStackEntry) })
+
+/** 关闭 [entry]，已经关闭时不会连下面的页面一起关掉 */
+private fun NavController.close(entry: NavBackStackEntry) {
+    popBackStack(entry.destination.id, inclusive = true)
 }
 
 /** 浏览页为 `qq-sources/{kind}/{key}` */

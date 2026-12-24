@@ -3,6 +3,7 @@ package com.xjw.qalbum.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -64,9 +65,12 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -94,12 +98,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.paging.compose.LazyPagingItems
 import coil3.compose.AsyncImage
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.ui.anim.sharedImage
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.Located
 import com.xjw.qalbum.ui.gallery.groupTitle
 import com.xjw.qalbum.ui.detail.OpeningImage
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
@@ -122,7 +128,8 @@ data class PhotoBadges(
  *
  * - 提供 [sectionIds] 时，点分组标题选中或取消整组；
  * - 长按进入选择，按住拖动连续勾选，往回拖恢复原状，在边缘自动滚动；
- * - 双指捏合调整列数，提供 [directory] 时显示快速滚动条。
+ * - 双指捏合调整列数，提供 [directory] 时显示快速滚动条；
+ * - [located] 的图片加载好后滚动到屏幕中间并描边标出，同时回调 [onLocated]。
  */
 @Composable
 fun PhotoGrid(
@@ -141,6 +148,8 @@ fun PhotoGrid(
     sectionIds: (suspend (group: Long) -> Collection<Long>)? = null,
     directory: ScrollDirectory? = null,
     fastScroll: Boolean = false,
+    located: Located? = null,
+    onLocated: () -> Unit = {},
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
     /** 格子显示的内容，默认是图片的小版本 */
@@ -224,6 +233,9 @@ fun PhotoGrid(
     LoadVisible(items, gridState, scroller)
     // 除不尽时各列差一像素，都按同一个大小取图，换了列也不必重新加载
     val tilePixels = LocalWindowInfo.current.containerSize.width / columns
+    val outline = rememberLocating(located, items, gridState, columns, onLocated)
+    // 只在格子里读取，变化时不必重建整个网格
+    val locatedId by rememberUpdatedState(located?.id)
 
     Box(modifier.fillMaxSize().then(if (fastScroll) Modifier.fastScroll(scroller) else Modifier)) {
         LazyVerticalGrid(
@@ -394,11 +406,14 @@ fun PhotoGrid(
                             selectionMode = selectionMode,
                             badges = badges,
                             showImage = showImage.value,
+                            // 可能是在大图里翻到的，没有小图，先用看过的顶上
+                            placeholder = if (id == locatedId) TileImageKeys[id] else null,
                             overlay = tileOverlay?.let { content -> { content(item) } },
                             modifier = Modifier
                                 // 新格子直接出现：占位的格子换成图片时，从透明淡入会闪一下底色
                                 .animateItem(fadeInSpec = null)
-                                .onGloballyPositioned { photoBounds[id] = it.boundsInRoot() },
+                                .onGloballyPositioned { photoBounds[id] = it.boundsInRoot() }
+                                .then(if (id == locatedId) Modifier.outlined(MaterialTheme.colorScheme.primary) { outline.value } else Modifier),
                             onClick = {
                                 if (selectionMode) {
                                     onSelectedIdsChange(if (selected) selectedIds - id else selectedIds + id)
@@ -462,16 +477,55 @@ private fun LoadVisible(items: LazyPagingItems<GalleryTimelineItem>, gridState: 
 fun LazyPagingItems<*>.rememberEmpty(): State<Boolean> =
     remember(this) { derivedStateOf { itemCount == 0 && loadState.refresh is LoadState.NotLoading } }
 
-/** 换了排序或筛选（[key]）后回到顶部，旋转屏幕与返回不算 */
+/** 换了排序或筛选（[key]）后回到顶部，旋转屏幕与返回不算；[locating] 时由网格滚动到那张图 */
 @Composable
-fun ReturnToTop(gridState: LazyGridState, key: String) {
+fun ReturnToTop(gridState: LazyGridState, key: String, locating: () -> Boolean = { false }) {
     var shown by rememberSaveable { mutableStateOf(key) }
     LaunchedEffect(key) {
         if (key != shown) {
             shown = key
-            gridState.scrollToItem(0)
+            // scrollToItem 会等到网格出现才滚动，那时可能已经定位好了
+            if (!locating()) gridState.requestScrollToItem(0)
         }
     }
+}
+
+/** 换过排序的那一帧就停在 [located] 附近，返回描边的透明度，几秒后淡出 */
+@Composable
+private fun rememberLocating(
+    located: Located?, items: LazyPagingItems<GalleryTimelineItem>, gridState: LazyGridState, columns: Int, onLocated: () -> Unit,
+): Animatable<Float, *> {
+    val outline = remember { Animatable(0f) }
+    val window = LocalWindowInfo.current.containerSize
+    val currentOnLocated by rememberUpdatedState(onLocated)
+    val loaded by remember(items, located) { derivedStateOf { located?.isIn(items.itemSnapshotList) == true } }
+    if (located != null && loaded) {
+        DisposableEffect(located.id) {
+            // 没算分组前面的筛选条等几项，最多差一行
+            val above = (window.height * GRID_SHARE - window.width / columns) / 2
+            gridState.requestScrollToItem(located.position.coerceAtLeast(0), -above.toInt().coerceAtLeast(0))
+            currentOnLocated()
+            onDispose { located.finish() }
+        }
+        LaunchedEffect(located.id) {
+            outline.snapTo(1f)
+            delay(OUTLINE_MS)
+            outline.animateTo(0f)
+            located.finish()
+        }
+    }
+    return outline
+}
+
+/** 沿内侧描边，里面衬一道白线，深色图上也看得清；[alpha] 只在绘制时读取 */
+private fun Modifier.outlined(color: Color, alpha: () -> Float): Modifier = drawWithContent {
+    drawContent()
+    fun line(color: Color, inset: Dp, width: Dp) {
+        val edge = (inset + width / 2).toPx()
+        drawRect(color, Offset(edge, edge), Size(size.width - edge * 2, size.height - edge * 2), alpha(), Stroke(width.toPx()))
+    }
+    line(Color.White, 4.dp, 2.dp)
+    line(color, 0.dp, 4.dp)
 }
 
 /** 分组标题，点击选中或取消整组 */
@@ -522,6 +576,7 @@ fun PhotoTile(
     modifier: Modifier = Modifier,
     badges: PhotoBadges = PhotoBadges(),
     showImage: Boolean = true,
+    placeholder: MemoryCache.Key? = null,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
@@ -553,7 +608,7 @@ fun PhotoTile(
         if (showImage) {
             // 优先读同一张图更小的版本
             AsyncImage(
-                model = ImageRequest.Builder(context).data(model).size(pixels).crossfade(true).build(),
+                model = ImageRequest.Builder(context).data(model).size(pixels).placeholderMemoryCacheKey(placeholder).crossfade(true).build(),
                 contentDescription = image.filename,
                 contentScale = ContentScale.Crop,
                 // 记下小图的缓存键，看图页用作占位图
@@ -672,6 +727,12 @@ internal val GRID_SPACING = 2.dp
 
 /** 分组标题的高度，字体放得很大时会更高 */
 internal val SECTION_HEADER_HEIGHT = 52.dp
+
+/** 除去顶栏与底栏，网格约占屏幕高度的比例 */
+private const val GRID_SHARE = 0.7f
+
+/** 定位后描边显示的时间 */
+private const val OUTLINE_MS = 1_500L
 
 /** 分页项之前其他项的上限 */
 private const val MAX_LEADING_ITEMS = 8

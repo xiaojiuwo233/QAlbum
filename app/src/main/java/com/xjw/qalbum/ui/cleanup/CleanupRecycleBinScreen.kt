@@ -79,6 +79,7 @@ import com.xjw.qalbum.ui.components.PhotoGrid
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ReturnToTop
+import com.xjw.qalbum.ui.components.ReturnToolbar
 import com.xjw.qalbum.ui.components.SegmentPosition
 import com.xjw.qalbum.ui.components.SegmentedCard
 import com.xjw.qalbum.ui.components.SelectAllButton
@@ -112,6 +113,7 @@ fun CleanupRecycleBinScreen(
     val sort by viewModel.sort.collectAsState()
     val columns by viewModel.columns.collectAsState()
     val directory by viewModel.directory.collectAsState()
+    val located by viewModel.locator.located.collectAsState()
     val fastScroll by viewModel.fastScroll.collectAsState()
     val deletedStats by viewModel.deletedStats.collectAsState()
     val originalStats by viewModel.originalStats.collectAsState()
@@ -141,7 +143,7 @@ fun CleanupRecycleBinScreen(
     LaunchedEffect(viewModel) { viewModel.compressedChanges.collect(::refreshPreview) }
 
     BackHandler(enabled = selecting) { clearSelection() }
-    ReturnToTop(gridState, key = "$content/${sort.name}/$reason")
+    ReturnToTop(gridState, key = "$content/${sort.name}/$reason", viewModel.locator::isActive)
 
     // 顶栏高度固定：进入多选时网格不移动，拖动连选的位置才对得上
     Scaffold(
@@ -192,6 +194,8 @@ fun CleanupRecycleBinScreen(
                 fastScroll = fastScroll,
                 tileModel = viewModel::tileModel,
                 contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 96.dp),
+                located = located,
+                onLocated = { preview = null },
                 leadingContent = {
                     item(key = "content", span = { GridItemSpan(maxLineSpan) }, contentType = "content") {
                         BinContentToggle(
@@ -231,6 +235,7 @@ fun CleanupRecycleBinScreen(
                 },
             )
 
+            ReturnToolbar(viewModel.locator, enabled = !selecting, modifier = Modifier.align(Alignment.BottomCenter))
             FloatingActionToolbar(visible = selecting, modifier = Modifier.align(Alignment.BottomCenter)) {
                 if (originals) {
                     ToolbarIconAction(Icons.Outlined.Restore, "还原原图", enabled = !busy, onClick = { confirm = BinConfirm.RESTORE_ORIGINALS })
@@ -364,6 +369,7 @@ fun CleanupRecycleBinScreen(
             onSave = null,
             variantsOf = viewModel::versionsOf,
             modelOf = viewModel::viewerModel,
+            onLocate = if (sort.byDate) null else viewModel.locator::locate,
             detailsHeader = if (originals) null else { shown -> (shown.tag as? TrashUnit)?.let { TrashDetails(it) } },
             // 操作的是整组，与正在显示哪个版本无关
             bottomBar = { page, _ ->

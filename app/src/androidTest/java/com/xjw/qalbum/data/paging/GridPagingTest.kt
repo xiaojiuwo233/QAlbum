@@ -6,6 +6,7 @@ import androidx.paging.PagingSource
 import androidx.paging.PagingSource.LoadParams
 import androidx.paging.PagingSource.LoadResult
 import androidx.paging.cachedIn
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteProgram
 import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,19 +26,24 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
 
-/** 网格的有序清单与分页：顺序、分组、翻页位置、快速跳转与刷新 */
+/** 网格的有序清单与分页：顺序、分组、翻页位置、快速跳转、定位与刷新 */
 @RunWith(AndroidJUnit4::class)
 class GridPagingTest {
     @get:Rule val database = TestDatabase()
@@ -65,6 +71,8 @@ class GridPagingTest {
         assertEquals(listOf(null, 0L, null), listOf(header - 1, header, header + 1).map(index::headerAt))
         assertEquals(listOf(90_000, 90_001, 90_001).map(index.ids::get), listOf(header - 1, header, header + 1).map(index::idAt))
         assertEquals(index.ids.last(), index.idAt(index.size - 1))
+        assertEquals(listOf(1, header - 1, header + 1, index.size - 1), listOf(0, 90_000, 90_001, 99_999).map { index.positionOf(index.ids[it]) })
+        assertEquals(-1, index.positionOf(-1L))
     }
 
     @Test
@@ -104,6 +112,56 @@ class GridPagingTest {
         grid.settle { size > 3_001 }
         assertEquals(2, queries.get())
         grid.close()
+    }
+
+    @Test
+    fun locatingLoadsTheNewListAtThePictureAndReturns() = runBlocking {
+        val newest = insert(3_000).reversed()
+        val sort = MutableStateFlow(SourceSort.SIZE_DESC)
+        val grid = IndexedGrid(db, RefreshGate())
+        val scope = CoroutineScope(Dispatchers.Main)
+        val pages = sort.flatMapLatest { grid.images(TimelineSql.index(it, stacked = true), it, "images") }.cachedIn(scope)
+        val shown = Presenter()
+        val watching = scope.launch { pages.collectLatest(shown::collectFrom) }
+        withTimeout(10_000) { while (shown.items().size != 3_001) delay(20) }
+        watching.cancel()
+
+        // 还按大小排列时不算
+        grid.locate(newest[2_000])
+        assertNull(grid.located.first())
+        sort.value = SourceSort.DATE_DESC
+        withContext(Dispatchers.Main) { withTimeout(10_000) { grid.awaitLocated(pages) } }
+        // 页面再打开时，不必等待就有这张图和它前后的图片
+        val reopened = Presenter()
+        val collecting = scope.launch { pages.collectLatest(reopened::collectFrom) }
+        withTimeout(10_000) { while (reopened.items().isEmpty()) delay(20) }
+        val located = grid.located.first()!!
+        assertEquals(2_001, located.position)
+        assertTrue(located.isIn(reopened.items()))
+        assertEquals(newest.subList(1_950, 2_051), reopened.items().subList(1_951, 2_052).map { (it as GalleryTimelineItem.Photo).image.id })
+        assertNull(reopened.items()[1])
+        located.finish()
+        assertNull(grid.located.first())
+        collecting.cancel()
+
+        // 返回原来的排序：那张已经删掉，停在它后面的一张
+        val bySize = newest.sortedByDescending { it }
+        assertTrue(grid.canReturn.first())
+        db.withTransaction { db.exec("UPDATE images SET status = 'quarantined' WHERE id = ${newest[2_000]}") }
+        assertEquals(SourceSort.SIZE_DESC, grid.goBack())
+        sort.value = SourceSort.SIZE_DESC
+        withContext(Dispatchers.Main) { withTimeout(10_000) { grid.awaitLocated(pages) } }
+        val back = grid.located.first()!!
+        assertEquals(bySize[2_001] to 2_001, back.id to back.position)
+        assertFalse(grid.canReturn.first())
+        back.finish()
+
+        // 定位后自己换了排序，就不再提示返回
+        grid.locate(newest[5])
+        assertTrue(grid.canReturn.first())
+        sort.value = SourceSort.SIZE_ASC
+        withTimeout(10_000) { grid.canReturn.first { !it } }
+        scope.cancel()
     }
 
     @Test
@@ -184,9 +242,7 @@ class GridPagingTest {
     private inner class Shown(gate: RefreshGate, sort: SourceSort = SourceSort.DATE_DESC, stacked: Boolean = true) {
         private val scope = CoroutineScope(Dispatchers.Main)
         private val grid = IndexedGrid(db, gate)
-        private val presenter = object : PagingDataPresenter<GalleryTimelineItem>() {
-            override suspend fun presentPagingDataEvent(event: PagingDataEvent<GalleryTimelineItem>) = Unit
-        }
+        private val presenter = Presenter()
 
         init {
             val query = TimelineSql.index(sort, stacked)
@@ -201,12 +257,17 @@ class GridPagingTest {
             scope.launch { pages.collectLatest(presenter::collectFrom) }
         }
 
-        suspend fun items(): List<GalleryTimelineItem?> = withContext(Dispatchers.Main) { presenter.snapshot() }
+        suspend fun items(): List<GalleryTimelineItem?> = presenter.items()
         suspend fun headers() = items().filterIsInstance<GalleryTimelineItem.Header>().map { it.label }
         fun preview(photo: GalleryTimelineItem.Photo) = grid.preview(photo)
         suspend fun jumpTo(index: Int) = withContext(Dispatchers.Main) { presenter[index] }
         suspend fun settle(done: List<GalleryTimelineItem?>.() -> Boolean) = withTimeout(10_000) { while (!items().done()) delay(20) }
         fun close() = scope.cancel()
+    }
+
+    private class Presenter : PagingDataPresenter<GalleryTimelineItem>() {
+        override suspend fun presentPagingDataEvent(event: PagingDataEvent<GalleryTimelineItem>) = Unit
+        suspend fun items(): List<GalleryTimelineItem?> = withContext(Dispatchers.Main) { snapshot() }
     }
 
     private suspend fun insert(count: Int): List<Long> {

@@ -69,11 +69,13 @@ import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
 import com.xjw.qalbum.ui.components.PhotoGrid
+import com.xjw.qalbum.ui.components.ReturnToTop
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.components.SegmentedGroup
 import com.xjw.qalbum.ui.components.ZoomableImage
 import com.xjw.qalbum.ui.detail.FollowIds
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.Located
 import com.xjw.qalbum.ui.theme.QAlbumTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -83,7 +85,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 界面行为：看图手势、换窗口时停在当前图、网格删图与刷新、捏合改列数、快速滚动条、转场与入场动画、进度对话框 */
+/** 界面行为：看图手势、换窗口时停在当前图、网格删图与刷新、按时间定位、捏合改列数、快速滚动条、转场与入场动画、进度对话框 */
 @RunWith(AndroidJUnit4::class)
 class UiTest {
     @get:Rule val rule = createComposeRule()
@@ -228,6 +230,59 @@ class UiTest {
         rule.runOnIdle { assertEquals(after.size, grid.layoutInfo.totalItemsCount) }
     }
 
+    private val header = listOf(GalleryTimelineItem.Header(1, "今天"))
+    private val bySize = PagingData.from(header + (0L until 400L).map(::photo))
+    private val byDate = PagingData.from(header + (399L downTo 0L).map(::photo))
+    private val pages = MutableStateFlow(bySize)
+    private val order = mutableStateOf("size")
+    private val loading = mutableStateOf(false)
+    private val located = mutableStateOf<Located?>(null)
+    private var arrived = 0
+
+    private fun showLocating() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            QAlbumTheme {
+                grid = rememberLazyGridState()
+                ReturnToTop(grid, order.value, locating = { located.value != null })
+                if (!loading.value) PhotoGrid(
+                    pages.collectAsLazyPagingItems(), columns = 4, selectedIds = emptySet(), onOpen = {}, onSelectedIdsChange = {}, gridState = grid,
+                    located = located.value, onLocated = { arrived++ }, modifier = Modifier.testTag("grid"),
+                )
+            }
+        }
+        rule.mainClock.advanceTimeBy(100)
+    }
+
+    private fun assertInTheMiddle(name: String) {
+        val screen = rule.onNodeWithTag("grid").getUnclippedBoundsInRoot()
+        val tile = rule.onNodeWithContentDescription(name).getUnclippedBoundsInRoot()
+        assertTrue("$tile $screen", tile.top > screen.height / 4 && tile.bottom < screen.height * 3 / 4)
+    }
+
+    /** 从按大小排列换成按时间排列：新的清单到了才滚动，图片在屏幕中间，换排序不回到顶部；几秒后结束 */
+    @Test
+    fun locatingShowsThePictureInTheNewOrder() {
+        showLocating()
+        located.value = Located(149, 251) { located.value = null }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(0 to 0, arrived to grid.firstVisibleItemIndex)
+
+        pages.value = byDate
+        rule.mainClock.advanceTimeBy(100)
+        order.value = "date"
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(1, arrived)
+        assertInTheMiddle("Cache_149")
+
+        rule.mainClock.advanceTimeBy(3_000)
+        assertEquals(null, located.value)
+        assertTrue(grid.firstVisibleItemIndex > 200)
+        order.value = "size"
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(1 to 0, arrived to grid.firstVisibleItemIndex)
+    }
+
     /** 刷新时新目录先到、图片还是旧的：排法不变，屏幕外不多建格子，否则会卡顿，还会去很远的地方加载 */
     @Test
     fun aRefreshInTheMiddleOnlyBuildsWhatIsOnScreen() {
@@ -258,6 +313,20 @@ class UiTest {
         val visible = grid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
         assertTrue("${visible.size}", visible.size > 10)
         assertTrue("多建了 ${built - visible.toSet()}", (built - visible.toSet()).size <= 8)
+    }
+
+    /** 没等准备好就返回：网格还在加载时已经换了排序，出现后仍停在那张图上 */
+    @Test
+    fun locatingWinsWhenTheGridAppearsLater() {
+        loading.value = true
+        showLocating()
+        order.value = "date"
+        rule.mainClock.advanceTimeBy(100)
+        located.value = Located(149, 251) { located.value = null }
+        pages.value = byDate
+        loading.value = false
+        rule.mainClock.advanceTimeBy(300)
+        assertInTheMiddle("Cache_149")
     }
 
     @Test

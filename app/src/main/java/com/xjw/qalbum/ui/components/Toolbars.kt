@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.SelectAll
@@ -36,11 +37,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.xjw.qalbum.ui.common.formatCountExact
+import com.xjw.qalbum.ui.gallery.GridLocator
 
 /** 平时与多选的顶栏之间淡入淡出 */
 @Composable
@@ -125,6 +129,16 @@ fun FloatingActionToolbar(
                 .padding(bottom = 16.dp),
             content = content,
         )
+    }
+}
+
+/** 按时间定位后显示，回到原来的排序与位置 */
+@Composable
+fun ReturnToolbar(locator: GridLocator, enabled: Boolean, modifier: Modifier = Modifier) {
+    val canReturn by locator.canReturn.collectAsState()
+    FloatingActionToolbar(visible = enabled && canReturn, modifier = modifier) {
+        ToolbarIconAction(Icons.Outlined.Close, "关闭", onClick = locator::stay)
+        ToolbarPrimaryAction(Icons.AutoMirrored.Outlined.Undo, "返回原排序", onClick = locator::goBack)
     }
 }
 

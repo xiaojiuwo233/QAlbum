@@ -44,6 +44,15 @@ class GridIndex(
         return ids[if (header >= 0) starts[header] else position + header + 1]
     }
 
+    /** 图片 [id] 在网格里的位置，不在时为 -1 */
+    fun positionOf(id: Long): Int {
+        val at = ids.indexOf(id)
+        if (at < 0) return -1
+        // 不是一组的第一张时返回 -(所在的分组) - 2
+        val group = starts.binarySearch(at).let { if (it >= 0) it else -it - 2 }
+        return at + group + 1
+    }
+
     /** 一个分组的全部 id，在清单里是连着的 */
     fun idsIn(group: Long): List<Long> {
         val at = groups.indexOf(group)
@@ -103,10 +112,11 @@ private fun readIndex(cursor: Cursor, groupOf: (Long) -> Pair<Long, TimelineSect
 
 private const val WINDOW_BYTES = 32L * 1024 * 1024
 
-/** 按 [GridIndex] 分页：第一次加载时取清单（[index]），之后按位置取每一页（[page]） */
+/** 按 [GridIndex] 分页：第一次加载时取清单（[index]），从 [start] 开始，之后按位置取每一页（[page]） */
 internal class GridPagingSource<T : Any>(
     private val index: suspend () -> GridIndex,
     private val page: suspend (index: GridIndex, positions: IntRange) -> List<T>,
+    private val start: (GridIndex) -> Int = { 0 },
 ) : PagingSource<Int, T>() {
     private var loaded: GridIndex? = null
 
@@ -119,7 +129,7 @@ internal class GridPagingSource<T : Any>(
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, T> {
         val index = loaded ?: index().also { loaded = it }
         val size = index.size
-        val key = params.key ?: 0
+        val key = params.key ?: start(index)
         val from: Int
         val until: Int
         if (params is LoadParams.Prepend) {

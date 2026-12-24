@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,7 +19,9 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -58,11 +61,12 @@ import com.xjw.qalbum.ui.components.SegmentedDefaults
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 
-/** 图片详情，各处共用；[header] 显示在最前面 */
+/** 图片详情，各处共用；[onLocate] 按时间定位，不需要时为 null；[header] 显示在最前面 */
 @Composable
 internal fun PhotoDetailsSheet(
     image: ImageEntity,
     onClose: () -> Unit,
+    onLocate: (() -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
 ) {
     val sources = koinInject<QqSourceDao>()
@@ -76,6 +80,8 @@ internal fun PhotoDetailsSheet(
     val recordFlow = remember(image.id, backups) { backups.observeByImageId(image.id) }
     val record by recordFlow.collectAsState(initial = null)
     val compression = koinInject<CompressionCoordinator>()
+    // 点了之后排序马上就换，收起途中按钮不先消失
+    val locatable = remember { onLocate != null }
     Surface(
         shape = MaterialTheme.shapes.extraLarge.copy(bottomStart = CornerSize(0.dp), bottomEnd = CornerSize(0.dp)),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -108,15 +114,25 @@ internal fun PhotoDetailsSheet(
                 verticalArrangement = Arrangement.spacedBy(SegmentedDefaults.Gap),
             ) {
                 item(key = "title") {
-                    Column(Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
-                        Text(formatTitleDate(image.mtime), style = MaterialTheme.typography.headlineSmallEmphasized)
-                        Text(
-                            if (demo) DemoNames.filename(image) else image.filename,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(Modifier.padding(start = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(formatTitleDate(image.mtime), style = MaterialTheme.typography.headlineSmallEmphasized)
+                            Text(
+                                if (demo) DemoNames.filename(image) else image.filename,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (locatable) {
+                            FilledTonalIconButton(
+                                onClick = { onLocate?.invoke() },
+                                shapes = IconButtonDefaults.shapes(),
+                                // 触摸范围比看到的大一圈，右边与下面的卡片对齐
+                                modifier = Modifier.offset(x = 4.dp),
+                            ) { Icon(Icons.Outlined.MyLocation, contentDescription = "按时间定位") }
+                        }
                     }
                 }
                 if (header != null) item(key = "header") { header() }

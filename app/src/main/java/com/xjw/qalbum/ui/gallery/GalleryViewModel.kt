@@ -94,8 +94,14 @@ class GalleryViewModel(
             .flatMapLatest { (sort, stacked) -> timelineGrid.images(TimelineSql.index(sort, stacked), sort, "images") }
             .cachedIn(viewModelScope)
 
+    // 看图时也跟着清单更新，返回后第一帧就对得上
     val timelineDirectory: StateFlow<ScrollDirectory?> = timelineGrid.directory
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val timelineLocator = GridLocator(timelineGrid, viewModelScope) { settings.setGallerySort(GallerySort.fromName(it.name)) }
+
+    /** 看图时用，加载好后返回 */
+    suspend fun locate(id: Long) = timelineLocator.locateIn(timeline, id)
 
     /** 合并显示时只取代表图 */
     suspend fun sectionIds(group: Long): List<Long> = timelineGrid.sectionIds(group)
@@ -119,7 +125,11 @@ class GalleryViewModel(
             .cachedIn(viewModelScope)
 
     val archiveDirectory: StateFlow<ScrollDirectory?> = archiveGrid.directory
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val archiveLocator = GridLocator(archiveGrid, viewModelScope, settings::setArchiveSort)
+
+    suspend fun locateArchived(id: Long) = archiveLocator.locateIn(archiveTimeline, id)
 
     suspend fun archiveSectionIds(group: Long): List<Long> = archiveGrid.sectionIds(group)
 

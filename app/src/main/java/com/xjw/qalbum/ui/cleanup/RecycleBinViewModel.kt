@@ -29,6 +29,7 @@ import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
+import com.xjw.qalbum.ui.gallery.GridLocator
 import com.xjw.qalbum.ui.gallery.IndexedGrid
 import com.xjw.qalbum.ui.imageloading.FileAccessPath
 import com.xjw.qalbum.ui.imageloading.ImageEntityModel
@@ -159,6 +160,8 @@ class RecycleBinViewModel(
 
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val locator = GridLocator(grid, viewModelScope, settings::setRecycleBinSort)
 
     suspend fun sectionIds(group: Long): List<Long> = grid.sectionIds(group)
 

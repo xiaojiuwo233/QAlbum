@@ -41,6 +41,7 @@ import com.xjw.qalbum.ui.imageloading.ImageEntityModel
  *
  * - [variantsOf] 给出同一张图的全部版本；[bottomBar] 收到这一页的图与正在显示的版本；
  * - [modelOf] 给出每张图读取的文件，[detailsHeader] 显示在详情最前面；
+ * - [onLocate] 把网格换成按时间排列并定位到这一页的图，本来就按时间排列时为 null；
  * - [onShare]、[onSave] 为 null 时不显示对应按钮。
  */
 @Composable
@@ -54,6 +55,7 @@ internal fun FullScreenImagePager(
     variantsOf: (suspend (Photo) -> List<Photo>)? = null,
     modelOf: (Photo) -> Any = { ImageEntityModel(it.image) },
     detailsHeader: (@Composable (Photo) -> Unit)? = null,
+    onLocate: ((Long) -> Unit)? = null,
     bottomBar: @Composable (page: ImageEntity, shown: ImageEntity) -> Unit,
 ) {
     if (snapshot.ids.isEmpty()) {
@@ -160,9 +162,11 @@ internal fun FullScreenImagePager(
                 PhotoDetailsSheet(
                     image = current,
                     onClose = { viewer.detailsVisible = false },
+                    onLocate = onLocate?.let { locate -> { viewer.locate(); locate(photo.image.id) } },
                     header = detailsHeader?.let { content -> { content(shown) } },
                 )
             }
+            LocatingIndicator(viewer)
 
             if (showSaveSheet && onSave != null) {
                 SaveToAlbumSheet(

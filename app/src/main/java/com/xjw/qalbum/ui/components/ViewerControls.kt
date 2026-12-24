@@ -1,12 +1,16 @@
 package com.xjw.qalbum.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -73,6 +78,10 @@ internal class ViewerState {
     var zoomReset by mutableIntStateOf(0)
         private set
 
+    /** 正在按时间定位，准备好后关闭 */
+    var locating by mutableStateOf(false)
+        private set
+
     private var dragging by mutableStateOf(false)
     private var dragged by mutableFloatStateOf(0f)
     private val springBack = Animatable(0f)
@@ -93,6 +102,13 @@ internal class ViewerState {
     fun showDetails() {
         chromeVisible = true
         detailsVisible = true
+    }
+
+    /** 开始定位，详情与其他浮层一起收起 */
+    fun locate() {
+        locating = true
+        chromeVisible = false
+        detailsVisible = false
     }
 
     /** 返回键先收起详情、复位缩放 */
@@ -214,6 +230,14 @@ internal fun ViewerTopBar(
 internal fun ViewerIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
         Icon(icon, contentDescription = label, tint = Color.White)
+    }
+}
+
+/** 图片很多时定位要等一会儿，过后才显示 */
+@Composable
+internal fun BoxScope.LocatingIndicator(viewer: ViewerState) {
+    AnimatedVisibility(viewer.locating, Modifier.align(Alignment.Center), enter = fadeIn(tween(delayMillis = 400))) {
+        ContainedLoadingIndicator(containerColor = ViewerChromeColor, indicatorColor = Color.White)
     }
 }
 

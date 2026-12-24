@@ -29,6 +29,7 @@ import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
+import com.xjw.qalbum.ui.gallery.GridLocator
 import com.xjw.qalbum.ui.gallery.IndexedGrid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -194,6 +195,8 @@ class QqSourceBrowseViewModel(
 
     val directory: StateFlow<ScrollDirectory?> = grid.directory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val locator = GridLocator(grid, viewModelScope, settings::setQqSourceSort)
 
     // ---- 偏好 ----
 

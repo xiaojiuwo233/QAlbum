@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -61,6 +62,7 @@ import com.xjw.qalbum.ui.anim.sharedImage
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.sourceLabel
 import com.xjw.qalbum.ui.components.DeleteImagesDialog
+import com.xjw.qalbum.ui.components.LocatingIndicator
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.ui.components.PreviewAction
 import com.xjw.qalbum.ui.components.SaveToAlbumSheet
@@ -76,6 +78,7 @@ import com.xjw.qalbum.ui.imageloading.ImageEntityModel
 import com.xjw.qalbum.ui.imageloading.TileImageKeys
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -83,6 +86,8 @@ fun ImageDetailScreen(
     imageId: Long,
     onBack: () -> Unit,
     archiveOnly: Boolean = false,
+    /** 把下面的网格换成按时间排列并定位到这张图，加载好后返回；本来就按时间排列时为 null */
+    locate: (suspend (Long) -> Unit)? = null,
     sharedScope: SharedTransitionScope? = null,
     animatedScope: AnimatedVisibilityScope? = null,
     /** 看图转场进行中 */
@@ -94,6 +99,7 @@ fun ImageDetailScreen(
     val state by viewModel.state.collectAsState()
     val toast by viewModel.toast.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showSaveSheet by remember { mutableStateOf(false) }
     val exportSubdirs by viewModel.exportSubdirs.collectAsState()
 
@@ -136,6 +142,8 @@ fun ImageDetailScreen(
                 },
                 onMoveToTrash = { options -> viewModel.moveCurrentToTrash(options, onExhausted = onBack) },
                 onDeletePermanently = { options -> viewModel.deleteCurrentPermanently(options, onExhausted = onBack) },
+                // 准备好再返回，图片直接飞到新的位置
+                onLocate = locate?.let { prepare -> { id -> scope.launch { prepare(id); onBack() } } },
                 archiveOnly = archiveOnly,
                 sharedScope = sharedScope,
                 animatedScope = animatedScope,
@@ -173,6 +181,7 @@ private fun ImmersivePhotoViewer(
     onOpenExternal: () -> Unit,
     onMoveToTrash: (PictureDeleteOptions) -> Unit,
     onDeletePermanently: (PictureDeleteOptions) -> Unit,
+    onLocate: ((Long) -> Unit)?,
     /** 从归档页打开，归档的图也可删除 */
     archiveOnly: Boolean = false,
     sharedScope: SharedTransitionScope? = null,
@@ -291,8 +300,10 @@ private fun ImmersivePhotoViewer(
             PhotoDetailsSheet(
                 image = state.current,
                 onClose = { viewer.detailsVisible = false },
+                onLocate = onLocate?.let { locate -> { viewer.locate(); locate(state.pageId) } },
             )
         }
+        LocatingIndicator(viewer)
 
         if (confirmDelete) {
             DeleteImagesDialog(
@@ -369,6 +380,8 @@ private fun FullscreenPhoto(
             imageModifier = Modifier.sharedImage("image-$id", if (shared) sharedScope else null, animatedScope),
             // 网格里的小图先顶上
             placeholderKey = TileImageKeys[id],
+            // 按时间定位后，格子也先用这张大图
+            onLoaded = { TileImageKeys.put(id, it) },
             settled = settled,
             leaving = leaving,
             modifier = Modifier.fillMaxSize(),
