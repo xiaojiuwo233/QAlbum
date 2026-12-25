@@ -2,6 +2,7 @@ package com.xjw.qalbum.qq
 
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import com.google.protobuf.InvalidProtocolBufferException
+import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import net.zetetic.database.sqlcipher.SQLiteDatabase
@@ -25,11 +26,11 @@ internal data class QqMessageReadStats(
 
 /** 分批读取消息表的副本，始终按行号顺序。遇到坏页时从索引取行号绕过去，之后再回到按表读取 */
 internal class QqMessageReader(private val database: SQLiteDatabase) {
-    /** [startAfter] 不为 null 时只读之后的新消息 */
+    /** 增量读取时，除了 [mark] 之后的行，还要补查行号较小的新消息 */
     suspend fun forEachBatch(
         table: String,
         columns: Set<String>,
-        startAfter: Long? = null,
+        mark: QqReadMarkEntity? = null,
         consume: suspend (List<QqMessageRecord>, QqMessageReadStats) -> Unit,
     ): QqMessageReadStats {
         require(table in setOf("group_msg_table", "c2c_msg_table"))
@@ -41,20 +42,24 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
         val content = "CAST([40800] AS BLOB)"
         val candidates = "(instr($content, X'D0FC1502') > 0 OR instr($content, X'D0FC1510') > 0 OR " +
             "instr($content, X'D0FC150A') > 0 OR ($forwardCandidate AND $cache IS NOT NULL))"
-        var after: Long? = startAfter
         var stats = QqMessageReadStats()
 
-        suspend fun readRows(ids: List<Long>): Batch {
+        suspend fun readRows(ids: List<Long>, sparse: Boolean): Batch {
             currentCoroutineContext().ensureActive()
             return try {
-                // 不用索引，避免索引损坏影响本来可读的记录。按范围读取；只剩一条时用等号，不碰后面的坏页
-                val range = if (ids.size == 1) "rowid = ?" else "rowid BETWEEN ? AND ?"
+                // 按时间补查的行号不连续，不能把首尾之间的旧消息一起读进来
+                val range = when {
+                    ids.size == 1 -> "rowid = ?"
+                    sparse -> "rowid IN (${ids.joinToString(",") { "?" }})"
+                    else -> "rowid BETWEEN ? AND ?"
+                }
+                val args = if (sparse || ids.size == 1) ids else listOf(ids.first(), ids.last())
                 val sql = "SELECT $select, CASE WHEN length([40800]) <= ${QqPictureCodec.MAX_MESSAGE_BYTES} THEN [40800] ELSE NULL END, " +
                     "CASE WHEN $forwardCandidate AND length($cache) <= $INLINE_CACHE_BYTES THEN $cache ELSE NULL END, length($cache), length([40800]), rowid " +
                     "FROM $table NOT INDEXED WHERE $range AND $candidates ORDER BY rowid"
                 val rows = mutableListOf<QqMessageRecord>()
                 var skipped = 0
-                database.rawQuery(sql, setOf(ids.first(), ids.last()).map { it.toString() }.toTypedArray()).use { cursor ->
+                database.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { cursor ->
                     while (cursor.moveToNext()) {
                         currentCoroutineContext().ensureActive()
                         val decoded = if (cursor.isNull(10)) {
@@ -88,16 +93,16 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
                 if (ids.size == 1) Batch(unreadable = 1)
                 else {
                     val middle = ids.size / 2
-                    val left = readRows(ids.subList(0, middle))
-                    val right = readRows(ids.subList(middle, ids.size))
+                    val left = readRows(ids.subList(0, middle), sparse)
+                    val right = readRows(ids.subList(middle, ids.size), sparse)
                     Batch(left.rows + right.rows, left.skipped + right.skipped, left.unreadable + right.unreadable)
                 }
             }
         }
 
         // [ids] 从小到大
-        suspend fun consumeIds(ids: List<Long>) {
-            val batch = readRows(ids)
+        suspend fun consumeIds(ids: List<Long>, sparse: Boolean = false) {
+            val batch = readRows(ids, sparse)
             stats = QqMessageReadStats(stats.inspected + ids.size, stats.skipped + batch.skipped,
                 stats.unreadable + batch.unreadable, stats.incompleteTable, maxOf(stats.maxRowid, ids.last()))
             consume(batch.rows, stats)
@@ -145,6 +150,33 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
                 if (ids.isEmpty()) return stats.copy(incompleteTable = true)
                 consumeIds(ids.asReversed())
                 before = ids.last()
+            }
+        }
+
+        // QQ 群聊里自己发的消息行号可能比后来收到的消息大。先从上次完整读取开始按发送时间补查，
+        // 包含同一秒；上限是旧行号，之后的仍按行号读，以免漏掉时间较早的同步消息。
+        var after: Long? = null
+        if (mark != null) {
+            // +rowid 让 SQLite 优先用含发送时间的覆盖索引，而不是按主键遍历整个消息表。
+            val sql = "SELECT rowid FROM $table WHERE [40050] >= ? AND +rowid <= CAST(? AS INTEGER) ORDER BY +rowid"
+            val args = arrayOf((mark.fullReadAt / 1000).toString(), mark.maxRowid.toString())
+            database.rawQuery(sql, args).use { cursor ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val ids = try {
+                        buildList<Long> { while (size < BATCH_SIZE && cursor.moveToNext()) add(cursor.getLong(0)) }
+                    } catch (_: SQLiteDatabaseCorruptException) {
+                        // 时间索引或表有坏页，改从已交付的位置顺序读，沿用下面的坏页恢复
+                        Timber.w("QQ copied messages unreadable: table=%s operation=recent_rowids", table)
+                        break
+                    }
+                    if (ids.isEmpty()) {
+                        after = mark.maxRowid
+                        break
+                    }
+                    consumeIds(ids, sparse = true)
+                    after = ids.last()
+                }
             }
         }
 

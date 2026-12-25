@@ -2,6 +2,7 @@ package com.xjw.qalbum.qq
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.appContext
+import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import com.xjw.qalbum.protobuf
 import kotlinx.coroutines.runBlocking
 import net.zetetic.database.DatabaseErrorHandler
@@ -54,11 +55,34 @@ class QqMessageReaderTest {
             // 只读之后的新消息
             db.execSQL(INSERT, arrayOf(601L, content(601), ByteArray(0)))
             val next = mutableListOf<Long>()
-            val more = QqMessageReader(db).forEachBatch("group_msg_table", db.columns("group_msg_table"), startAfter = stats.maxRowid) { records, _ ->
+            val mark = QqReadMarkEntity("account", "group_msg_table", stats.maxRowid, 1_700_000_001_000)
+            val more = QqMessageReader(db).forEachBatch("group_msg_table", db.columns("group_msg_table"), mark) { records, _ ->
                 records.forEach { next += it.values[0].toLong() }
             }
             assertEquals(listOf(601L), next)
             assertEquals(1, more.inspected)
+        }
+    }
+
+    @Test
+    fun timeLookupReadsOnlyMatchingRowsAcrossBatchesAndSurvivesADamagedPage() = runBlocking {
+        create(rows = 1200, indexed = true)
+        open { db ->
+            db.execSQL("UPDATE group_msg_table SET [40050] = 1700000001 WHERE rowid % 2 = 0")
+        }
+        damageMiddleTableLeaf()
+        open { db ->
+            val read = mutableListOf<Long>()
+            val mark = QqReadMarkEntity("account", "group_msg_table", 1200, 1_700_000_001_999)
+            val stats = QqMessageReader(db).forEachBatch("group_msg_table", db.columns("group_msg_table"), mark) { records, _ ->
+                records.forEach { read += it.values[0].toLong() }
+            }
+            assertFalse(stats.incompleteTable)
+            assertEquals(600, stats.inspected)
+            assertEquals(600 - stats.unreadable, read.size)
+            assertTrue(read.all { it % 2 == 0L })
+            assertEquals(read.distinct().sorted(), read)
+            assertEquals(1200L, read.last())
         }
     }
 

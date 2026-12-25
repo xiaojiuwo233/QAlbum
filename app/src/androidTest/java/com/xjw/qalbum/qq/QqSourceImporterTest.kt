@@ -101,7 +101,7 @@ class QqSourceImporterTest {
         val first = now - 2 * day
         val result = import(first)
         assertEquals(4, result.pictures)
-        assertEquals(mapOf("group_msg_table" to 4L, "c2c_msg_table" to 1L), result.marks)
+        assertEquals(mapOf("group_msg_table" to 4L, "c2c_msg_table" to 1L), result.marks.mapValues { it.value.maxRowid })
         assertEquals(4, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $first"))
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE pic_type = 1000 AND sent_original = 1"))
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE pic_type = 2000"))
@@ -121,7 +121,8 @@ class QqSourceImporterTest {
         // 没有图片属性的旧来源，解析规则更新后从头读时补上
         db.exec("UPDATE qq_origins SET pic_type = 0, pic_sub_type = 7, sent_original = 0")
         val second = now - day
-        assertEquals(3, import(second, reparse = true).pictures)
+        val reread = import(second, reparse = true)
+        assertEquals(3, reread.pictures)
         db.qqSourceDao().setCompleteReadAt(second)
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at < $second"))
         assertEquals(2, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $second AND pic_type = 1000 AND pic_sub_type = -1"))
@@ -134,12 +135,45 @@ class QqSourceImporterTest {
         images(fresh, now)
         message("group_msg_table", 5, "u_bob", 1001, now, element(fresh, picType = 1001))
         val third = now
-        val incremental = import(third, startAfter = mapOf("group_msg_table" to 4L, "c2c_msg_table" to 1L))
+        val incremental = import(third, readMarks = reread.marks)
         assertEquals(1, incremental.pictures)
-        assertEquals(mapOf("group_msg_table" to 5L, "c2c_msg_table" to 1L), incremental.marks)
+        assertEquals(mapOf("group_msg_table" to 5L, "c2c_msg_table" to 1L), incremental.marks.mapValues { it.value.maxRowid })
         assertEquals(1, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $third"))
         assertEquals(3, db.int("SELECT COUNT(*) FROM qq_origins WHERE seen_at = $second"))
         assertTrue(sharedRaw !in ids(CleanupRule.DeletedChats, 0))
+    }
+
+    @Test
+    fun receivedOriginalsBelowTheSendersHighRowidAreLinkedOnceOnRefresh() = runBlocking {
+        val table = "group_msg_table"
+        val high = 7_800_000_000_000_000_000L
+        val full = now + 567
+        message(table, 1, account.uid, 1001, now - day, element(picture(1), picType = 1000))
+        messages { it.execSQL("UPDATE $table SET rowid = $high") }
+        val first = import(full)
+        val photo = picture(2)
+        val raw = images(photo, now)
+        // 这张图和完整读取在同一秒，但后来才入库，行号还比自己的旧消息小
+        message(table, 2, "u_alice", 1001, now, element(photo, picType = 1000, original = true))
+        messages { it.execSQL("UPDATE $table SET rowid = 200 WHERE [40001] = 2") }
+        val baseline = db.qqSourceDao().readBaseline()
+        val refresh = importWith(full + 1000, readMarks = first.marks)
+        QqSourceStatsBuilder(db).update(baseline)
+        assertEquals(1, refresh.pictures)
+        assertEquals(first.marks, refresh.marks)
+        val origin = db.qqSourceDao().observeImageOrigins(raw).first().single()
+        assertTrue(origin.sentOriginal)
+        assertEquals("alice", origin.senderName)
+        assertEquals(1, db.int("SELECT COUNT(*) FROM qq_image_contexts WHERE image_id = $raw"))
+
+        // 时间窗口会重叠；同时补进一条时间较早但行号更大的消息，不能漏也不能把原图算两次
+        message(table, 3, "u_bob", 1001, now - day, element(picture(3), picType = 1000))
+        val next = import(full + 2000, readMarks = refresh.marks)
+        assertEquals(1, next.pictures)
+        assertEquals(QqReadMarkEntity(account.key, table, high + 1, full), next.marks[table])
+        assertEquals(0, import(full + 3000, readMarks = next.marks).pictures)
+        assertEquals(3, db.int("SELECT COUNT(*) FROM qq_origins"))
+        assertEquals(1, db.qqSourceDao().observeImageOrigins(raw).first().single().messageCount)
     }
 
     @Test
@@ -192,7 +226,7 @@ class QqSourceImporterTest {
         message("group_msg_table", 5, "u_dave", 1002, now, element(fresh, picType = 1001))
         message("group_msg_table", 6, "u_bob", 1002, now, element(scanned, picType = 1000))
         val baseline = dao.readBaseline()
-        importWith(now, startAfter = first.marks)
+        importWith(now, readMarks = first.marks)
         images(scanned, now)
         QqSourceStatsBuilder(db).update(baseline)
         assertFalse(dao.cacheDirty())
@@ -260,7 +294,7 @@ class QqSourceImporterTest {
         val first = picture(1)
         images(first, now - 30 * day)
         message("group_msg_table", 1, "u_alice", 1001, now - 30 * day, element(first, picType = 1000))
-        import(now - day)
+        val initial = import(now - day)
         val sources = db.qqSourceDao()
         sources.addAutoArchive(QqAutoArchiveEntity(conversationKey(), "", "群", now))
         val archive = ArchiveManager(db, testSettings.repository, testSettings.scope)
@@ -271,7 +305,7 @@ class QqSourceImporterTest {
         val second = picture(2)
         images(second, now)
         message("group_msg_table", 2, "u_bob", 1001, now, element(second, picType = 1000))
-        import(now, startAfter = mapOf("group_msg_table" to 1L))
+        import(now, readMarks = initial.marks)
         assertEquals(2, archive.applyAutoArchive())
         assertEquals(0, db.int("SELECT COUNT(*) FROM images WHERE is_protected = 0"))
     }
@@ -383,12 +417,12 @@ class QqSourceImporterTest {
     }
 
     /** 读取后给已入库的图片补上来源 */
-    private suspend fun import(readStart: Long, startAfter: Map<String, Long> = emptyMap(), reparse: Boolean = false): QqImportResult =
-        importWith(readStart, startAfter, reparse).also { db.linkSources() }
+    private suspend fun import(readStart: Long, readMarks: Map<String, QqReadMarkEntity> = emptyMap(), reparse: Boolean = false): QqImportResult =
+        importWith(readStart, readMarks, reparse).also { db.linkSources() }
 
-    private suspend fun importWith(readStart: Long, startAfter: Map<String, Long> = emptyMap(), reparse: Boolean = false): QqImportResult {
+    private suspend fun importWith(readStart: Long, readMarks: Map<String, QqReadMarkEntity> = emptyMap(), reparse: Boolean = false): QqImportResult {
         val snapshot = QqDatabaseSnapshot(directory, mapOf("nt_msg.db" to QqCopiedDatabase(File(directory, "nt_msg.db"), header)))
-        return QqSourceImporter(db).import(snapshot, account, 1, root, readStart, startAfter, reparse) { _, _ -> }
+        return QqSourceImporter(db).import(snapshot, account, 1, root, readStart, readMarks, reparse) { _, _ -> }
     }
 
     private fun message(

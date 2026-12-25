@@ -14,7 +14,6 @@ import com.xjw.qalbum.data.db.dao.QqContent
 import com.xjw.qalbum.data.db.dao.QqReadBaseline
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
-import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
 import com.xjw.qalbum.fileops.BoundFileOps
@@ -222,19 +221,15 @@ class QqSourceRepository(
                             val importStarted = System.currentTimeMillis()
                             copyMs += importStarted - copyStarted
                             val existing = dao.readMarks(account.key).associateBy { it.tableName }
-                            val startAfter = if (fromStart) emptyMap() else existing.values
-                                .filter { readStart - it.fullReadAt < FULL_READ_INTERVAL_MS }
-                                .associate { it.tableName to it.maxRowid }
-                            if (startAfter.isNotEmpty()) fullPass = false
-                            val result = QqSourceImporter(db).import(snapshot, account, index + 1, root, readStart, startAfter, reparse) { done, total ->
+                            val readMarks = if (fromStart) emptyMap() else existing.filterValues {
+                                readStart - it.fullReadAt in 0 until FULL_READ_INTERVAL_MS
+                            }
+                            if (readMarks.isNotEmpty()) fullPass = false
+                            val result = QqSourceImporter(db).import(snapshot, account, index + 1, root, readStart, readMarks, reparse) { done, total ->
                                 _progress.value = QqSourceProgress("读取账号 ${index + 1}/${accounts.size} 的聊天记录 · 已检查 $done 条", done.toLong(), total.toLong())
                             }
                             importMs += System.currentTimeMillis() - importStarted
-                            // 从头读的表记下这次的时间，只读新消息的沿用上次的
-                            dao.putReadMarks(result.marks.map { (table, rowid) ->
-                                QqReadMarkEntity(account.key, table, rowid,
-                                    if (table in startAfter) existing.getValue(table).fullReadAt else readStart)
-                            })
+                            dao.putReadMarks(result.marks.values.toList())
                             (existing.keys - result.marks.keys).takeIf { it.isNotEmpty() }?.let { dao.deleteReadMarks(account.key, it) }
                             pictures += result.pictures
                             skipped += result.skipped

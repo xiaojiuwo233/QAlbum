@@ -5,6 +5,7 @@ import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.entity.QqOriginEntity
 import com.xjw.qalbum.data.db.entity.QqOriginFamilyEntity
 import com.xjw.qalbum.data.db.entity.QqOriginPathEntity
+import com.xjw.qalbum.data.db.entity.QqReadMarkEntity
 import com.xjw.qalbum.data.db.entity.QqSourceAccountEntity
 import com.xjw.qalbum.data.db.entity.QqSourceFacetEntity
 import com.xjw.qalbum.data.db.entity.QqSourceMemberEntity
@@ -16,13 +17,13 @@ import kotlinx.coroutines.flow.flowOn
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import timber.log.Timber
 
-/** 一个账号的读取结果。[marks] 是读完整的消息表与读到的最大行号，没读完整的下次从头读 */
+/** [pictures] 完整读取时是全部图片来源，增量读取时只计新增的。[marks] 不包含没读完的表，下次从头读 */
 internal data class QqImportResult(
     val pictures: Int,
     val skipped: Int,
     val unreadable: Int,
     val incompleteTables: Int,
-    val marks: Map<String, Long> = emptyMap(),
+    val marks: Map<String, QqReadMarkEntity> = emptyMap(),
 )
 internal data class QqPerson(val uid: String, val nickname: String, val remark: String, val card: String = "") {
     val displayName: String get() = when {
@@ -55,7 +56,7 @@ private class PictureSource(
 internal class QqSourceImporter(private val db: AppDatabase) {
     /**
      * 读取一个账号的聊天来源。读到的消息记下 [readStart]，完整读取后仍早于它的就是已在 QQ 里删除的。
-     * [startAfter] 是各表上次读到的行号，只读之后的新消息；[reparse] 时也更新以前读过的消息的图片属性。
+     * [readMarks] 里的表增量读取；[reparse] 时也更新以前读过的消息的图片属性。
      * 读消息、算来源、写库同时进行；关联与统计由调用方在读完后补上
      */
     suspend fun import(
@@ -64,7 +65,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
         accountNumber: Int,
         chatpicRoot: String,
         readStart: Long = System.currentTimeMillis(),
-        startAfter: Map<String, Long> = emptyMap(),
+        readMarks: Map<String, QqReadMarkEntity> = emptyMap(),
         reparse: Boolean = false,
         onProgress: (Int, Int) -> Unit,
     ): QqImportResult = QqCopiedDatabaseReader(snapshot, account).use { reader ->
@@ -83,7 +84,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
         var skipped = 0
         var unreadable = 0
         var incompleteTables = 0
-        val marks = mutableMapOf<String, Long>()
+        val marks = mutableMapOf<String, QqReadMarkEntity>()
         val displayName = names.person(account.uid, "").displayName.ifBlank { "QQ 账号 $accountNumber" }
         dao.addAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis()))
         val sources = QqSources(account, names, chatpicRoot)
@@ -91,8 +92,8 @@ internal class QqSourceImporter(private val db: AppDatabase) {
             for ((table, chatType) in tables) {
                 val started = System.currentTimeMillis()
                 val previousProcessed = processed
-                val after = startAfter[table]
-                val stats = QqMessageReader(messages).forEachBatch(table, messages.columns(table), after) { records, batchStats ->
+                val mark = readMarks[table]
+                val stats = QqMessageReader(messages).forEachBatch(table, messages.columns(table), mark) { records, batchStats ->
                     processed = previousProcessed + batchStats.inspected
                     onProgress(processed, 0)
                     emit(Triple(table, chatType, records))
@@ -101,12 +102,15 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                 unreadable += stats.unreadable
                 if (stats.incompleteTable) incompleteTables++
                 // 读不了的坏行每次都一样，不影响下次从这里继续
-                if (!stats.incompleteTable) marks[table] = maxOf(stats.maxRowid, after ?: 0)
+                if (!stats.incompleteTable) marks[table] = QqReadMarkEntity(
+                    account.key, table, maxOf(stats.maxRowid, mark?.maxRowid ?: 0), mark?.fullReadAt ?: readStart,
+                )
                 Timber.i("QQ copied message scan: table=%s from=%s inspected=%d skipped=%d unreadable=%d incomplete=%s ms=%d",
-                    table, if (after == null) "start" else "mark", stats.inspected, stats.skipped, stats.unreadable,
+                    table, if (mark == null) "start" else "mark", stats.inspected, stats.skipped, stats.unreadable,
                     stats.incompleteTable, System.currentTimeMillis() - started)
             }
         }
+        var pictures = 0
         flow {
             var batch = ArrayList<PictureSource>(WRITE_BATCH)
             records.buffer(RECORD_BATCHES_AHEAD).collect { (table, chatType, records) ->
@@ -117,14 +121,17 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                 }
             }
             emit(batch)
-        }.buffer(Channel.RENDEZVOUS).flowOn(Dispatchers.IO).collect { write(it, account.key, readStart, reparse) }
+        }.buffer(Channel.RENDEZVOUS).flowOn(Dispatchers.IO).collect { batch ->
+            val known = write(batch, account.key, readStart, reparse)
+            pictures += if (readMarks.isEmpty()) batch.size else batch.size - known
+        }
 
         db.withTransaction {
             sources.facets.forEach { saveNames(it) }
             dao.putAccount(QqSourceAccountEntity(account.key, displayName, System.currentTimeMillis()))
         }
         onProgress(processed, 0)
-        QqImportResult(sources.pictures, skipped + sources.skipped, unreadable, incompleteTables, marks)
+        QqImportResult(pictures, skipped + sources.skipped, unreadable, incompleteTables, marks)
     }
 
     private suspend fun write(batch: List<PictureSource>, accountKey: String, readStart: Long, reparse: Boolean) = db.withTransaction {
@@ -134,7 +141,8 @@ internal class QqSourceImporter(private val db: AppDatabase) {
                 ?: QqSourceFacetEntity(kind = facet.kind, key = facet.key, name = facet.name, accountKey = accountKey, chatType = facet.chatType)
                     .let { it.copy(id = dao.addFacet(it)) }
         }
-        batch.chunked(SQL_CHUNK).forEach { chunk ->
+        // 按时间补查会再次读到已登记的来源，用标记读取时间时得到的行数去重
+        batch.chunked(SQL_CHUNK).sumOf { chunk ->
             // 另记了家族或路径的，以前读过的不再登记
             val extra = chunk.filter { it.families.isNotEmpty() || it.paths.isNotEmpty() }
             val registered = if (reparse || extra.isEmpty()) emptySet() else dao.originIds(extra.map { it.key }).mapTo(HashSet()) { it.messageKey }
@@ -151,6 +159,7 @@ internal class QqSourceImporter(private val db: AppDatabase) {
             if (reparse && known > 0) chunk.groupBy { it.picture.run { Triple(picType, picSubType, original) } }.forEach { (info, group) ->
                 dao.updatePictureInfo(group.map { it.key }, info.first, info.second, info.third)
             }
+            known
         }
     }
 
@@ -189,8 +198,6 @@ internal class QqSourceImporter(private val db: AppDatabase) {
 
 /** 由消息记录算出图片来源。每个发送人与会话只算一次键 */
 private class QqSources(private val account: QqAccount, private val names: QqNames, private val chatpicRoot: String) {
-    var pictures = 0
-        private set
     var skipped = 0
         private set
     private val senders = HashMap<String, Facet>()
@@ -237,7 +244,6 @@ private class QqSources(private val account: QqAccount, private val names: QqNam
             val time = record.sentAt * 1000L
             out += PictureSource(key, to, sender, time, picture, families.firstOrNull(), families.drop(1),
                 QqCachePaths.extraPaths(chatpicRoot, picture, families))
-            pictures++
             to.latest = maxOf(to.latest, time)
             sender.latest = maxOf(sender.latest, time)
             val member = to.members.getOrPut(sender) { Member("", 0) }
