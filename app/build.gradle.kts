@@ -47,7 +47,7 @@ if (providers.gradleProperty("requireReleaseSigning").getOrElse("false").toBoole
 // ---- 版本号 ----
 // versionName = <baseVersionName>.<短哈希>，versionCode = HEAD 提交时间的分钟数。
 // 把 .git/HEAD 与 reflog 作为配置输入，提交后配置缓存才会失效并重新计算
-val baseVersionName = "1.0.2"
+val baseVersionName = "1.1.0"
 
 @Suppress("UNUSED_VARIABLE")
 val gitStateKey = listOf(".git/HEAD", ".git/logs/HEAD").joinToString("|") {
