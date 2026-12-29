@@ -1,9 +1,12 @@
 package com.xjw.qalbum.fileops
 
+import android.os.Binder
 import android.os.Build
+import android.os.Bundle
 import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.domain.model.FileInfo
@@ -12,18 +15,25 @@ import com.xjw.qalbum.service.indexer.transport.AidlScanTransport
 import com.xjw.qalbum.service.indexer.transport.DirectoryReadException
 import com.xjw.qalbum.solidJpeg
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import moe.shizuku.server.IShizukuService
+import moe.shizuku.server.IShizukuServiceConnection
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+import rikka.shizuku.Shizuku
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
-/** 特权进程的目录操作，在测试进程里执行 */
+/** 特权进程的连接与目录操作，在测试进程里执行 */
 @RunWith(AndroidJUnit4::class)
 class FileOpsTreeTest {
     private val root = File(appContext.filesDir, "fileops-tree-test")
@@ -43,6 +53,39 @@ class FileOpsTreeTest {
         File(root, relative).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes)) }
 
     private val transport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
+
+    /** 服务连上时，Shizuku 会通知登记过的所有连接，没连上的旧连接也在内 */
+    @Test
+    fun aFailedShizukuConnectionDoesNotCloseTheNextService() = runBlocking {
+        var starts = false
+        val closed = AtomicInteger()
+        val server = object : IShizukuService.Default() {
+            override fun addUserService(conn: IShizukuServiceConnection, args: Bundle): Int {
+                if (starts) conn.connected(InProcessFileOps())
+                return 0
+            }
+
+            override fun removeUserService(conn: IShizukuServiceConnection?, args: Bundle): Int = closed.incrementAndGet()
+        }
+        val client = FileOpsClient(appContext, GlobalContext.get().get())
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        try {
+            // 一次是 Shizuku 没启动，一次是服务没连上就取消了
+            Shizuku.onBinderReceived(null, null)
+            assertNull(client.bind(AccessMode.SHIZUKU))
+            Shizuku.onBinderReceived(Binder().apply { attachInterface(server, "moe.shizuku.server.IShizukuService") }, appContext.packageName)
+            assertNull(withTimeoutOrNull(200) { client.bind(AccessMode.SHIZUKU) })
+            instrumentation.waitForIdleSync()
+
+            starts = true
+            closed.set(0)
+            assertNotNull(client.bind(AccessMode.SHIZUKU))
+            instrumentation.waitForIdleSync()
+            assertEquals(0, closed.get())
+        } finally {
+            Shizuku.onBinderReceived(null, null)
+        }
+    }
 
     @Test
     fun missingAndEmptyScanDirectoriesAreEmptyNotUnreadable() = runBlocking {

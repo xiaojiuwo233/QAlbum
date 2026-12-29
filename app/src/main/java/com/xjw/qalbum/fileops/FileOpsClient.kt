@@ -195,12 +195,14 @@ class FileOpsClient(private val context: Context, private val direct: DirectFile
 
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                // Shizuku 会通知登记过的所有连接，没连上的旧连接也在内；这时解绑会关掉刚启动的新服务
+                if (!cont.isActive) return
                 val ops = binder
                     ?.takeIf { it.pingBinder() }
                     ?.let { IFileOps.Stub.asInterface(it) }
-                if (ops == null || !cont.isActive) {
+                if (ops == null) {
                     unbindShizukuSafely(args, this)
-                    if (cont.isActive) cont.resume(null)
+                    cont.resume(null)
                     return
                 }
                 val binding = SharedBinding(AccessMode.SHIZUKU, ops) { unbindShizukuSafely(args, this) }
