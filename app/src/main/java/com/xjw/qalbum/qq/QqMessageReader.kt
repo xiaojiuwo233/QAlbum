@@ -153,13 +153,13 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
             }
         }
 
-        // QQ 群聊里自己发的消息行号可能比后来收到的消息大。先从上次完整读取开始按发送时间补查，
-        // 包含同一秒；上限是旧行号，之后的仍按行号读，以免漏掉时间较早的同步消息。
+        // QQ 群聊里自己发的消息行号可能比后来收到的消息大，所以旧行号以内的按发送时间补查。
+        // 从上次完整读取的前一天开始，读取之前发出、之后才同步到手机的也能补上；旧行号之后的不论时间，仍按行号读。
         var after: Long? = null
         if (mark != null) {
             // +rowid 让 SQLite 优先用含发送时间的覆盖索引，而不是按主键遍历整个消息表。
             val sql = "SELECT rowid FROM $table WHERE [40050] >= ? AND +rowid <= CAST(? AS INTEGER) ORDER BY +rowid"
-            val args = arrayOf((mark.fullReadAt / 1000).toString(), mark.maxRowid.toString())
+            val args = arrayOf(((mark.fullReadAt - LATE_SYNC_MS) / 1000).toString(), mark.maxRowid.toString())
             database.rawQuery(sql, args).use { cursor ->
                 while (true) {
                     currentCoroutineContext().ensureActive()
@@ -249,6 +249,7 @@ internal class QqMessageReader(private val database: SQLiteDatabase) {
 
     private companion object {
         const val BATCH_SIZE = 512
+        const val LATE_SYNC_MS = 24L * 60 * 60 * 1000
 
         /** 坏页所在的一批读不到，所以每批小一些 */
         const val TAIL_BATCH = 128

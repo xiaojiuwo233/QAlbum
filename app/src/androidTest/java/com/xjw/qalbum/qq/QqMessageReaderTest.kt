@@ -55,7 +55,7 @@ class QqMessageReaderTest {
             // 只读之后的新消息
             db.execSQL(INSERT, arrayOf(601L, content(601), ByteArray(0)))
             val next = mutableListOf<Long>()
-            val mark = QqReadMarkEntity("account", "group_msg_table", stats.maxRowid, 1_700_000_001_000)
+            val mark = QqReadMarkEntity("account", "group_msg_table", stats.maxRowid, 1_700_000_001_000 + DAY_MS)
             val more = QqMessageReader(db).forEachBatch("group_msg_table", db.columns("group_msg_table"), mark) { records, _ ->
                 records.forEach { next += it.values[0].toLong() }
             }
@@ -73,7 +73,7 @@ class QqMessageReaderTest {
         damageMiddleTableLeaf()
         open { db ->
             val read = mutableListOf<Long>()
-            val mark = QqReadMarkEntity("account", "group_msg_table", 1200, 1_700_000_001_999)
+            val mark = QqReadMarkEntity("account", "group_msg_table", 1200, 1_700_000_001_999 + DAY_MS)
             val stats = QqMessageReader(db).forEachBatch("group_msg_table", db.columns("group_msg_table"), mark) { records, _ ->
                 records.forEach { read += it.values[0].toLong() }
             }
@@ -149,6 +149,7 @@ class QqMessageReaderTest {
     }
 
     private companion object {
+        const val DAY_MS = 24L * 60 * 60 * 1000
         const val INSERT = "INSERT INTO group_msg_table(\"40001\", \"40020\", \"40021\", \"40027\", \"40030\", \"40033\", \"40050\", " +
             "\"40090\", \"40093\", \"40011\", \"40800\", \"40999\") VALUES (?, 'u_alice', '', 0, 1001, 0, 1700000000, '', 'alice', 2, ?, ?)"
     }

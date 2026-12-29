@@ -124,7 +124,7 @@ data class QqAutoArchiveEntity(
 
 /**
  * 每个账号每张消息表的读取位置。新消息的行号不一定递增，增量读取时也补查 [maxRowid] 以内、
- * 从上次完整读取开始（[fullReadAt]，毫秒）发出的消息。超过一周从头读一次，发现 QQ 里删掉的消息
+ * 从上次完整读取（[fullReadAt]，毫秒）前一天开始发出的消息。超过一周从头读一次，发现 QQ 里删掉的消息
  */
 @Entity(
     tableName = "qq_read_marks",

@@ -156,10 +156,13 @@ class QqSourceImporterTest {
         // 这张图和完整读取在同一秒，但后来才入库，行号还比自己的旧消息小
         message(table, 2, "u_alice", 1001, now, element(photo, picType = 1000, original = true))
         messages { it.execSQL("UPDATE $table SET rowid = 200 WHERE [40001] = 2") }
+        // 这条在完整读取之前发出，之后才同步到手机
+        message(table, 4, "u_bob", 1001, now - day / 2, element(picture(4), picType = 1000))
+        messages { it.execSQL("UPDATE $table SET rowid = 100 WHERE [40001] = 4") }
         val baseline = db.qqSourceDao().readBaseline()
         val refresh = importWith(full + 1000, readMarks = first.marks)
         QqSourceStatsBuilder(db).update(baseline)
-        assertEquals(1, refresh.pictures)
+        assertEquals(2, refresh.pictures)
         assertEquals(first.marks, refresh.marks)
         val origin = db.qqSourceDao().observeImageOrigins(raw).first().single()
         assertTrue(origin.sentOriginal)
@@ -172,7 +175,7 @@ class QqSourceImporterTest {
         assertEquals(1, next.pictures)
         assertEquals(QqReadMarkEntity(account.key, table, high + 1, full), next.marks[table])
         assertEquals(0, import(full + 3000, readMarks = next.marks).pictures)
-        assertEquals(3, db.int("SELECT COUNT(*) FROM qq_origins"))
+        assertEquals(4, db.int("SELECT COUNT(*) FROM qq_origins"))
         assertEquals(1, db.qqSourceDao().observeImageOrigins(raw).first().single().messageCount)
     }
 
