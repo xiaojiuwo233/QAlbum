@@ -33,6 +33,9 @@ sealed class CleanupRule(val id: String) {
     /** 选中的图能不能直接压缩 */
     open val compressible: Boolean = false
 
+    /** 按聊天记录里的消息判断，来源过期时会选错 */
+    open val usesMessages: Boolean = false
+
     /** 确认框里说明会处理哪些文件 */
     open val trashNote: String
         get() = if (scope == RuleScope.PICTURE) "原图、预览图、缩略图一起移入回收站。" else "仅处理所选文件。"
@@ -156,6 +159,7 @@ sealed class CleanupRule(val id: String) {
         override val description = "仅在群聊中出现、且最近一次发送早于所选时间的图片，删除原图、预览图和缩略图。" +
             "不含私聊或转发中出现过的图片。"
         override val scope = RuleScope.PICTURE
+        override val usesMessages = true
         override val compressible = true
         override val options = listOf(1, 3, 6, 12).map { RuleOption(it, monthsLabel(it), monthsLabel(it)) }
         override val defaultOption = 3
@@ -179,6 +183,7 @@ sealed class CleanupRule(val id: String) {
         override val description = "聊天记录已删除、缓存仍在的图片，删除原图、预览图和缩略图。" +
             "以最近一次完整读取为准，频道等未读取的聊天图片也会列入。"
         override val scope = RuleScope.PICTURE
+        override val usesMessages = true
         override val options = listOf(
             RuleOption(0, "全部", "全部"),
             RuleOption(1, "读取后删除", "读取后删除"),

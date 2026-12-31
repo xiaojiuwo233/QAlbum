@@ -12,25 +12,34 @@ import kotlinx.coroutines.flow.first
 
 /**
  * 定时清理：把选中的规则命中的图依次移入回收站。没有文件访问时跳过；关了高级功能时不执行按聊天的规则。
- * [accessError] 是文件访问不可用的原因，[trash] 移入回收站
+ * [accessError] 是文件访问不可用的原因，[updateSources] 读取聊天里的新消息，[trash] 移入回收站
  */
 class ScheduledCleanup(
     private val settings: SettingsRepository,
     private val db: AppDatabase,
     private val accessError: suspend () -> String?,
+    private val updateSources: suspend () -> Boolean,
     private val trash: suspend (ids: List<Long>, title: String, linkedVersions: Boolean) -> PictureDeleteResult,
     private val analytics: Analytics? = null,
 ) {
-    /** [moved] 移入的张数，[parts] 各规则的结果，[result] 各规则合计，[skipped] 没有执行的原因 */
+    /** [parts] 各规则移入的张数，[result] 各规则合计，[skipped] 没有执行的原因，[outdated] 来源没能更新而没执行的规则 */
     data class Summary(
-        val moved: Int, val bytes: Long, val parts: List<String>, val skipped: String? = null, val result: PictureDeleteResult = PictureDeleteResult(),
+        val bytes: Long = 0, val parts: List<String> = emptyList(), val skipped: String? = null, val result: PictureDeleteResult = PictureDeleteResult(),
+        val outdated: List<CleanupRule> = emptyList(),
     ) {
+        /** 移入的张数 */
+        val moved: Int get() = result.selectedProcessed
+
         val text: String
-            get() = when {
-                skipped != null -> "未执行：$skipped"
-                result == PictureDeleteResult() -> "没有符合条件的图片"
-                moved == 0 -> result.message()
-                else -> "移入回收站 $moved 张，约 ${formatBytes(bytes)}：" + parts.joinToString("、") + result.leftover()
+            get() {
+                if (skipped != null) return "未执行：$skipped"
+                val done = when {
+                    moved > 0 -> "移入回收站 $moved 张，约 ${formatBytes(bytes)}：" + parts.joinToString("、") + result.leftover()
+                    result.skippedCount > 0 || result.partial > 0 -> result.message()
+                    else -> "没有符合条件的图片".takeIf { outdated.isEmpty() && !result.stopped }
+                }
+                val missed = outdated.takeIf { it.isNotEmpty() }?.joinToString("", postfix = "未执行：聊天来源未能更新") { "「${it.title}」" }
+                return listOfNotNull("已停止".takeIf { result.stopped }, done, missed).joinToString("；")
             }
     }
 
@@ -38,8 +47,8 @@ class ScheduledCleanup(
         val enabled = settings.scheduledCleanupRules.first()
         val chat = settings.advancedFeatures.first()
         val rules = eligible.filter { it.id in enabled && (chat || it !in CleanupRule.chat) }
-        if (rules.isEmpty()) return Summary(0, 0, emptyList())
-        val summary = accessError()?.let { Summary(0, 0, emptyList(), skipped = it) } ?: trashAll(rules, now)
+        if (rules.isEmpty()) return Summary()
+        val summary = accessError()?.let { Summary(skipped = it) } ?: trashAll(rules, now)
         settings.setScheduledCleanupLast("${formatDateTime(now)} · ${summary.text}")
         analytics?.scheduledCleanup(
             rules.size, summary.moved, summary.bytes,
@@ -65,18 +74,22 @@ class ScheduledCleanup(
         var result = PictureDeleteResult()
         var bytes = 0L
         val parts = ArrayList<String>()
-        for (rule in rules) {
+        // 上次读取之后又发过的图不能删，先读新消息
+        val outdated = rules.filter { it.usesMessages }.takeIf { it.isNotEmpty() && !updateSources() }.orEmpty()
+        for (rule in rules - outdated.toSet()) {
             val part = rule.where(optionOf(rule), now)
             val stats = dao.stats(RuleSql.stats(part, rule.scope))
             if (stats.count == 0) continue
             val trashed = trash(dao.ids(RuleSql.ids(part)), rule.title, rule.scope == RuleScope.PICTURE)
             result += trashed
             val done = trashed.selectedProcessed
-            if (done == 0) continue
-            bytes += stats.bytes * done / stats.count
-            parts += "${rule.title} $done 张"
+            if (done > 0) {
+                bytes += stats.bytes * done / stats.count
+                parts += "${rule.title} $done 张"
+            }
+            if (trashed.stopped) break
         }
-        return Summary(result.selectedProcessed, bytes, parts, result = result)
+        return Summary(bytes, parts, result = result, outdated = outdated)
     }
 
     companion object {

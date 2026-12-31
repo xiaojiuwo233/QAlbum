@@ -149,7 +149,8 @@ val appModule = module {
         val runner = get<CleanupRunner>()
         val quarantine = get<QuarantineManager>()
         ScheduledCleanup(
-            settings = get(), db = get(), accessError = quarantine::fileAccessError, trash = runner::trashNow, analytics = get(),
+            settings = get(), db = get(), accessError = quarantine::fileAccessError, updateSources = { get<QqSourceRepository>().refreshAndWait() },
+            trash = runner::trashNow, analytics = get(),
         )
     }
     single {

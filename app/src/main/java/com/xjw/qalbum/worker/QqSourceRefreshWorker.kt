@@ -8,7 +8,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.xjw.qalbum.data.preferences.SettingsRepository
-import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.qq.QqSourceRepository
 import kotlinx.coroutines.flow.first
 import org.koin.core.component.KoinComponent
@@ -26,10 +25,7 @@ class QqSourceRefreshWorker(
     private val sources: QqSourceRepository by inject()
 
     override suspend fun doWork(): Result {
-        if (settings.accessMode.first() != AccessMode.ROOT || !settings.advancedFeatures.first() || !settings.qqAutoRefresh.first()) {
-            return Result.success()
-        }
-        if (sources.dao.markedAccounts() == 0) return Result.success()
+        if (!settings.advancedFeatures.first() || !settings.qqAutoRefresh.first()) return Result.success()
         return try {
             sources.refreshAndWait()
             Timber.i("QqSourceRefreshWorker: %s", sources.report.value ?: "")

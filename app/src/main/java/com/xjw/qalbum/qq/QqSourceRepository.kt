@@ -16,6 +16,7 @@ import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.dao.QqScopeSql
 import com.xjw.qalbum.data.paging.ids
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsClient
 import com.xjw.qalbum.fileops.FileOpsImpl
@@ -144,10 +145,15 @@ class QqSourceRepository(
         refresh(full, forceStopQq = true)
     }
 
-    /** 读取并等待结束，后台定时读取用 */
-    suspend fun refreshAndWait() {
-        val read = refresh(automatic = true) ?: return
+    /** 以前读过的账号，最近一次读取都读到了 */
+    @Volatile private var upToDate = false
+
+    /** 后台读取并等待结束，返回库里的来源是不是最新的。要有 Root，并手动读取过一次 */
+    suspend fun refreshAndWait(): Boolean {
+        if (settings.accessMode.first() != AccessMode.ROOT || dao.markedAccounts() == 0) return false
+        val read = refresh(automatic = true) ?: return false
         try { read.join() } finally { read.cancel() }
+        return upToDate
     }
 
     /**
@@ -158,6 +164,7 @@ class QqSourceRepository(
         if (!_progress.compareAndSet(null, QqSourceProgress("获取 Root 权限"))) return null
         _forceStopOffer.value = null
         statsFailed = false
+        upToDate = false
         startFacetCache()
         val started = appScope.launch(Dispatchers.IO) { statsCache.holding { mirrored("读取聊天来源", cancellable = true) {
             var bound: BoundFileOps? = null
@@ -184,6 +191,8 @@ class QqSourceRepository(
             var failure: Exception? = null
             // 有账号因为 QQ 正在写数据库没读成
             var qqBusy = false
+            // 有以前读过的账号这次没读成
+            var outdated = false
             try {
                 // 解析规则更新后从头读，旧来源才能补上
                 val reparse = settings.qqParseVersion.first() < QqPictureCodec.PARSE_VERSION
@@ -241,6 +250,7 @@ class QqSourceRepository(
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         failed++
+                        if (dao.readMarks(account.key).isNotEmpty()) outdated = true
                         // 复制时 QQ 在运行，副本又读不了，多半是 QQ 正在写
                         if (e is QqDatabaseBusyException || qqRunning && (e is SQLiteException || e.message == QqCopiedDatabaseReader.DECRYPT_FAILED)) qqBusy = true
                         failures += (if (account.tail.isEmpty()) "账号 ${index + 1}" else "尾号 ${account.tail} 的账号") + "：${failureReason(e, stage)}"
@@ -288,6 +298,7 @@ class QqSourceRepository(
                     else -> "ok"
                 }
                 settings.setQqSourcesComplete(complete, failures.joinToString("；").ifEmpty { null })
+                upToDate = successful > 0 && !outdated && incompleteTables == 0
                 if (complete) {
                     // 各账号从头读的时间可能不同，以最早的为准。换了图片目录还没扫描时，库里是另一个 QQ 的图，不能用这次的
                     if (!db.dirSnapshotDao().anyOutside("$root/", "${root}0")) dao.setCompleteReadAt(dao.oldestFullRead(accounts.map { it.key }) ?: readStart)

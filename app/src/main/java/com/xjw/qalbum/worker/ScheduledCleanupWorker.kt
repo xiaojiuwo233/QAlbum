@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -16,6 +17,7 @@ import androidx.work.WorkerParameters
 import com.xjw.qalbum.MainActivity
 import com.xjw.qalbum.R
 import com.xjw.qalbum.service.cleanup.rules.ScheduledCleanup
+import kotlinx.coroutines.CancellationException
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import timber.log.Timber
@@ -33,7 +35,10 @@ class ScheduledCleanupWorker(
         val summary = cleanup.run()
         Timber.i("ScheduledCleanupWorker: %s", summary.text)
         if (summary.moved > 0) notify(applicationContext, summary.text)
-        Result.success()
+        // 多是重启后还没启动 Shizuku，过一会儿再试，不等到下一周
+        if (summary.skipped != null) Result.retry() else Result.success()
+    } catch (ce: CancellationException) {
+        throw ce
     } catch (t: Throwable) {
         Timber.e(t, "ScheduledCleanupWorker failed")
         Result.retry()
@@ -55,6 +60,7 @@ class ScheduledCleanupWorker(
             val request = PeriodicWorkRequestBuilder<ScheduledCleanupWorker>(INTERVAL_DAYS, TimeUnit.DAYS)
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
                 .setInitialDelay(1, TimeUnit.DAYS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.HOURS)
                 .build()
             val policy = if (restart) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.KEEP
             work.enqueueUniquePeriodicWork(NAME_UNIQUE, policy, request)

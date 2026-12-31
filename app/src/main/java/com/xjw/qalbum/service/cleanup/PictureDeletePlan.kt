@@ -72,17 +72,17 @@ internal data class PictureFileGroup(
     val key: String, val selectedIds: Set<Long>, val assets: List<PictureAsset>, val blocked: SkipReason? = null,
 )
 
-/** [selectedProcessed] 处理了的所选张数，[skipped] 没处理的所选张数，[partial] 只移走一部分文件的张数 */
+/** [selectedProcessed] 处理了的所选张数，[skipped] 没处理的所选张数，[partial] 只移走一部分文件的张数，[stopped] 中途停止 */
 data class PictureDeleteResult(
     val pictures: Int = 0, val files: Int = 0, val selectedProcessed: Int = 0,
-    val skipped: Map<SkipReason, Int> = emptyMap(), val partial: Int = 0, val bytes: Long = 0,
+    val skipped: Map<SkipReason, Int> = emptyMap(), val partial: Int = 0, val bytes: Long = 0, val stopped: Boolean = false,
 ) {
     val skippedCount: Int get() = skipped.values.sum()
 
     operator fun plus(other: PictureDeleteResult) = PictureDeleteResult(
         pictures + other.pictures, files + other.files, selectedProcessed + other.selectedProcessed,
         (skipped.keys + other.skipped.keys).associateWith { (skipped[it] ?: 0) + (other.skipped[it] ?: 0) },
-        partial + other.partial, bytes + other.bytes,
+        partial + other.partial, bytes + other.bytes, stopped || other.stopped,
     )
 
     /** 提示用的结果，如「已移入回收站 3 张；2 张未处理：已归档」。[withFiles] 时写明文件数 */

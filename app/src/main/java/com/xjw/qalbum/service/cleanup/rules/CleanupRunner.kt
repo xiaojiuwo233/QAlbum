@@ -10,12 +10,14 @@ import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.PictureDeleteResult
 import com.xjw.qalbum.service.cleanup.QuarantineManager
+import com.xjw.qalbum.service.cleanup.SkipReason
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.common.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -79,16 +81,20 @@ class CleanupRunner(
         return Step(done = result.selectedProcessed, skipped = result.skippedCount, failed = result.partial, trash = result)
     }
 
-    /** 定时清理用：排在前面的任务之后执行 */
+    /** 定时清理用：排在前面的任务之后执行，返回处理完的部分。另起一个协程，用户停止它时不会连定时任务一起取消 */
     suspend fun trashNow(ids: List<Long>, title: String, linkedVersions: Boolean): PictureDeleteResult {
         if (ids.isEmpty()) return PictureDeleteResult()
         val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
         return queue.withLock {
-            current = currentCoroutineContext()[Job]
-            try {
-                run(null, "定时清理：$title", RuleAction.TRASH, ids, announce = false) { page, _ -> trashStep(page, options, title) }.trash
-            } finally {
+            val totals = Totals()
+            coroutineScope {
+                val task = launch {
+                    current = currentCoroutineContext()[Job]
+                    run(null, "定时清理：$title", RuleAction.TRASH, ids, announce = false, totals = totals) { page, _ -> trashStep(page, options, title) }
+                }
+                task.join()
                 current = null
+                totals.trash.copy(stopped = task.isCancelled)
             }
         }
     }
@@ -144,19 +150,19 @@ class CleanupRunner(
         }
     }
 
-    /** 执行一个任务；[announce] 为假时不提示结果 */
+    /** 执行一个任务，结果累计到 [totals]；[announce] 为假时不提示结果，没轮到的记进结果 */
     private suspend fun run(
         ruleId: String?,
         title: String,
         action: RuleAction,
         ids: List<Long>,
         announce: Boolean = true,
+        totals: Totals = Totals(),
         finished: ((Totals, String, Long) -> Unit)? = null,
         process: suspend (page: List<Long>, progress: (Int) -> Unit) -> Step,
-    ): Totals = statsCache.holding { tasks.track(title) { handle ->
+    ) = statsCache.holding { tasks.track(title) { handle ->
         val total = ids.size
         var processed = 0
-        val totals = Totals()
         val started = System.nanoTime()
         var result = "ok"
         fun report(position: Int) {
@@ -170,8 +176,9 @@ class CleanupRunner(
                 // 没有文件访问就停下，不把整批记成「未处理」
                 quarantine.fileAccessError()?.let { error ->
                     if (announce) _results.tryEmit(if (processed == 0) error else resultText(action, totals, processed, stopped = true) + "；$error")
+                    else totals.trash += PictureDeleteResult.skipped(SkipReason.DISCONNECTED, total - processed)
                     result = "no_access"
-                    return@track totals
+                    return@track
                 }
                 val base = processed
                 // 停止时先做完手上这批，已处理的都算进结果
@@ -189,11 +196,11 @@ class CleanupRunner(
             result = "failed"
             Timber.e(e, "CleanupRunner: $title failed")
             if (announce) _results.tryEmit("${title}未完成：${e.message ?: e.javaClass.simpleName}")
+            else totals.trash += PictureDeleteResult.skipped(SkipReason.FAILED, total - processed)
         } finally {
             _running.value = null
             finished?.invoke(totals, result, elapsedMs(started))
         }
-        totals
     } }
 
     private fun progressText(action: RuleAction, done: Int, total: Int): String {
