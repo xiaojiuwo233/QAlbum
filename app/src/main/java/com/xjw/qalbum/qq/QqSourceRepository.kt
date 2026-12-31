@@ -56,6 +56,7 @@ class QqSourceRepository(
 ) {
     val dao = db.qqSourceDao()
     val sourcesComplete = settings.qqSourcesComplete
+    val sourcesProblem = settings.qqSourcesProblem
     private val reader by lazy { QqSnapshotReader(context, client) }
     private val _progress = MutableStateFlow<QqSourceProgress?>(null)
     val progress = _progress.asStateFlow()
@@ -241,8 +242,8 @@ class QqSourceRepository(
                     catch (e: Exception) {
                         failed++
                         // 复制时 QQ 在运行，副本又读不了，多半是 QQ 正在写
-                        if (e is QqDatabaseBusyException || qqRunning && (e is SQLiteException || e.message == DECRYPT_FAILED)) qqBusy = true
-                        failures += "账号 ${index + 1}：${failureReason(e, stage)}"
+                        if (e is QqDatabaseBusyException || qqRunning && (e is SQLiteException || e.message == QqCopiedDatabaseReader.DECRYPT_FAILED)) qqBusy = true
+                        failures += (if (account.tail.isEmpty()) "账号 ${index + 1}" else "尾号 ${account.tail} 的账号") + "：${failureReason(e, stage)}"
                         logFailure(e, stage)
                         failedStage = stage
                         failure = e
@@ -286,7 +287,7 @@ class QqSourceRepository(
                     !complete -> "partial"
                     else -> "ok"
                 }
-                settings.setQqSourcesComplete(complete)
+                settings.setQqSourcesComplete(complete, failures.joinToString("；").ifEmpty { null })
                 if (complete) {
                     // 各账号从头读的时间可能不同，以最早的为准。换了图片目录还没扫描时，库里是另一个 QQ 的图，不能用这次的
                     if (!db.dirSnapshotDao().anyOutside("$root/", "${root}0")) dao.setCompleteReadAt(dao.oldestFullRead(accounts.map { it.key }) ?: readStart)
@@ -348,7 +349,6 @@ class QqSourceRepository(
     private companion object {
         /** 超过一周从头读一次，发现 QQ 里删掉的消息 */
         const val FULL_READ_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
-        const val DECRYPT_FAILED = "QQ 数据库无法解密，可能不支持当前 QQ 版本"
     }
 
     private fun logFailure(error: Exception, stage: String) {
@@ -372,7 +372,7 @@ class QqSourceRepository(
             "QQ 账号目录不可读" -> "无法读取 QQ 账号目录，请重新启动应用后重试"
             "QQ 未缓存可读取的账号数据库" -> "未找到可读取的 QQ 账号"
             "空间不足，无法创建 QQ 只读副本" -> "空间不足，无法创建 QQ 只读副本"
-            DECRYPT_FAILED -> DECRYPT_FAILED
+            QqCopiedDatabaseReader.DECRYPT_FAILED -> QqCopiedDatabaseReader.DECRYPT_FAILED
             "尚不支持此 QQ 数据库格式", "QQ 图片来源字段尚不兼容", "QQ 消息表尚不兼容" -> "暂不支持当前 QQ 版本的数据库"
             else -> when (stage) {
                 "root_service" -> "Root 文件服务连接失败，请重试"

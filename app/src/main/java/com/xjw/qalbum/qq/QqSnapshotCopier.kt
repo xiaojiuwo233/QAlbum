@@ -6,6 +6,7 @@ import android.system.Int64Ref
 import android.system.Os
 import com.xjw.qalbum.fileops.QqReadAccess
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import timber.log.Timber
 import java.io.File
@@ -24,7 +25,8 @@ internal class QqDatabaseBusyException : IllegalStateException("QQ 正在写入�
  * 1. WAL 从复制主库之前到复制完一直没有重新开始：期间写进主库的页都还在 WAL 里，以 WAL 为准；
  * 2. 主库从头到尾没有变过。
  *
- * 不重试，每次要复制几个 GB；确定不可能一致时立即停下，抛 [QqDatabaseBusyException]。
+ * 消息库不重试，每次要复制几个 GB；确定不可能一致时立即停下，抛 [QqDatabaseBusyException]。
+ * 名称库很小，先复制，被占用时再试一次
  */
 internal class QqSnapshotCopier(
     private val source: Source,
@@ -56,8 +58,15 @@ internal class QqSnapshotCopier(
         check(total > 0 && freeSpace > total + 32L * 1024 * 1024) { "空间不足，无法创建 QQ 只读副本" }
         var base = 0L
         val copies = LinkedHashMap<String, QqCopiedDatabase>()
-        for (name in names) {
-            copies[name] = copyDatabase(name) { done -> onProgress((base + done).coerceAtMost(total), total) }
+        for (name in names.sortedBy { it == MESSAGES }) {
+            val progress = { done: Long -> onProgress((base + done).coerceAtMost(total), total) }
+            copies[name] = try {
+                copyDatabase(name, progress)
+            } catch (e: QqDatabaseBusyException) {
+                if (name == MESSAGES) throw e
+                delay(NAMES_RETRY_MS)
+                copyDatabase(name, progress)
+            }
             base += sizes.getValue(name)
         }
         return copies
@@ -208,6 +217,7 @@ internal class QqSnapshotCopier(
         /** WAL 重新开始时，文件头里的 salt 与序号都会变 */
         const val WAL_HEADER_BYTES = 32
         private const val BUFFER_BYTES = 128 * 1024
+        private const val NAMES_RETRY_MS = 500L
 
         /** 每段之间更新进度并响应取消 */
         private const val SENDFILE_CHUNK_BYTES = 8L * 1024 * 1024

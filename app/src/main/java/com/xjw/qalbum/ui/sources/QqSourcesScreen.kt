@@ -117,6 +117,7 @@ fun QqSourcesScreen(
     val message by viewModel.message.collectAsState()
     val report by viewModel.report.collectAsState()
     val sourcesComplete by viewModel.sourcesComplete.collectAsState(initial = true)
+    val sourcesProblem by viewModel.sourcesProblem.collectAsState(initial = null)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
@@ -200,6 +201,7 @@ fun QqSourcesScreen(
                     accounts = accounts,
                     report = report,
                     complete = sourcesComplete,
+                    problem = sourcesProblem,
                     canRead = canRead,
                     onRefresh = viewModel::refresh,
                     onCancel = viewModel::cancel,
@@ -316,6 +318,7 @@ private fun StatusCard(
     accounts: List<QqSourceAccountEntity>?,
     report: String?,
     complete: Boolean,
+    problem: String?,
     canRead: Boolean,
     onRefresh: () -> Unit,
     onCancel: () -> Unit,
@@ -342,7 +345,7 @@ private fun StatusCard(
             3 -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                 LoadingIndicator()
             }
-            else -> SummaryCard(summary, accounts.orEmpty(), report, complete, onBrowseAll)
+            else -> SummaryCard(summary, accounts.orEmpty(), report, complete, problem, onBrowseAll)
         }
     }
 }
@@ -416,6 +419,7 @@ private fun SummaryCard(
     accounts: List<QqSourceAccountEntity>,
     report: String?,
     complete: Boolean,
+    problem: String?,
     onBrowseAll: () -> Unit,
 ) {
     Card(
@@ -472,8 +476,9 @@ private fun SummaryCard(
                         tint = MaterialTheme.colorScheme.error,
                     )
                     Spacer(Modifier.width(6.dp))
+                    // 刚读取完的结果里已有原因
                     Text(
-                        "部分来源未读取，筛选和清理仅包含已关联的图片。",
+                        listOfNotNull("部分来源未读取，筛选和清理仅包含已关联的图片。", problem.takeIf { report == null }).joinToString("\n"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

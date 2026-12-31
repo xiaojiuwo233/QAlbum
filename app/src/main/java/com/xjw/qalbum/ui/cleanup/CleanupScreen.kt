@@ -426,7 +426,8 @@ internal fun ruleIcon(rule: CleanupRule): ImageVector = when (rule) {
 /** 按聊天的规则不能用的原因，可用时为 null */
 internal fun chatRuleBlocker(rule: CleanupRule, sources: SourcesState): String? = when {
     !sources.read -> "需要先读取聊天来源"
-    rule == CleanupRule.DeletedChats && sources.completeReadAt <= 0 -> "需要完整读取一次聊天来源"
+    rule == CleanupRule.DeletedChats && sources.completeReadAt <= 0 ->
+        if (sources.accountFailed) "部分账号未能读取，详见聊天来源" else "需要完整读取一次聊天来源"
     else -> null
 }
 

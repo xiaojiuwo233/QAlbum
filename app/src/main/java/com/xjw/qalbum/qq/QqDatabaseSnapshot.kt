@@ -14,8 +14,8 @@ import java.io.File
 import java.io.InputStream
 import java.util.UUID
 
-/** [userId] 是 QQ 所在的系统用户，应用分身一般是 999 */
-internal data class QqAccount(val key: String, val uid: String, val userId: Int = 0)
+/** [userId] 是 QQ 所在的系统用户，应用分身一般是 999；[tail] 是 QQ 号的后四位，用来说明是哪个账号 */
+internal data class QqAccount(val key: String, val uid: String, val userId: Int = 0, val tail: String = "")
 /** [qqRunning]：复制时 QQ 在运行 */
 internal data class QqCopiedDatabase(val file: File, val header: QqCipherHeader, val qqRunning: Boolean = false)
 internal class QqDatabaseSnapshot(val directory: File, val databases: Map<String, QqCopiedDatabase>) : AutoCloseable {
@@ -44,7 +44,7 @@ internal class QqSnapshotReader(context: Context, private val client: FileOpsCli
         val catalog = JSONArray(bound.callWithTimeout { it.qqAccountCatalog(userId) })
         return (0 until catalog.length()).map { index ->
             val account = catalog.getJSONObject(index)
-            QqAccount(account.getString("account"), account.getString("uid"), userId)
+            QqAccount(account.getString("account"), account.getString("uid"), userId, account.optString("tail"))
         }
     }
 

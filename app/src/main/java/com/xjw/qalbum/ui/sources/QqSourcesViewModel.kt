@@ -99,6 +99,7 @@ class QqSourcesViewModel(
     val message = repository.message
     val report = repository.report
     val sourcesComplete = repository.sourcesComplete
+    val sourcesProblem = repository.sourcesProblem
 
     /** QQ 正在写数据库、没读成，询问是否强制停止 */
     val forceStopOffer = repository.forceStopOffer

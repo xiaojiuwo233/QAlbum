@@ -95,8 +95,14 @@ class SettingsRepository(
     // 来源不完整时，共用的判断不能当真，所以跨进程保留
     val qqSourcesComplete: Flow<Boolean> = prefsData.map { it[Keys.QQ_SOURCES_COMPLETE] ?: false }
 
-    suspend fun setQqSourcesComplete(complete: Boolean) {
-        ds.edit { it[Keys.QQ_SOURCES_COMPLETE] = complete }
+    /** 上次读取时没读成的账号与原因，都读到了为 null */
+    val qqSourcesProblem: Flow<String?> = prefsData.map { it[Keys.QQ_SOURCES_PROBLEM] }
+
+    suspend fun setQqSourcesComplete(complete: Boolean, problem: String? = null) {
+        ds.edit {
+            it[Keys.QQ_SOURCES_COMPLETE] = complete
+            if (problem == null) it.remove(Keys.QQ_SOURCES_PROBLEM) else it[Keys.QQ_SOURCES_PROBLEM] = problem
+        }
     }
 
     /** 上次完整读取时的解析规则版本（QqPictureCodec.PARSE_VERSION），旧了要重新完整读取一次 */
@@ -430,6 +436,7 @@ class SettingsRepository(
         val ACCESS_MODE = stringPreferencesKey("access_mode")
         val CHATPIC_PATH = stringPreferencesKey("chatpic_path")
         val QQ_SOURCES_COMPLETE = booleanPreferencesKey("qq_sources_complete")
+        val QQ_SOURCES_PROBLEM = stringPreferencesKey("qq_sources_problem")
         val QQ_READ_BASELINE = stringPreferencesKey("qq_read_baseline")
         val QQ_AUTO_REFRESH = booleanPreferencesKey("qq_auto_refresh")
         val QQ_PARSE_VERSION = intPreferencesKey("qq_parse_version")

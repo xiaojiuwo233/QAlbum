@@ -29,6 +29,8 @@ class QqSnapshotCopierTest {
 
     /** 模拟 QQ：文件、修改计数与读取时的回调 */
     private inner class FakeQq(var pinResult: Int = 0) : QqSnapshotCopier.Source {
+        /** 这个库前几次加锁时 QQ 占着 */
+        val busyPins = mutableMapOf<String, Int>()
         val pins = mutableListOf<Int>()
         val modified = mutableMapOf<String, Int>()
         val opens = mutableMapOf<String, Int>()
@@ -66,9 +68,13 @@ class QqSnapshotCopierTest {
             }
         }
 
-        override suspend fun pin(name: String): Int = pinResult.also {
-            pins += it
-            pinned = it > 0
+        override suspend fun pin(name: String): Int {
+            val left = busyPins[name] ?: 0
+            busyPins[name] = left - 1
+            return (if (left > 0) QqReadAccess.PIN_BUSY else pinResult).also {
+                pins += it
+                pinned = it > 0
+            }
         }
 
         override suspend fun unpin(handle: Int) {
@@ -111,6 +117,20 @@ class QqSnapshotCopierTest {
         assertEquals(listOf(7), source.unpinned)
         // 加上了锁：复制时 QQ 在运行
         assertTrue(copy.qqRunning)
+    }
+
+    @Test
+    fun `名称库先复制，被占用时再试一次`() {
+        val source = FakeQq()
+        seed(source)
+        source.write("group_info.db", qqHeader() + body)
+        source.busyPins["group_info.db"] = 1
+        assertEquals(setOf("group_info.db", "nt_msg.db"), runBlocking { copier(source).copyAll(Long.MAX_VALUE) }.keys)
+        // 一直占着时，不必先复制很大的消息库
+        source.opens.clear()
+        source.busyPins["group_info.db"] = 2
+        assertTrue(busy { copier(source).copyAll(Long.MAX_VALUE) } is QqDatabaseBusyException)
+        assertEquals(null, source.opens["nt_msg.db"])
     }
 
     @Test

@@ -38,7 +38,7 @@ internal object QqReadAccess {
             fun md5(value: String) = MessageDigest.getInstance("MD5").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
             val account = md5(md5(uid) + "nt_kernel")
             if (File(base, "databases/nt_db/nt_qq_$account/nt_msg.db").isFile) {
-                accounts.put(JSONObject().put("account", account).put("uid", uid))
+                accounts.put(JSONObject().put("account", account).put("uid", uid).put("tail", file.name.substringBefore('#').takeLast(4)))
             }
         }
         return accounts.toString()

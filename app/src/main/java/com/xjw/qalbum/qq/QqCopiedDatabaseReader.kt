@@ -8,6 +8,7 @@ import java.io.File
 import net.zetetic.database.sqlcipher.SQLiteConnection
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabaseHook
+import net.zetetic.database.sqlcipher.SQLiteNotADatabaseException
 import net.zetetic.database.Logger
 import net.zetetic.database.NoopTarget
 import net.zetetic.database.DatabaseErrorHandler
@@ -56,6 +57,9 @@ internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqA
             }
             SQLiteDatabase.openDatabase(copy.file.path, key, null,
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS, errorHandler, hook)
+        } catch (_: SQLiteNotADatabaseException) {
+            // 密钥不对时多半打开就失败
+            error(DECRYPT_FAILED)
         } finally {
             key.fill(0)
         }
@@ -63,7 +67,7 @@ internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqA
             db.rawQuery("SELECT count(*) FROM sqlite_master", emptyArray<String>()).use { check(it.moveToFirst()) }
         } catch (t: Throwable) {
             db.close()
-            error("QQ 数据库无法解密，可能不支持当前 QQ 版本")
+            error(DECRYPT_FAILED)
         }
         opened[name] = db
         Timber.i("QQ snapshot opened: database=%s hmac=%s kdf=%s wal=%s", name,
@@ -77,6 +81,8 @@ internal class QqCopiedDatabaseReader(snapshot: QqDatabaseSnapshot, account: QqA
     }
 
     companion object {
+        const val DECRYPT_FAILED = "QQ 数据库无法解密，可能不支持当前 QQ 版本"
+
         @Synchronized private fun loadLibrary() {
             System.loadLibrary("sqlcipher")
             // SQLCipher 默认会记录路径与 SQL，关掉

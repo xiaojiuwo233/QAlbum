@@ -46,8 +46,8 @@ data class StorageOverview(
 /** 清理页上的一条规则；[stats] 为 null 时正在统计 */
 data class RuleCard(val rule: CleanupRule, val option: Int, val stats: RuleStats?)
 
-/** 是否读取过来源，以及最近一次完整读取的时间（0 为没有过） */
-data class SourcesState(val read: Boolean = false, val completeReadAt: Long = 0)
+/** 是否读取过来源、最近一次完整读取的时间（0 为没有过），以及上次读取时有没有账号没读成 */
+data class SourcesState(val read: Boolean = false, val completeReadAt: Long = 0, val accountFailed: Boolean = false)
 
 data class MonthBucket(val year: Int, val month: Int, val count: Int, val bytes: Long, val from: Long, val until: Long) {
     val label: String get() = "$year 年 $month 月"
@@ -103,7 +103,8 @@ class CleanupViewModel(
     val sources: StateFlow<SourcesState> = combine(
         db.qqSourceDao().observeAccounts(),
         db.qqSourceDao().observeCompleteReadAt(),
-    ) { accounts, completeReadAt -> SourcesState(accounts.isNotEmpty(), completeReadAt) }
+        settings.qqSourcesProblem,
+    ) { accounts, completeReadAt, problem -> SourcesState(accounts.isNotEmpty(), completeReadAt, problem != null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SourcesState())
 
     private fun cardFlow(rule: CleanupRule): Flow<RuleCard> =
