@@ -11,6 +11,8 @@ import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
 import com.xjw.qalbum.service.cleanup.PictureDeleteResult
 import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.service.cleanup.SkipReason
+import com.xjw.qalbum.service.cleanup.failure
+import com.xjw.qalbum.service.cleanup.merge
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.common.formatBytes
 import kotlinx.coroutines.CancellationException
@@ -72,7 +74,7 @@ class CleanupRunner(
             analytics?.compressed(from, ids.size, totals.done, totals.failed, totals.skipped, totals.saved, ms, quality, maxSide, null, result)
         }) { page, progress ->
             val outcome = compressor.compress(page, quality, maxSide, progress)
-            Step(done = outcome.compressed, saved = outcome.savedBytes, skipped = outcome.skipped, failed = outcome.failed)
+            Step(done = outcome.compressed, saved = outcome.savedBytes, skipped = outcome.skipped, failed = outcome.failed, problems = outcome.problems)
         }
     }
 
@@ -104,9 +106,10 @@ class CleanupRunner(
         current?.cancel()
     }
 
-    /** 一批的结果，[trash] 是移入回收站的明细 */
+    /** 一批的结果，[trash] 是移入回收站的明细，[problems] 是压缩失败的原因 */
     private class Step(
         val done: Int, val saved: Long = 0, val skipped: Int = 0, val failed: Int = 0, val trash: PictureDeleteResult = PictureDeleteResult(),
+        val problems: Map<SkipReason, Int> = emptyMap(),
     )
 
     /** 整个任务的累计 */
@@ -116,6 +119,7 @@ class CleanupRunner(
         var skipped = 0
         var failed = 0
         var trash = PictureDeleteResult()
+        var problems = emptyMap<SkipReason, Int>()
 
         fun add(step: Step) {
             done += step.done
@@ -123,6 +127,7 @@ class CleanupRunner(
             skipped += step.skipped
             failed += step.failed
             trash += step.trash
+            problems = problems.merge(step.problems)
         }
     }
 
@@ -175,7 +180,7 @@ class CleanupRunner(
                 currentCoroutineContext().ensureActive()
                 // 没有文件访问就停下，不把整批记成「未处理」
                 quarantine.fileAccessError()?.let { error ->
-                    if (announce) _results.tryEmit(if (processed == 0) error else resultText(action, totals, processed, stopped = true) + "；$error")
+                    if (announce) _results.tryEmit(if (processed == 0) error else resultText(action, totals, stopped = true) + "；$error")
                     else totals.trash += PictureDeleteResult.skipped(SkipReason.DISCONNECTED, total - processed)
                     result = "no_access"
                     return@track
@@ -187,10 +192,10 @@ class CleanupRunner(
                 processed = base + page.size
                 report(processed)
             }
-            if (announce) _results.tryEmit(resultText(action, totals, processed, stopped = false))
+            if (announce) _results.tryEmit(resultText(action, totals, stopped = false))
         } catch (e: CancellationException) {
             result = "cancelled"
-            if (announce) _results.tryEmit(resultText(action, totals, processed, stopped = true))
+            if (announce) _results.tryEmit(resultText(action, totals, stopped = true))
             throw e
         } catch (e: Exception) {
             result = "failed"
@@ -208,13 +213,15 @@ class CleanupRunner(
         return "$verb $done / $total 张"
     }
 
-    private fun resultText(action: RuleAction, totals: Totals, processed: Int, stopped: Boolean): String {
-        val left = processed - totals.done
-        return (if (stopped) "已停止，" else "") + when (action) {
+    private fun resultText(action: RuleAction, totals: Totals, stopped: Boolean): String =
+        (if (stopped) "已停止，" else "") + when (action) {
             RuleAction.TRASH -> totals.trash.message()
-            RuleAction.COMPRESS -> "已压缩 ${totals.done} 张，节省 ${formatBytes(totals.saved)}" + if (left > 0) "；$left 张无需压缩或处理失败" else ""
+            RuleAction.COMPRESS -> listOfNotNull(
+                "已压缩 ${totals.done} 张，节省 ${formatBytes(totals.saved)}",
+                "${totals.skipped} 张无需压缩".takeIf { totals.skipped > 0 },
+                totals.problems.failure("压缩"),
+            ).joinToString("；")
         }
-    }
 
     private companion object {
         const val PAGE = 200

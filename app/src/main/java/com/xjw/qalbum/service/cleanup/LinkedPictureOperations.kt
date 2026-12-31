@@ -6,7 +6,6 @@ import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.data.db.entity.QuarantineEntity
 import com.xjw.qalbum.fileops.BinderCallTimeoutException
 import com.xjw.qalbum.fileops.BoundFileOps
-import com.xjw.qalbum.fileops.FileOpsImpl
 import com.xjw.qalbum.fileops.IFileOps
 import com.xjw.qalbum.qq.QqCachePaths
 import kotlinx.coroutines.CoroutineDispatcher
@@ -272,8 +271,10 @@ internal class LinkedPictureOperations(
     /** 已恢复、原位置已有文件、恢复失败 */
     enum class RestoreOutcome { RESTORED, OCCUPIED, FAILED }
 
-    /** [archive]：接替了归档过的旧记录、需要接着归档的新图 */
-    data class RestoreResult(val outcome: RestoreOutcome, val archive: List<Long> = emptyList())
+    /** [archive]：接替了归档过的旧记录、需要接着归档的新图；[problem] 是恢复失败的原因 */
+    data class RestoreResult(val outcome: RestoreOutcome, val archive: List<Long> = emptyList(), val problem: SkipReason? = null)
+
+    private fun failed(problem: SkipReason) = RestoreResult(RestoreOutcome.FAILED, problem = problem)
 
     /** 恢复一组。原位置已有文件时默认不动；[keepExisting] 时保留现有的文件，删掉回收站里的副本 */
     suspend fun restore(records: List<QuarantineEntity>, keepExisting: Boolean = false): RestoreResult = restoreGroups(listOf(records), keepExisting).single()
@@ -283,7 +284,7 @@ internal class LinkedPictureOperations(
      * 同一张图有几份时原位置相同，先送回一份，其余按原位置已有文件处理
      */
     suspend fun restoreGroups(groups: List<List<QuarantineEntity>>, keepExisting: Boolean = false): List<RestoreResult> {
-        val results = MutableList(groups.size) { RestoreResult(RestoreOutcome.FAILED) }
+        val results = MutableList(groups.size) { failed(SkipReason.FAILED) }
         val (claimed, later) = groups.indices
             .filter { i -> groups[i].isNotEmpty() && groups[i].all { it.state == "ready" } && inFlight.claim(groups[i].map { it.imageId }) }
             .partition { i -> restoring.claim(groups[i].map { it.originalPath }) }
@@ -292,21 +293,28 @@ internal class LinkedPictureOperations(
             val records = claimed.flatMap { groups[it] }
             if (records.isEmpty()) return results
             val sources = states(records.map { it.quarantinePath }).let { list -> records.indices.associate { records[it].id to list[it] } }
-            val targets = rawStats(records.map { it.originalPath }).let { list -> records.indices.associate { records[it].id to list[it] } }
+            val targets = rawStats(records.map { it.originalPath }).let { list -> records.indices.associateTo(HashMap()) { records[it].id to list[it] } }
+            // QQ 留下的空文件不算占着原位置
+            val empty = records.filter { state(targets.getValue(it.id))?.size == 0L }
+            empty.zip(delete(empty.map { it.originalPath }, empty.map { state(targets.getValue(it.id))!!.stamp })) { record, gone -> if (gone) targets[record.id] = "M" }
+            // 现有的文件读不了时不能用它代替回收站里的
+            val existing = if (keepExisting) records.filter { targets.getValue(it.id).startsWith("S|") } else emptyList()
+            val unreadable = existing.zip(readable(existing.map { it.originalPath })).filter { !it.second }.mapTo(HashSet()) { it.first.id }
             val indexed = records.map { it.originalPath }.distinct().chunked(SQL_CHUNK).flatMap { images.getAnyByPaths(it) }.associateBy { it.path }
             val plans = ArrayList<RestorePlan>()
             for (i in claimed) {
                 val group = groups[i]
-                if (group.any { sources[it.id]?.size != it.size }) continue
+                if (group.any { sources[it.id]?.size != it.size }) { results[i] = failed(SkipReason.LOST);continue }
                 // 只看磁盘：库里的行可能没有文件，当成有文件会把回收站里唯一的一份删掉
                 val occupied = group.filter { targets.getValue(it.id).startsWith("S|") }
-                // 读不出原位置的状态，或那里的图正在移动，先不动
-                if (group.any { it !in occupied && (targets.getValue(it.id) != "M" || indexed[it.originalPath]?.status.orEmpty().endsWith("_pending")) }) continue
+                if (group.any { it !in occupied && targets.getValue(it.id) != "M" || it.id in unreadable }) { results[i] = failed(SkipReason.DENIED);continue }
+                // 那里的图正在移动，先不动
+                if (group.any { it !in occupied && indexed[it.originalPath]?.status.orEmpty().endsWith("_pending") }) continue
                 if (occupied.isNotEmpty() && !keepExisting) { results[i] = RestoreResult(RestoreOutcome.OCCUPIED);continue }
                 plans += RestorePlan(i, group.filter { it !in occupied }, occupied)
             }
             val moving = plans.flatMap { it.moving }
-            val moved = HashMap<Long, Boolean>()
+            val problems = HashMap<Long, SkipReason>()
             if (moving.isNotEmpty()) {
                 db.withTransaction {
                     for (page in moving.chunked(SQL_CHUNK)) {
@@ -320,15 +328,17 @@ internal class LinkedPictureOperations(
                 if (restoreRenames && moving.size >= RENAME_PROBE && direct.none { it }) restoreRenames = false
                 // 改名送不回去的复制回去
                 val failed = moving.indices.filter { !direct[it] }
-                val copied = if (failed.isEmpty()) emptyList() else chunks(failed.size, 1, background) { page ->
-                    page.map { k -> moving[failed[k]].let { copyBack(it, sources.getValue(it.id)!!) } }
-                }
-                moving.indices.forEach { moved[moving[it].id] = direct[it] }
-                failed.forEachIndexed { k, i -> moved[moving[i].id] = copied[k] }
+                val copied = chunks(failed.size, 1, background) { page -> page.map { k -> moving[failed[k]].let { copyBack(it, sources.getValue(it.id)!!) } } }
+                failed.zip(copied) { i, problem -> if (problem != null) problems[moving[i].id] = problem }
             }
             return withContext(NonCancellable) {
                 val done = ArrayList<RestorePlan>()
-                for (plan in plans) if (plan.moving.all { moved.getValue(it.id) }) done += plan else reconcileRestore(plan.moving)
+                for (plan in plans) {
+                    val problem = plan.moving.firstNotNullOfOrNull { problems[it.id] }
+                    if (problem == null) { done += plan;continue }
+                    reconcileRestore(plan.moving)
+                    results[plan.index] = failed(problem)
+                }
                 for (plan in done) {
                     val archive = if (plan.taken.isEmpty()) emptyList() else useExisting(plan.taken, plan.taken.map { sources.getValue(it.id)!!.stamp }, indexed)
                     results[plan.index] = RestoreResult(RestoreOutcome.RESTORED, archive)
@@ -431,14 +441,19 @@ internal class LinkedPictureOperations(
         return held
     }
 
-    /** 改名送不回时复制回去，属主与权限按 QQ 的目录设置，核对大小后再删副本；中途退出由 [reconcileRestore] 收尾 */
-    private suspend fun copyBack(record: QuarantineEntity, source: State): Boolean {
+    /** 改名送不回时复制回去，属主与权限按 QQ 的目录设置，核对大小后再删副本，成功时为 null；中途退出由 [reconcileRestore] 收尾 */
+    private suspend fun copyBack(record: QuarantineEntity, source: State): SkipReason? {
         // 副本多是应用自己写的，直接读；读不了的再经特权进程读
         val content = runCatching { ParcelFileDescriptor.open(File(record.quarantinePath), ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
-            ?: bound.callWithTimeout(onAbandoned = { it?.close() }) { it.openRead(record.quarantinePath) } ?: return false
+            ?: bound.callWithTimeout(onAbandoned = { it?.close() }) { it.openRead(record.quarantinePath) } ?: return SkipReason.FAILED
         val code = content.use { pfd -> bound.callWithTimeout(timeoutMs = COPY_TIMEOUT_MS) { it.writeFileChecked(record.originalPath, pfd, source.mtime) } }
-        if (code != FileOpsImpl.REPLACE_OK || states(listOf(record.originalPath)).single()?.size != record.size) return false
-        return delete(listOf(record.quarantinePath), listOf(source.stamp)).single()
+        SkipReason.ofWrite(code)?.let { return it }
+        val done = states(listOf(record.originalPath)).single()?.size == record.size && delete(listOf(record.quarantinePath), listOf(source.stamp)).single()
+        return if (done) null else SkipReason.FAILED
+    }
+
+    private suspend fun readable(paths: List<String>): List<Boolean> = chunks(paths.size, 200) { page ->
+        HeaderBatchCodec.unpack(bound.callWithTimeout { it.readHeaders(page.map { i -> paths[i] }.toTypedArray(), 1) }, page.size).map { it != null }
     }
 
     private suspend fun reconcileRestore(records: List<QuarantineEntity>) {

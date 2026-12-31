@@ -166,7 +166,11 @@ internal class DocumentFileOps(
     override fun replaceFileChecked(target: String, content: ParcelFileDescriptor, backup: String, stamp: String, mtimeMs: Long): Int {
         if (!tree.covers(target)) return super.replaceFileChecked(target, content, backup, stamp, mtimeMs)
         if (!matches(target, stamp)) return FileOpsImpl.REPLACE_CHANGED
-        if (backup.isNotEmpty() && !copyOut(target, File(backup))) return FileOpsImpl.REPLACE_IO
+        if (backup.isNotEmpty()) try {
+            copyOut(target, File(backup))
+        } catch (e: Exception) {
+            return FileOpsImpl.writeFailure(e)
+        }
         val result = put(target, ParcelFileDescriptor.AutoCloseInputStream(content), stamp)
         if (result != FileOpsImpl.REPLACE_OK && backup.isNotEmpty()) File(backup).delete()
         return result
@@ -186,7 +190,7 @@ internal class DocumentFileOps(
         } catch (e: Exception) {
             onFailure("write", e)
             delete(target + FileOpsImpl.TEMP_SUFFIX)
-            FileOpsImpl.REPLACE_IO
+            FileOpsImpl.writeFailure(e)
         }
     }
 
@@ -208,7 +212,7 @@ internal class DocumentFileOps(
         } catch (e: Exception) {
             onFailure("write", e)
             delete(temp)
-            return FileOpsImpl.REPLACE_IO
+            return FileOpsImpl.writeFailure(e)
         }
         tree.rename(temp, target.substringAfterLast('/'))
         return FileOpsImpl.REPLACE_OK
@@ -235,21 +239,19 @@ internal class DocumentFileOps(
     }
 
     /** 复制到应用自己的 [copy]，已存在时失败 */
-    private fun copyOut(path: String, copy: File): Boolean {
+    private fun copyOut(path: String, copy: File) {
         copy.parentFile?.mkdirs()
-        val input = open(path) ?: return false
-        return try {
-            ParcelFileDescriptor.AutoCloseInputStream(input).use { source ->
-                if (!copy.createNewFile()) return false
+        stream(path).use { source ->
+            if (!copy.createNewFile()) throw IOException("${copy.path} 已存在")
+            try {
                 FileOutputStream(copy).use { output ->
                     source.copyTo(output, COPY_BUFFER)
                     output.fd.sync()
                 }
+            } catch (e: IOException) {
+                copy.delete()
+                throw e
             }
-            true
-        } catch (_: IOException) {
-            copy.delete()
-            false
         }
     }
 

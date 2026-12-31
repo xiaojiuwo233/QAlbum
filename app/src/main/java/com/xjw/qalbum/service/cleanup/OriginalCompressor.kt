@@ -67,11 +67,16 @@ class OriginalCompressor(
     /** 文件被替换或还原的图片 id，看图页据此刷新 */
     val changes: SharedFlow<Set<Long>> = _changes.asSharedFlow()
 
-    data class Outcome(val compressed: Int = 0, val skipped: Int = 0, val failed: Int = 0, val savedBytes: Long = 0) {
+    /** [skipped] 是无需或无法压缩的张数，[problems] 是没能处理的张数与原因 */
+    data class Outcome(val compressed: Int = 0, val skipped: Int = 0, val problems: Map<SkipReason, Int> = emptyMap(), val savedBytes: Long = 0) {
+        val failed: Int get() = problems.values.sum()
+
         operator fun plus(other: Outcome) = Outcome(
-            compressed + other.compressed, skipped + other.skipped, failed + other.failed, savedBytes + other.savedBytes,
+            compressed + other.compressed, skipped + other.skipped, problems.merge(other.problems), savedBytes + other.savedBytes,
         )
     }
+
+    private fun failed(reason: SkipReason, count: Int = 1) = Outcome(problems = mapOf(reason to count))
 
     /** 压缩好、还没替换原图的结果，[file] 在缓存目录。[originalWidth]、[originalHeight] 是解码时的尺寸，库里的可能不准 */
     data class Prepared(
@@ -97,8 +102,11 @@ class OriginalCompressor(
             override val image: ImageEntity get() = prepared.image
         }
 
-        /** 不能压缩；[worthless] 为真表示压缩没有意义，直接压缩时记为不划算 */
-        data class Unavailable(override val image: ImageEntity, val reason: String, val worthless: Boolean = false) : Preview
+        /** 不能压缩；[worthless] 为真表示压缩没有意义，直接压缩时记为不划算；[problem] 是读不了或变过的 */
+        data class Unavailable(override val image: ImageEntity, val reason: String, val worthless: Boolean = false, val problem: SkipReason? = null) : Preview {
+            constructor(image: ImageEntity, problem: SkipReason) :
+                this(image, if (problem == SkipReason.CHANGED) "${problem.text}，请重新扫描" else problem.text, problem = problem)
+        }
     }
 
     /** 不能压缩的原因，能压缩时为 null */
@@ -163,7 +171,7 @@ class OriginalCompressor(
                     }
                     if (changed.isNotEmpty()) _changes.tryEmit(changed)
                     outcome
-                } ?: Outcome(failed = prepared.size)
+                } ?: failed(SkipReason.DISCONNECTED, prepared.size)
             }
         } finally {
             discard(prepared)
@@ -193,7 +201,7 @@ class OriginalCompressor(
                         compressOne(bound, id, quality, maxSide, keep, expiresAt)
                     } catch (e: OutOfMemoryError) {
                         Timber.w(e, "Compress: out of memory, skip $id")
-                        Outcome(failed = 1)
+                        failed(SkipReason.FAILED)
                     }
                     if (one.compressed > 0) changed += id
                     outcome += one
@@ -201,7 +209,7 @@ class OriginalCompressor(
                 }
                 if (changed.isNotEmpty()) _changes.tryEmit(changed)
                 outcome
-            } ?: Outcome(failed = ids.size)
+            } ?: failed(SkipReason.DISCONNECTED, ids.size)
         }
     }
 
@@ -210,7 +218,7 @@ class OriginalCompressor(
         return when (val preview = prepareOne(bound, image, quality, maxSide)) {
             is Preview.Unavailable -> {
                 if (preview.worthless) images.markOptimized(id, NOT_WORTH)
-                Outcome(skipped = 1)
+                preview.problem?.let(::failed) ?: Outcome(skipped = 1)
             }
             is Preview.Ready -> {
                 val prepared = preview.prepared
@@ -232,9 +240,9 @@ class OriginalCompressor(
 
     private suspend fun prepareOne(bound: BoundFileOps, image: ImageEntity, quality: Int, maxSide: Int): Preview {
         unsupportedReason(image)?.let { return Preview.Unavailable(image, it) }
-        diskStamp(bound, image) ?: return Preview.Unavailable(image, CHANGED)
-        val original = readAll(bound, image.path) ?: return Preview.Unavailable(image, "无法读取原图")
-        if (original.size.toLong() != image.size) return Preview.Unavailable(image, CHANGED)
+        diskStamp(bound, image) { return Preview.Unavailable(image, it) }
+        val original = readAll(bound, image.path) ?: return Preview.Unavailable(image, SkipReason.DENIED)
+        if (original.size.toLong() != image.size) return Preview.Unavailable(image, SkipReason.CHANGED)
         var problem: Problem? = null
         val encoded = encode(original, quality, maxSide) { problem = it }
             ?: return Preview.Unavailable(image, (problem ?: Problem.UNDECODABLE).text, worthless = true)
@@ -252,10 +260,10 @@ class OriginalCompressor(
     /** 原地替换：库里与磁盘上必须还是压缩时那个文件 */
     private suspend fun replace(bound: BoundFileOps, item: Prepared, keep: Boolean, expiresAt: Long): Outcome {
         val image = item.image
-        val current = images.getById(image.id) ?: return Outcome(skipped = 1)
-        if (current.size != image.size || current.mtime != image.mtime || unsupportedReason(current) != null) return Outcome(skipped = 1)
-        val stamp = diskStamp(bound, image) ?: return Outcome(skipped = 1)
-        if (!item.file.isFile || item.file.length() != item.size) return Outcome(failed = 1)
+        val current = images.getById(image.id) ?: return failed(SkipReason.CHANGED)
+        if (current.size != image.size || current.mtime != image.mtime || unsupportedReason(current) != null) return failed(SkipReason.CHANGED)
+        val stamp = diskStamp(bound, image) { return failed(it) }
+        if (!item.file.isFile || item.file.length() != item.size) return failed(SkipReason.LOST)
 
         // 旧记录作废，例如压缩后 QQ 又重新下载了原图
         backups.getByImageId(image.id)?.let { stale -> discard(bound, stale) }
@@ -285,13 +293,13 @@ class OriginalCompressor(
                     Outcome(compressed = 1, savedBytes = image.size - item.size)
                 } else {
                     backups.delete(recordId)
-                    if (code == FileOpsImpl.REPLACE_CHANGED) Outcome(skipped = 1) else Outcome(failed = 1)
+                    failed(SkipReason.ofWrite(code)!!)
                 }
             }
         } catch (e: Exception) {
             // 结果未知，日志留给启动对账
             Timber.w(e, "Compress: replace failed for ${image.id}")
-            Outcome(failed = 1)
+            failed(SkipReason.DISCONNECTED)
         }
     }
 
@@ -306,11 +314,11 @@ class OriginalCompressor(
         }
     }
 
-    /** 磁盘上的文件与库里一致时返回它的 stamp，否则为 null */
-    private suspend fun diskStamp(bound: BoundFileOps, image: ImageEntity): String? {
-        val state = bound.callWithTimeout { it.statFiles(arrayOf(image.path)) }.firstOrNull()?.split('|')
-        if (state == null || state.size != 4 || state[0] != "S") return null
-        if (!image.isSameFile(state[1].toLong(), state[2].toLong())) return null
+    /** 返回磁盘上这个文件的 stamp，与库里不一致或读不了时由 [onProblem] 直接返回 */
+    private suspend inline fun diskStamp(bound: BoundFileOps, image: ImageEntity, onProblem: (SkipReason) -> Nothing): String {
+        val state = bound.callWithTimeout { it.statFiles(arrayOf(image.path)) }.single().split('|')
+        if (state[0] == "E") onProblem(SkipReason.DENIED)
+        if (state[0] != "S" || !image.isSameFile(state[1].toLong(), state[2].toLong())) onProblem(SkipReason.CHANGED)
         return state[3]
     }
 
@@ -318,39 +326,43 @@ class OriginalCompressor(
 
     // ---- 还原 / 删除备份 ----
 
-    /** 把备份写回原位置并删除压缩记录 */
-    suspend fun restore(imageId: Long): Boolean = withContext(Dispatchers.IO) {
+    /** 把备份写回原位置并删除压缩记录，成功时为 null，否则返回原因 */
+    suspend fun restore(imageId: Long): SkipReason? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val record = backups.getByImageId(imageId)?.takeIf { it.state == STATE_READY && it.backupPath != null }
-                ?: return@withLock false
+                ?: return@withLock SkipReason.LOST
+            var problem: SkipReason? = SkipReason.DISCONNECTED
             withBound { bound ->
                 val state = bound.callWithTimeout { it.statFiles(arrayOf(record.path)) }.first().split('|')
                 val stamp = when {
                     state[0] == "S" && state[1].toLongOrNull() == record.compressedSize -> state[3]
                     // 压缩后的文件已被清掉或永久删除，原图直接放回；还在回收站里的不行
                     state[0] == "M" && images.getById(imageId)?.status != "quarantined" -> ""
-                    else -> return@withBound false
+                    else -> {
+                        problem = when (state[0]) { "M" -> SkipReason.IN_TRASH; "E" -> SkipReason.DENIED; else -> SkipReason.CHANGED }
+                        return@withBound
+                    }
                 }
-                if (backups.markRestoring(record.id) != 1) return@withBound false
+                if (backups.markRestoring(record.id) != 1) return@withBound
                 val code = try {
                     bound.callWithTimeout(timeoutMs = REPLACE_TIMEOUT_MS) {
                         it.restoreFileChecked(record.backupPath!!, record.path, stamp, record.originalMtime)
                     }
                 } catch (e: Exception) {
                     Timber.w(e, "Compress: restore failed for $imageId")
-                    return@withBound false
+                    return@withBound
                 }
                 withContext(NonCancellable) {
-                    if (code == FileOpsImpl.REPLACE_OK) {
+                    problem = SkipReason.ofWrite(code)
+                    if (problem == null) {
                         finishRestore(record)
                         _changes.tryEmit(setOf(imageId))
-                        true
                     } else {
                         backups.rollbackRestoring(record.id)
-                        false
                     }
                 }
-            } ?: false
+            }
+            problem
         }
     }
 
@@ -369,10 +381,7 @@ class OriginalCompressor(
 
     /** 删除原图备份，保留压缩记录，返回张数 */
     suspend fun purge(records: List<OriginalBackupEntity>): Int = withContext(Dispatchers.IO) {
-        if (records.isEmpty()) return@withContext 0
-        mutex.withLock {
-            withBound { bound -> records.chunked(PURGE_CHUNK).sumOf { deleteBackups(bound, it) } } ?: 0
-        }
+        mutex.withLock { records.chunked(PURGE_CHUNK).sumOf { deleteBackups(it) } }
     }
 
     suspend fun purgeByImageIds(imageIds: Collection<Long>): Int =
@@ -406,13 +415,13 @@ class OriginalCompressor(
         return purged
     }
 
-    private suspend fun deleteBackups(bound: BoundFileOps, records: List<OriginalBackupEntity>): Int {
-        val withFiles = records.filter { it.backupPath != null }
-        val paths = withFiles.map { it.backupPath!! }
-        val gone = if (paths.isEmpty()) BooleanArray(0) else bound.callWithTimeout { it.deleteFiles(paths.toTypedArray()) }
-        val done = withFiles.filterIndexed { index, record ->
-            gone.getOrElse(index) { false } || File(record.backupPath!!).delete() || !File(record.backupPath).exists()
-        }.map { it.id }
+    /** 备份在应用自己的目录里，直接删，不需要文件访问；删不掉的再交给特权进程 */
+    private suspend fun deleteBackups(records: List<OriginalBackupEntity>): Int {
+        val (gone, left) = records.filter { it.backupPath != null }.partition { File(it.backupPath!!).run { delete() || !exists() } }
+        val deleted = if (left.isEmpty()) null else runCatching {
+            withBound { bound -> bound.callWithTimeout { it.deleteFiles(left.map { r -> r.backupPath!! }.toTypedArray()) } }
+        }.getOrNull()
+        val done = (gone + left.filterIndexed { i, _ -> deleted?.get(i) == true }).map { it.id }
         if (done.isNotEmpty()) backups.clearBackupPaths(done, System.currentTimeMillis())
         return done.size
     }
@@ -525,7 +534,6 @@ class OriginalCompressor(
 
         private const val JPEG = "image/jpeg"
         private const val NO_ACCESS = "文件访问未授权，请前往「设置 → 文件访问」"
-        private const val CHANGED = "文件已变化，请重新扫描"
 
         private const val STATE_PENDING = "pending"
         private const val STATE_READY = "ready"

@@ -99,7 +99,7 @@ class OriginalCompressorTest {
         // 已压缩的不再处理
         assertEquals(OriginalCompressor.Outcome(skipped = 1), compressor.compress(listOf(id), QUALITY, MAX_SIDE))
 
-        assertTrue(compressor.restore(id))
+        assertNull(compressor.restore(id))
         assertArrayEquals(before, file.readBytes())
         assertEquals(mtime, file.lastModified())
         assertFalse(backup.exists())
@@ -122,7 +122,7 @@ class OriginalCompressorTest {
         db.exec("UPDATE original_backups SET state = 'restoring'")
         compressor.reconcile()
 
-        assertTrue(compressor.restore(id))
+        assertNull(compressor.restore(id))
         assertArrayEquals(before, file.readBytes())
         assertEquals("active" to before.size.toLong(), db.imageDao().getById(id)!!.let { it.status to it.size })
         assertNull(db.originalBackupDao().getByImageId(id))
@@ -138,7 +138,7 @@ class OriginalCompressorTest {
         file.delete()
         db.exec("UPDATE images SET status = 'quarantine_pending' WHERE id = $id")
         db.imageDao().finalizeQuarantine(listOf(id))
-        assertFalse(compressor.restore(id))
+        assertEquals(SkipReason.IN_TRASH, compressor.restore(id))
         // 回收站页显示备份本身
         val unit = db.cleanupDao().backupUnits(RecycleBinSql.backupUnits(listOf(id))).single()
         assertEquals(listOf(file.path, backup.path), listOf(unit.originalPath, unit.file))
@@ -146,7 +146,7 @@ class OriginalCompressorTest {
         db.imageDao().markDeletedFromStatus(listOf(id), mtime, "quarantined")
         // 同一位置后来的文件也已被 QQ 清掉
         val later = db.imageDao().insert(imageRow(file.path, "chatraw", 5, status = "missing"))
-        assertTrue(compressor.restore(id))
+        assertNull(compressor.restore(id))
         assertArrayEquals(before, file.readBytes())
         val row = db.imageDao().getById(id)!!
         assertEquals(listOf("active", file.path, null), listOf(row.status, row.path, row.deletedAt))
@@ -166,7 +166,7 @@ class OriginalCompressorTest {
         assertEquals(listOf(60L, file.length()), listOf(record.quality.toLong(), record.compressedSize))
         assertEquals(1, db.imageDao().getById(id)!!.optimized)
         assertEquals(file.length(), db.imageDao().getById(id)!!.size)
-        assertFalse(compressor.restore(id))
+        assertEquals(SkipReason.LOST, compressor.restore(id))
         // 回收站「压缩前的原图」只列有备份的
         assertEquals(0, db.originalBackupDao().listReady(0, 10).size)
     }
@@ -211,7 +211,7 @@ class OriginalCompressorTest {
         backups += File(record.backupPath!!)
         assertEquals(2048 to 1536, record.originalWidth to record.originalHeight)
         // 还原后库里是原图真正的尺寸
-        assertTrue(compressor.restore(id))
+        assertNull(compressor.restore(id))
         assertEquals(2048 to 1536, db.imageDao().getById(id)!!.let { it.width to it.height })
     }
 
@@ -257,7 +257,7 @@ class OriginalCompressorTest {
         // 对比期间 QQ 改写了文件：不替换
         changed.appendBytes(ByteArray(16))
         val changedBytes = changed.readBytes()
-        assertEquals(OriginalCompressor.Outcome(skipped = 1), compressor.apply(listOf(second)))
+        assertEquals(OriginalCompressor.Outcome(problems = mapOf(SkipReason.CHANGED to 1)), compressor.apply(listOf(second)))
         assertArrayEquals(changedBytes, changed.readBytes())
         assertFalse(second.file.exists())
         assertEquals(listOf(0, 0), listOf(keptId, changedId).map { db.imageDao().getById(it)!!.optimized })
@@ -277,7 +277,7 @@ class OriginalCompressorTest {
         assertEquals("image/png", record.originalMime)
         backups += File(record.backupPath!!)
 
-        assertTrue(compressor.restore(id))
+        assertNull(compressor.restore(id))
         assertArrayEquals(before, file.readBytes())
         assertEquals("image/png", db.imageDao().getById(id)!!.mime)
     }
@@ -346,7 +346,9 @@ class OriginalCompressorTest {
         val (small, smallId) = original(800, 600, quality = 50)
         val smallBytes = small.readBytes()
 
-        assertEquals(OriginalCompressor.Outcome(skipped = 2), compressor().compress(listOf(changedId, smallId), QUALITY, MAX_SIDE))
+        assertEquals(
+            OriginalCompressor.Outcome(skipped = 1, problems = mapOf(SkipReason.CHANGED to 1)), compressor().compress(listOf(changedId, smallId), QUALITY, MAX_SIDE),
+        )
         assertArrayEquals(changedBytes, changed.readBytes())
         assertArrayEquals(smallBytes, small.readBytes())
         assertEquals(0, db.imageDao().getById(changedId)!!.optimized)
@@ -508,8 +510,45 @@ class OriginalCompressorTest {
         const val MAX_SIDE = 1024
     }
 
-    private fun compressor(files: IFileOps = InProcessFileOps()) = OriginalCompressor(
-        appContext, db, GlobalContext.get().get(), GlobalContext.get().get(), settings, bindOverride = { BoundFileOps(files) {} },
+    /** 备份在应用自己的目录里，Shizuku 没启动时也能删；还原要写回 QQ 的目录，就不行 */
+    @Test
+    fun backupsAreDeletedWithoutFileAccess() = runBlocking {
+        val ids = List(3) { original(2048, 1536).second }
+        assertEquals(3, compressor().compress(ids, QUALITY, MAX_SIDE).compressed)
+        val kept = ids.map { File(db.originalBackupDao().getByImageId(it)!!.backupPath!!) }.also { backups += it }
+        val offline = compressor(files = null)
+        assertEquals(SkipReason.DISCONNECTED, offline.restore(ids[0]))
+        assertEquals(1, offline.purgeByImageIds(ids.take(1)))
+        db.exec("UPDATE original_backups SET expires_at = 1 WHERE image_id = ${ids[1]}")
+        assertEquals(1, offline.purgeExpired())
+        assertEquals(listOf(false, false, true), kept.map { it.exists() })
+        assertEquals(1, offline.purgeAll())
+        assertFalse(kept[2].exists())
+    }
+
+    @Test
+    fun failuresTellWhy() = runBlocking {
+        val (file, id) = original(2048, 1536)
+        val before = file.readBytes()
+        val locked = compressor(object : IFileOps by InProcessFileOps() {
+            override fun openRead(path: String) = null
+        })
+        val preview = locked.prepare(db.imageDao().getAnyByIds(listOf(id)), QUALITY, MAX_SIDE).single() as OriginalCompressor.Preview.Unavailable
+        assertEquals(SkipReason.DENIED.text, preview.reason)
+        assertEquals(mapOf(SkipReason.DENIED to 1), locked.compress(listOf(id), QUALITY, MAX_SIDE).problems)
+        val full = compressor(object : IFileOps by InProcessFileOps() {
+            override fun replaceFileChecked(target: String, content: ParcelFileDescriptor, backup: String, stamp: String, mtimeMs: Long) = FileOpsImpl.REPLACE_NO_SPACE
+        })
+        assertEquals(mapOf(SkipReason.NO_SPACE to 1), full.compress(listOf(id), QUALITY, MAX_SIDE).problems)
+        // 没换成就不留记录，也不当成不划算
+        assertArrayEquals(before, file.readBytes())
+        assertNull(db.originalBackupDao().getByImageId(id))
+        assertEquals(0, db.imageDao().getById(id)!!.optimized)
+    }
+
+    /** [files] 为 null 时文件访问没就绪 */
+    private fun compressor(files: IFileOps? = InProcessFileOps()) = OriginalCompressor(
+        appContext, db, GlobalContext.get().get(), GlobalContext.get().get(), settings, bindOverride = { files?.let { BoundFileOps(it) {} } },
     )
 
     /** 不保留原图的压缩流程 */

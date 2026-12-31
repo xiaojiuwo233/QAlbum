@@ -25,6 +25,8 @@ import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.QuarantineManager
+import com.xjw.qalbum.service.cleanup.SkipReason
+import com.xjw.qalbum.service.cleanup.failure
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
@@ -223,11 +225,8 @@ class RecycleBinViewModel(
             val started = System.nanoTime()
             val report = restoreGroups(label, records.map { it.id }, keepExisting = false, thenArchive)
             analytics?.trashRestored(records.size, report.groups.size, report.occupied.size, thenArchive, keepExisting = false, elapsedMs(started))
-            val failed = records.size - report.groups.size - report.occupied.size
-            CleanupOpState.message.value = listOfNotNull(
-                restoredText(report.groups.size, thenArchive),
-                if (failed > 0) "$failed 张恢复失败，请稍后重试" else null,
-            ).joinToString("；").ifEmpty { null }
+            CleanupOpState.message.value =
+                listOfNotNull(restoredText(report.groups.size, thenArchive), report.failed.failure("恢复")).joinToString("；").ifEmpty { null }
             if (report.occupied.isNotEmpty()) _conflict.value = RestoreConflict(report.occupied, imageIds, thenArchive)
             onMain(onDone)
         }
@@ -243,11 +242,8 @@ class RecycleBinViewModel(
             analytics?.trashRestored(
                 conflict.quarantineIds.size, report.groups.size, report.occupied.size, conflict.thenArchive, keepExisting = true, elapsedMs(started),
             )
-            val failed = conflict.quarantineIds.size - report.groups.size
-            CleanupOpState.message.value = listOfNotNull(
-                restoredText(report.groups.size, conflict.thenArchive),
-                if (failed > 0) "$failed 张恢复失败，请稍后重试" else null,
-            ).joinToString("；").ifEmpty { null }
+            CleanupOpState.message.value =
+                listOfNotNull(restoredText(report.groups.size, conflict.thenArchive), report.failed.failure("恢复")).joinToString("；").ifEmpty { null }
             onMain(onDone)
         }
     }
@@ -281,8 +277,7 @@ class RecycleBinViewModel(
                 }
             }
             analytics?.trashPurged("selected", records.size, purged, records.sumOf { it.size }, elapsedMs(started))
-            CleanupOpState.message.value =
-                if (purged == records.size) "已永久删除 $purged 张" else "已永久删除 $purged 张，${records.size - purged} 张删除失败，请稍后重试"
+            CleanupOpState.message.value = "已永久删除 $purged 张" + undeleted(records.size - purged)
             onMain(onDone)
         }
     }
@@ -308,18 +303,22 @@ class RecycleBinViewModel(
                 }
             }
             analytics?.trashPurged("all", total, purged, bytes, elapsedMs(started))
-            CleanupOpState.message.value = "已永久删除 $purged 张"
+            CleanupOpState.message.value = "已永久删除 $purged 张" + undeleted(total - purged)
         }
     }
+
+    private fun undeleted(count: Int): String = if (count > 0) "，$count 张删除失败，请稍后重试" else ""
 
     /** 换回压缩前的文件 */
     fun restoreOriginals(imageIds: Collection<Long>, onDone: () -> Unit) {
         appScope.launchCleanupOp("还原原图", demo) {
             val ids = imageIds.toList()
             var restored = 0
+            val failed = HashMap<SkipReason, Int>()
             progress("还原原图", ids.size) { report ->
                 ids.forEachIndexed { index, id ->
-                    if (compressor.restore(id)) restored++
+                    val problem = compressor.restore(id)
+                    if (problem == null) restored++ else failed.merge(problem, 1, Int::plus)
                     report(index + 1, ids.size)
                 }
                 // 归档过的重新隐藏
@@ -327,7 +326,7 @@ class RecycleBinViewModel(
             }
             analytics?.originalsRestored("recycle_bin", ids.size, restored)
             CleanupOpState.message.value =
-                if (restored == ids.size) "已还原 $restored 张原图" else "已还原 $restored 张，${ids.size - restored} 张还原失败：文件已变化、在回收站或无法访问"
+                listOfNotNull("已还原 $restored 张原图".takeIf { restored > 0 }, failed.failure("还原")).joinToString("；")
             onMain(onDone)
         }
     }
@@ -346,7 +345,7 @@ class RecycleBinViewModel(
                 }
             }
             analytics?.originalsDeleted("selected", deleted)
-            CleanupOpState.message.value = "已删除 $deleted 张原图"
+            CleanupOpState.message.value = "已删除 $deleted 张原图" + undeleted(ids.size - deleted)
             onMain(onDone)
         }
     }
@@ -358,7 +357,7 @@ class RecycleBinViewModel(
                 compressor.purgeAll { done -> report(done.coerceAtMost(total), total) }
             }
             analytics?.originalsDeleted("all", deleted)
-            CleanupOpState.message.value = "已删除 $deleted 张原图"
+            CleanupOpState.message.value = "已删除 $deleted 张原图" + undeleted(total - deleted)
         }
     }
 

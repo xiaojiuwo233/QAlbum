@@ -42,6 +42,14 @@ internal object FileOpsImpl {
     const val REPLACE_DENIED = 2
     const val REPLACE_IO = 3
     const val REPLACE_MISSING = 4
+    const val REPLACE_NO_SPACE = 5
+
+    /** 写不进去时的返回码 */
+    fun writeFailure(e: Exception): Int = when ((e as? ErrnoException ?: e.cause as? ErrnoException)?.errno) {
+        OsConstants.ENOSPC, OsConstants.EDQUOT -> REPLACE_NO_SPACE
+        OsConstants.EACCES, OsConstants.EPERM -> REPLACE_DENIED
+        else -> if (e is SecurityException) REPLACE_DENIED else REPLACE_IO
+    }
 
     /** [pathStats] 的状态 */
     const val PATH_PRESENT = 1L
@@ -327,10 +335,10 @@ internal object FileOpsImpl {
             }
             Os.rename(temp.path, target)
             return REPLACE_OK
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             temp.delete()
             if (backupCreated) File(backup).delete()
-            return REPLACE_IO
+            return writeFailure(e)
         }
     }
 
@@ -360,9 +368,9 @@ internal object FileOpsImpl {
             Os.rename(temp.path, target)
             File(backup).delete()
             return REPLACE_OK
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             temp.delete()
-            return REPLACE_IO
+            return writeFailure(e)
         }
     }
 
@@ -389,9 +397,9 @@ internal object FileOpsImpl {
             }
             Os.rename(temp.path, target)
             return REPLACE_OK
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             temp.delete()
-            return REPLACE_IO
+            return writeFailure(e)
         }
     }
 

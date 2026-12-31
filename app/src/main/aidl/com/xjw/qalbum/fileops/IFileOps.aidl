@@ -32,7 +32,7 @@ interface IFileOps {
     // 并行认图片，每个路径三个 int：格式（ImageType 的序号，-1 不是图片，-2 读不了）、宽、高
     int[] probeImages(in String[] paths) = 12;
     // 替换原图：核对 stamp，backup 非空时先备份，再把 content 写成临时文件、改名覆盖，修改时间设为 mtimeMs。
-    // 返回 0 成功，1 文件已变，2 路径不允许，3 读写失败
+    // 返回 0 成功，1 文件已变，2 没有权限，3 读写失败，5 存储空间不足
     int replaceFileChecked(String target, in ParcelFileDescriptor content, String backup, String stamp, long mtimeMs) = 13;
     // 还原原图：stamp 非空时核对 target，为空时要求它不存在；成功后删除 backup。返回码同上，4 备份不存在
     int restoreFileChecked(String backup, String target, String stamp, long mtimeMs) = 14;

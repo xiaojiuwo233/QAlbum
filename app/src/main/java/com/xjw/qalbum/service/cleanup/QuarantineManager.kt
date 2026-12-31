@@ -190,12 +190,7 @@ class QuarantineManager(
                 result
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 Timber.w(e, "Picture delete stopped")
-                val reason = when (e) {
-                    is RemoteException -> SkipReason.DISCONNECTED
-                    is SQLiteFullException -> SkipReason.NO_SPACE
-                    else -> SkipReason.FAILED
-                }
-                result += PictureDeleteResult.skipped(reason, total - done)
+                result += PictureDeleteResult.skipped(reasonOf(e), total - done)
                 result
             } finally {
                 bound.close()
@@ -218,14 +213,22 @@ class QuarantineManager(
         renames = renames,
     )
 
+    /** 中途出错的原因 */
+    private fun reasonOf(e: Exception): SkipReason = when (e) {
+        is RemoteException -> SkipReason.DISCONNECTED
+        is SQLiteFullException -> SkipReason.NO_SPACE
+        else -> SkipReason.FAILED
+    }
+
     /** 各访问方式下改名能不能移进回收站 */
     private val renameStates = ConcurrentHashMap<AccessMode, LinkedPictureOperations.RenameState>()
 
-    /** [restored] 恢复的图片，[groups] 恢复的组，[occupied] 原位置已有文件、没有恢复的组 */
+    /** [restored] 恢复的图片，[groups] 恢复的组，[occupied] 原位置已有文件、没有恢复的组，[failed] 恢复失败的组数与原因 */
     data class RestoreReport(
         val restored: List<Long> = emptyList(),
         val groups: List<Long> = emptyList(),
         val occupied: List<Long> = emptyList(),
+        val failed: Map<SkipReason, Int> = emptyMap(),
     )
 
     /**
@@ -240,9 +243,10 @@ class QuarantineManager(
         val groups = ArrayList<Long>()
         val occupied = ArrayList<Long>()
         val adopted = ArrayList<Long>()
+        val failed = HashMap<SkipReason, Int>()
         val provider = accessManager.current()
-        if (!provider.isAvailable()) return@withContext RestoreReport()
-        val bound = fileOpsClient.bind(provider.getAccessMode()) ?: return@withContext RestoreReport()
+        val bound = (if (provider.isAvailable()) fileOpsClient.bind(provider.getAccessMode()) else null)
+            ?: return@withContext RestoreReport(failed = mapOf(SkipReason.DISCONNECTED to quarantineIds.size))
         try {
             val operations = linkedOperations(bound)
             val done = AtomicInteger(0)
@@ -263,7 +267,7 @@ class QuarantineManager(
                                 adopted += results[k].archive
                             }
                             RestoreOutcome.OCCUPIED -> occupied += head.id
-                            RestoreOutcome.FAILED -> Unit
+                            RestoreOutcome.FAILED -> failed.merge(results[k].problem ?: SkipReason.FAILED, 1, Int::plus)
                         }
                     }
                 }
@@ -277,15 +281,19 @@ class QuarantineManager(
                 // 剩下的是同一张图的另几份，一轮只处理一份
                 rest = if (keepExisting) occupied.toList().also { occupied.clear() } else emptyList()
             }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            Timber.w(e, "Restore stopped")
+            val left = quarantineIds.size - groups.size - occupied.size - failed.values.sum()
+            if (left > 0) failed.merge(reasonOf(e), left, Int::plus)
         } finally {
             bound.close()
             // 接替归档旧记录的新图也归档
             if (adopted.isNotEmpty()) runCatching { archive.archive(adopted) }
             if (restored.isNotEmpty()) runCatching { archive.sync() }
-            Timber.i("Pictures restored: %d of %d groups (%d occupied) in %d ms", groups.size, quarantineIds.size, occupied.size,
-                System.currentTimeMillis() - started)
+            Timber.i("Pictures restored: %d of %d groups (%d occupied, failed %s) in %d ms", groups.size, quarantineIds.size, occupied.size,
+                failed, System.currentTimeMillis() - started)
         }
-        RestoreReport(restored, groups, occupied)
+        RestoreReport(restored, groups, occupied, failed)
     }
 
     /** 永久删除回收站记录，[records] 每组一行；文件没删掉的记录留着，下次再试。返回整组清除的组数 */

@@ -220,7 +220,7 @@ class CompressionCoordinator(
                 review.quality, review.maxSide, settings.compressKeepOriginal.first(),
             )
             if (review.remaining.isNotEmpty()) runner.compress(review.remaining, review.quality, review.maxSide, ruleId, from = "rest")
-            _messages.tryEmit(applyText(outcome, chosen.size, review.remaining.size))
+            _messages.tryEmit(applyText(outcome, review.remaining.size))
         }
     }
 
@@ -239,9 +239,9 @@ class CompressionCoordinator(
     fun restoreOriginal(imageId: Long) {
         if (demo?.blocks() == true) return
         appScope.launch {
-            val restored = compressor.restore(imageId)
-            analytics?.originalsRestored("detail", 1, if (restored) 1 else 0)
-            _messages.tryEmit(if (restored) "已还原原图" else "还原失败：文件已变化或无法访问")
+            val problem = compressor.restore(imageId)
+            analytics?.originalsRestored("detail", 1, if (problem == null) 1 else 0)
+            _messages.tryEmit(if (problem == null) "已还原原图" else "还原失败：${problem.text}")
         }
     }
 
@@ -296,11 +296,10 @@ class CompressionCoordinator(
         true
     }
 
-    private fun applyText(outcome: OriginalCompressor.Outcome, chosen: Int, remaining: Int): String {
+    private fun applyText(outcome: OriginalCompressor.Outcome, remaining: Int): String {
         val parts = ArrayList<String>()
         if (outcome.compressed > 0) parts += "已压缩 ${outcome.compressed} 张，节省 ${formatBytes(outcome.savedBytes)}"
-        val missed = chosen - outcome.compressed
-        if (missed > 0) parts += "$missed 张因文件变化或无法访问未替换"
+        if (outcome.failed > 0) parts += "${outcome.failed} 张未替换：${outcome.problems.text()}"
         if (remaining > 0) parts += "其余 $remaining 张在后台压缩"
         return parts.joinToString("；").ifEmpty { "未替换任何图片" }
     }

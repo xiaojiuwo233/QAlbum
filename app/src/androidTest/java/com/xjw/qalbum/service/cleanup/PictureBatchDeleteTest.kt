@@ -1,5 +1,6 @@
 package com.xjw.qalbum.service.cleanup
 
+import android.os.ParcelFileDescriptor
 import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
@@ -13,6 +14,7 @@ import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.fileops.BoundFileOps
 import com.xjw.qalbum.fileops.FileOpsImpl
+import com.xjw.qalbum.fileops.HeaderBatchCodec
 import com.xjw.qalbum.fileops.IFileOps
 import com.xjw.qalbum.fileops.InProcessFileOps
 import com.xjw.qalbum.fileops.inProcessFiles
@@ -326,6 +328,39 @@ class PictureBatchDeleteTest {
         assertEquals(0, db.int("SELECT COUNT(*) FROM quarantine"))
         assertEquals(0, trash.walk().count { it.isFile })
         assertEquals(1, db.int("SELECT COUNT(*) FROM images WHERE path = ? AND status = 'active'", twice.raw.path))
+    }
+
+    /** 恢复不了时说明原因，回收站里的那份留着 */
+    @Test
+    fun failedRestoresTellWhyAndKeepTheTrashCopy() = runBlocking {
+        val (families, ids) = seed(1)
+        val family = families.single()
+        val original = family.raw.readBytes()
+        moveToTrash(operations(manager()), ids)
+        suspend fun restore(files: IFileOps = InProcessFileOps(), keepExisting: Boolean = false) =
+            operations(manager(), BoundFileOps(files) {}).restore(trashedGroups().single(), keepExisting)
+
+        val full = object : IFileOps by InProcessFileOps(renames = false) {
+            override fun writeFileChecked(target: String, content: ParcelFileDescriptor, mtimeMs: Long) = FileOpsImpl.REPLACE_NO_SPACE
+        }
+        assertEquals(SkipReason.NO_SPACE, restore(full).problem)
+        // QQ 重新下载的文件读不了：不能用它代替回收站里的
+        family.raw.writeBytes(ByteArray(64) { 1 })
+        val locked = object : IFileOps by InProcessFileOps() {
+            override fun readHeaders(paths: Array<String>, n: Int) = HeaderBatchCodec.pack(paths.map { null })
+        }
+        assertEquals(LinkedPictureOperations.RestoreOutcome.OCCUPIED, restore(locked).outcome)
+        assertEquals(SkipReason.DENIED, restore(locked, keepExisting = true).problem)
+        assertEquals(4, trashedGroups().single().count { File(it.quarantinePath).isFile })
+
+        // QQ 留下的空文件不算占着原位置
+        family.raw.writeBytes(ByteArray(0))
+        assertEquals(LinkedPictureOperations.RestoreOutcome.RESTORED, restore().outcome)
+        assertArrayEquals(original, family.raw.readBytes())
+
+        moveToTrash(operations(manager()), ids)
+        File(trashedGroups().single().first().quarantinePath).delete()
+        assertEquals(SkipReason.LOST, restore().problem)
     }
 
     /** 原来的目录已不在，补建后送回 */

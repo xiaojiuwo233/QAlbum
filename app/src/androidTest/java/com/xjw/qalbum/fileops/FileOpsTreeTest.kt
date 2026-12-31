@@ -3,6 +3,8 @@ package com.xjw.qalbum.fileops
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,6 +34,7 @@ import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 import rikka.shizuku.Shizuku
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** 特权进程的连接与目录操作，在测试进程里执行 */
@@ -54,6 +57,19 @@ class FileOpsTreeTest {
         File(root, relative).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes)) }
 
     private val transport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
+
+    @Test
+    fun writeFailuresKeepTheirReason() {
+        val codes = listOf(OsConstants.ENOSPC, OsConstants.EACCES, OsConstants.EIO).map { FileOpsImpl.writeFailure(IOException(ErrnoException("write", it))) }
+        assertEquals(listOf(FileOpsImpl.REPLACE_NO_SPACE, FileOpsImpl.REPLACE_DENIED, FileOpsImpl.REPLACE_IO), codes)
+        // 目录不让写
+        val content = write("content", 8)
+        val locked = File(root, "locked").apply { mkdirs() }
+        Os.chmod(locked.path, 0x140)
+        val source = ParcelFileDescriptor.open(content, ParcelFileDescriptor.MODE_READ_ONLY)
+        assertEquals(FileOpsImpl.REPLACE_DENIED, FileOpsImpl.writeFileChecked("${locked.path}/Cache_1", source, 1_000))
+        Os.chmod(locked.path, 0x1C0)
+    }
 
     /** 外层目录进得去、缩略图读得到，都不算能读图片 */
     @Test
