@@ -21,6 +21,7 @@ import com.xjw.qalbum.service.cleanup.ImageFileManager
 import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.service.demo.DemoMode
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
+import com.xjw.qalbum.ui.common.SHARE_FAILED
 import com.xjw.qalbum.ui.common.formatCountExact
 import com.xjw.qalbum.ui.common.saveResultText
 import com.xjw.qalbum.ui.components.PreviewSnapshot
@@ -256,7 +257,7 @@ class QqSourceBrowseViewModel(
 
     fun share(id: Long, onReady: (ExternalViewTarget) -> Unit) {
         if (demo.blocks()) return
-        viewModelScope.launch { imageFiles.prepareShare(id)?.let(onReady) }
+        viewModelScope.launch { imageFiles.prepareShare(id)?.let(onReady) ?: run { _message.value = SHARE_FAILED } }
     }
 
     /** 归档或取消归档，[onDone] 返回之后是否还在这里显示 */

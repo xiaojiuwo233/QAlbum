@@ -8,7 +8,7 @@ import com.xjw.qalbum.imageRow
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 格子可以改读的更小版本 */
+/** 格子与看图可以改读的其他版本 */
 class SmallerVersionsTest {
     private val paths = familyPaths("0".repeat(32))
     private val img = paths[0]
@@ -37,7 +37,13 @@ class SmallerVersionsTest {
     }
 
     @Test
-    fun `缩略图本身与非 QQ 命名的图片不找其他版本`() {
+    fun `看图时先读更清晰的版本`() {
+        assertEquals(listOf("$raw.jpg", img, "$img.jpg", hd, "$hd.jpg", thumb, "$thumb.jpg"), otherVersions(entity(raw, "chatraw")))
+        assertEquals(emptyList<String>(), otherVersions(entity("$CHATPIC/temp/x.jpg", "temp")))
+    }
+
+    @Test
+    fun `缩略图本身与非 QQ 命名的图片不找更小的版本`() {
         assertEquals(emptyList<String>(), smallerVersions(entity(hd, "chatthumb"), tile))
         assertEquals(emptyList<String>(), smallerVersions(entity("$CHATPIC/temp/x.jpg", "temp"), tile))
     }

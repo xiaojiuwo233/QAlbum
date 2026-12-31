@@ -9,6 +9,9 @@ import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.pow
 
+/** 规则页与聊天来源页共用 */
+internal const val SHARE_FAILED = "分享失败：文件已变化或无法访问"
+
 // 格式化对象只在主线程使用
 
 private val dateTimeFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)

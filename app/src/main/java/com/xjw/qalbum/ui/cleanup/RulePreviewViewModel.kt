@@ -21,6 +21,7 @@ import com.xjw.qalbum.service.cleanup.rules.RuleScope
 import com.xjw.qalbum.service.cleanup.rules.RuleSql
 import com.xjw.qalbum.service.cleanup.rules.SqlPart
 import com.xjw.qalbum.service.demo.DemoMode
+import com.xjw.qalbum.ui.common.SHARE_FAILED
 import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
@@ -187,7 +188,7 @@ class RulePreviewViewModel(
 
     fun share(id: Long, onReady: (ExternalViewTarget) -> Unit) {
         if (demo.blocks()) return
-        viewModelScope.launch { imageFiles.prepareShare(id)?.let(onReady) }
+        viewModelScope.launch { imageFiles.prepareShare(id)?.let(onReady) ?: run { _message.value = SHARE_FAILED } }
     }
 
     /** 保存到相册；[alsoTrash] 为真时保存后按本规则移入回收站 */

@@ -182,8 +182,8 @@ fun QqSourceBrowseScreen(
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
         viewModel.consumeMessage()
-        // 清空消息会重启这个副作用，所以在页面范围里显示
-        scope.launch { snackbar.showSnackbar(text) }
+        // 看图时提示条会被挡住。清空消息会重启这个副作用，所以在页面范围里显示
+        if (preview != null) Toast.makeText(context, text, Toast.LENGTH_SHORT).show() else scope.launch { snackbar.showSnackbar(text) }
     }
     LaunchedEffect(repositoryMessage) {
         val text = repositoryMessage ?: return@LaunchedEffect

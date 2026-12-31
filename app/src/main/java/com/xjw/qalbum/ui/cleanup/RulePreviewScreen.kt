@@ -1,5 +1,6 @@
 package com.xjw.qalbum.ui.cleanup
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -134,7 +135,8 @@ fun RulePreviewScreen(
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
         viewModel.consumeMessage()
-        scope.launch { snackbar.showSnackbar(text) }
+        // 看图时提示条会被挡住
+        if (preview != null) Toast.makeText(context, text, Toast.LENGTH_SHORT).show() else scope.launch { snackbar.showSnackbar(text) }
     }
     ReturnToTop(gridState, key = sort.name, viewModel.locator::isActive)
     // 操作或压缩后更新看图清单

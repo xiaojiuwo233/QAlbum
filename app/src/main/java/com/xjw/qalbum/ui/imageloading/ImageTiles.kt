@@ -95,7 +95,7 @@ class ImageTileSources internal constructor(
                 is ImageEntityModel -> {
                     val entity = model.entity
                     if (entity.isAnimated || entity.mime == "image/gif") return@withContext null
-                    fastPath.openRead(entity.path) ?: cachedCopy(entityDiskKey(entity))
+                    fastPath.openRead(entity.path) ?: cachedCopy(entityDiskKey(entity)) ?: otherVersions(entity).firstNotNullOfOrNull { fastPath.openRead(it) }
                 }
                 is FileAccessPath -> File(model.path).takeIf { it.canRead() }
                     ?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }

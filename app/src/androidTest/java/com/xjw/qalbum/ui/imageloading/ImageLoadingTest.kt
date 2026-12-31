@@ -31,7 +31,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.InputStream
 
-/** 图片加载：直接解码特权进程打开的文件，格子先读更小的版本，连接就绪前读过的存入缓存 */
+/** 图片加载：直接解码特权进程打开的文件，格子先读更小的版本，看图在读不了时换一个版本，连接就绪前读过的存入缓存 */
 @RunWith(AndroidJUnit4::class)
 class ImageLoadingTest {
     @get:Rule
@@ -58,6 +58,21 @@ class ImageLoadingTest {
         assertEquals(1, ratio(load(ImageEntityModel(image, tile = true))))
         assertEquals(4, ratio(load(ImageEntityModel(image))))
         assertEquals(emptyList<String>(), slowReads)
+    }
+
+    /** 扫描之后原图被 QQ 删掉或不再让读：看图改读还在的版本，都没有才算失败 */
+    @Test
+    fun theViewerShowsAnotherVersionWhenItsFileIsGone() = runBlocking {
+        val (preview, original, _, hd) = familyPaths(md5(2), root.path)
+        write(preview, solidJpeg(400, 100))
+        write(hd, solidJpeg(100, 100))
+        val image = imageRow(original, "chatraw")
+        assertEquals(4, ratio(load(ImageEntityModel(image))))
+        File(preview).delete()
+        write(original, ByteArray(0))
+        assertEquals(1, ratio(load(ImageEntityModel(image))))
+        File(hd).delete()
+        assertTrue(runCatching { load(ImageEntityModel(image)) }.isFailure)
     }
 
     @Test

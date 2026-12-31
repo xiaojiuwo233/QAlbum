@@ -57,7 +57,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 图片的读取入口。依次尝试特权进程的描述符（[FdFastPath]）、磁盘缓存、[FileAccessProvider]，最后一种读到后存进磁盘缓存。
- * [tile] 为真时优先读同一张图更小的版本，比读原图快得多
+ * [tile] 为真时优先读同一张图更小的版本，比读原图快得多；否则只在读不了时改读其他版本
  */
 data class ImageEntityModel(val entity: ImageEntity, val tile: Boolean = false)
 
@@ -231,15 +231,22 @@ private class ImageEntityFetcher(
     override suspend fun fetch(): FetchResult {
         val entity = data.entity
         if (demo.current()) return demoResult(entity.demoSeed, entity.width, entity.height, options)
-        // 更小的版本不一定存在，QQ 留下的空文件也跳过
         val smaller = if (data.tile) smallerVersions(entity, options.size) else emptyList()
-        for (path in smaller + entity.path) {
+        firstReadable(smaller + entity.path)?.let { return it }
+        diskCache?.let { cachedByProvider(it, entity) }?.let { return it }
+        // 扫描之后被 QQ 删掉或不再让读
+        if (!data.tile) firstReadable(otherVersions(entity))?.let { return it }
+        return streamResult(acquireProviderStream(accessManager, entity.path))
+    }
+
+    /** 这些版本不一定存在，QQ 留下的空文件也跳过 */
+    private suspend fun firstReadable(paths: List<String>): FetchResult? {
+        for (path in paths) {
             val file = fastPath.openRead(path) ?: continue
             if (file.statSize > 0) return fdResult(file)
             file.close()
         }
-        diskCache?.let { cachedByProvider(it, entity) }?.let { return it }
-        return streamResult(acquireProviderStream(accessManager, entity.path))
+        return null
     }
 
     /** 读磁盘缓存，没有就读文件并存下；存不了时返回 null */
@@ -390,6 +397,16 @@ internal fun smallerVersions(entity: ImageEntity, size: Size): List<String> {
     val tiny = if (requested <= SMALL_THUMB_PX) plain else emptyList()
     val preview = if (entity.sourceType == "chatraw") family.filter { "/chatimg/" in it } else emptyList()
     return tiny + hd + preview
+}
+
+/** 看图时 [entity] 的文件读不了，可以改读的其他版本，清晰的在前 */
+internal fun otherVersions(entity: ImageEntity): List<String> = QqCachePaths.familyPaths(entity.path).filter { it != entity.path }.sortedBy { path ->
+    when {
+        "/chatraw/" in path -> 0
+        "/chatimg/" in path -> 1
+        QqCachePaths.stripAlias(path).endsWith("_hd") -> 2
+        else -> 3
+    }
 }
 
 /** QQ 普通缩略图的长边约 198 像素，格子更大时不用 */
