@@ -5,28 +5,32 @@ import com.xjw.qalbum.analytics.scheduledCleanup
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.dao.RuleStats
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.service.cleanup.PictureDeleteResult
 import com.xjw.qalbum.ui.common.formatBytes
 import com.xjw.qalbum.ui.common.formatDateTime
 import kotlinx.coroutines.flow.first
 
 /**
  * 定时清理：把选中的规则命中的图依次移入回收站。没有文件访问时跳过；关了高级功能时不执行按聊天的规则。
- * [accessError] 是文件访问不可用的原因，[trash] 移入回收站并返回张数
+ * [accessError] 是文件访问不可用的原因，[trash] 移入回收站
  */
 class ScheduledCleanup(
     private val settings: SettingsRepository,
     private val db: AppDatabase,
     private val accessError: suspend () -> String?,
-    private val trash: suspend (ids: List<Long>, title: String, linkedVersions: Boolean) -> Int,
+    private val trash: suspend (ids: List<Long>, title: String, linkedVersions: Boolean) -> PictureDeleteResult,
     private val analytics: Analytics? = null,
 ) {
-    /** [moved] 移入的张数，[parts] 各规则的结果，[skipped] 没有执行的原因 */
-    data class Summary(val moved: Int, val bytes: Long, val parts: List<String>, val skipped: String? = null) {
+    /** [moved] 移入的张数，[parts] 各规则的结果，[result] 各规则合计，[skipped] 没有执行的原因 */
+    data class Summary(
+        val moved: Int, val bytes: Long, val parts: List<String>, val skipped: String? = null, val result: PictureDeleteResult = PictureDeleteResult(),
+    ) {
         val text: String
             get() = when {
                 skipped != null -> "未执行：$skipped"
-                moved == 0 -> "没有符合条件的图片"
-                else -> "移入回收站 $moved 张，约 ${formatBytes(bytes)}：" + parts.joinToString("、")
+                result == PictureDeleteResult() -> "没有符合条件的图片"
+                moved == 0 -> result.message()
+                else -> "移入回收站 $moved 张，约 ${formatBytes(bytes)}：" + parts.joinToString("、") + result.leftover()
             }
     }
 
@@ -58,20 +62,21 @@ class ScheduledCleanup(
 
     private suspend fun trashAll(rules: List<CleanupRule>, now: Long): Summary {
         val dao = db.cleanupRuleDao()
-        var moved = 0
+        var result = PictureDeleteResult()
         var bytes = 0L
         val parts = ArrayList<String>()
         for (rule in rules) {
             val part = rule.where(optionOf(rule), now)
             val stats = dao.stats(RuleSql.stats(part, rule.scope))
             if (stats.count == 0) continue
-            val done = trash(dao.ids(RuleSql.ids(part)), rule.title, rule.scope == RuleScope.PICTURE)
+            val trashed = trash(dao.ids(RuleSql.ids(part)), rule.title, rule.scope == RuleScope.PICTURE)
+            result += trashed
+            val done = trashed.selectedProcessed
             if (done == 0) continue
-            moved += done
             bytes += stats.bytes * done / stats.count
             parts += "${rule.title} $done 张"
         }
-        return Summary(moved, bytes, parts)
+        return Summary(result.selectedProcessed, bytes, parts, result = result)
     }
 
     companion object {

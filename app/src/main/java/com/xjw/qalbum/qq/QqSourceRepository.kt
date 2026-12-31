@@ -405,7 +405,7 @@ class QqSourceRepository(
                     PictureDeleteOptions(linkedVersions, includeShared), "按 QQ 图片来源清理", scope,
                     onProgress = { done, total -> _progress.value = QqSourceProgress(label, done.toLong(), total.toLong(), false) },
                     from = "chat_scope",
-                ).message()
+                ).message(withFiles = true)
             } finally {
                 _progress.value = null
             }

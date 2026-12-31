@@ -26,6 +26,7 @@ import com.xjw.qalbum.ui.common.saveResultText
 import com.xjw.qalbum.ui.components.PreviewSnapshot
 import com.xjw.qalbum.ui.components.ScrollDirectory
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
+import com.xjw.qalbum.service.cleanup.PictureDeleteResult
 import com.xjw.qalbum.service.cleanup.rules.CleanupRule
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem
 import com.xjw.qalbum.ui.gallery.GalleryTimelineItem.Photo
@@ -272,25 +273,27 @@ class QqSourceBrowseViewModel(
     val deleteProgress: StateFlow<PurgeProgress?> = _deleteProgress.asStateFlow()
 
     /** [notify] 为假时不提示，看图页自己显示结果 */
-    fun moveToTrash(ids: Collection<Long>, notify: Boolean = true, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
+    fun moveToTrash(ids: Collection<Long>, notify: Boolean = true, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (PictureDeleteResult) -> Unit = {}) {
         if (ids.isEmpty() || demo.blocks()) return
         appScope.launch {
             val result = tasks.withProgress("移入回收站", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantine.quarantinePictures(ids, options, "按 QQ 来源手动删除", scopeIds.value, onProgress = progress, from = "chat")
             }
-            if (notify) _message.value = result.message()
-            withContext(Dispatchers.Main) { onDone(result.selectedProcessed) }
+            if (notify) _message.value = result.message(withFiles = true)
+            withContext(Dispatchers.Main) { onDone(result) }
         }
     }
 
-    fun deletePermanently(ids: Collection<Long>, notify: Boolean = true, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
+    fun deletePermanently(
+        ids: Collection<Long>, notify: Boolean = true, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (PictureDeleteResult) -> Unit = {},
+    ) {
         if (ids.isEmpty() || demo.blocks()) return
         appScope.launch {
             val result = tasks.withProgress("永久删除", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantine.deletePicturesPermanently(ids, options, scopeIds.value, onProgress = progress, from = "chat")
             }
-            if (notify) _message.value = result.message(permanent = true)
-            withContext(Dispatchers.Main) { onDone(result.selectedProcessed) }
+            if (notify) _message.value = result.message(permanent = true, withFiles = true)
+            withContext(Dispatchers.Main) { onDone(result) }
         }
     }
 
@@ -306,7 +309,7 @@ class QqSourceBrowseViewModel(
             val options = PictureDeleteOptions(linkedVersions = whole && stackedNow(), includeShared = true)
             val saved = imageFiles.exportAll(ids, subdir, from = "chat", thenTrash = alsoTrash)
             val trashed = if (alsoTrash) {
-                refreshGate.hold { quarantine.quarantinePictures(saved, options, "保存后移入回收站") }.selectedProcessed
+                refreshGate.hold { quarantine.quarantinePictures(saved, options, "保存后移入回收站") }
             } else {
                 null
             }
@@ -431,10 +434,3 @@ class QqSourceBrowseViewModel(
 
 /** [counts] 为 null 时正在统计；[auto] 为真时以后的新图也自动归档 */
 data class QqArchiveRequest(val ids: QqScopeIds, val counts: QqArchiveCounts?, val auto: Boolean = false)
-
-/** 删除结果，说明跳过的原因 */
-internal fun removalMessage(action: String, done: Int, total: Int): String = when {
-    done == 0 -> "${action.removePrefix("已")}失败：图片已归档或无法访问"
-    done < total -> "$action $done 张；${total - done} 张已归档或无法访问，未处理"
-    else -> "$action $done 张"
-}

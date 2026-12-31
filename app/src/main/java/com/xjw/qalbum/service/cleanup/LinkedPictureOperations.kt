@@ -25,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.system.ErrnoException
+import android.system.OsConstants
 import java.io.FileOutputStream
 import com.xjw.qalbum.fileops.HeaderBatchCodec
 import com.xjw.qalbum.service.indexer.MagicBytesDetector
@@ -57,7 +59,9 @@ internal class LinkedPictureOperations(
         var records: List<QuarantineEntity> = emptyList()
         var thumbnail: String? = null
         var settled = false
-        var result = PictureDeleteResult(skipped = 1)
+        var result = skipped(group.blocked ?: SkipReason.CHANGED)
+
+        fun skipped(reason: SkipReason) = PictureDeleteResult.skipped(reason, group.selectedIds.size)
     }
 
     /** [archived] 为真时归档的图也可移入 */
@@ -70,8 +74,7 @@ internal class LinkedPictureOperations(
      */
     private suspend fun isolate(groups: List<PictureFileGroup>, reason: String, expiresAt: Long, thumbnails: Boolean, archived: Boolean,
         then: suspend (List<Item>) -> Unit = {}): List<Item> {
-        val registered = timer.measure("register") { register(groups) }
-        val items = groups.indices.map { Item(groups[it], registered[it]) }
+        val items = timer.measure("register") { register(groups) }
         val claimed = items.filter { it.rows.isNotEmpty() && it.rows.size == it.group.assets.size && inFlight.claim(it.rows.map { r -> r.id }) }
         try {
             val logged = timer.measure("log") { db.withTransaction {
@@ -102,17 +105,16 @@ internal class LinkedPictureOperations(
             val records = open.flatMap { it.records }
             // 已知改名移不进来就直接复制
             val tryRename = !renames.refused
-            val direct = if (tryRename) timer.measure("move") { move(records.map { it.originalPath }, records.map { it.quarantinePath }, records.map { it.sourceStamp!! }) }.toMutableList()
-                else MutableList(records.size) { false }
+            val direct = if (tryRename) timer.measure("move") { move(records.map { it.originalPath }, records.map { it.quarantinePath }, records.map { it.sourceStamp!! }) }
+                else List(records.size) { false }
             if (tryRename && records.size >= RENAME_PROBE && direct.none { it }) {
                 renames.refused = true
                 Timber.i("Trash renames refused, copying from now on")
             }
-            val failed = records.indices.filter { !direct[it] }
+            val refused = records.filterIndexed { i, _ -> !direct[i] }
             val mtimes = open.flatMap { it.group.assets }.associate { it.path to it.mtime }
-            if (failed.isNotEmpty()) timer.measure("copy") { copyAll(failed.map { records[it] }, mtimes) }.forEachIndexed { k, ok -> direct[failed[k]] = ok }
-            val moved = records.indices.associate { records[it].id to direct[it] }
-            val complete = open.filter { item -> item.records.all { moved.getValue(it.id) } }
+            val problems = if (refused.isEmpty()) emptyMap() else timer.measure("copy") { copyAll(refused, mtimes) }
+            val complete = open.filter { it.records.first().groupId !in problems }
             if (complete.isNotEmpty()) timer.measure("finalize") { withContext(NonCancellable) { db.withTransaction {
                 val ids = complete.flatMap { it.records }.map { it.imageId }
                 check(ids.chunked(SQL_CHUNK).sumOf { images.finalizeQuarantine(it) } == ids.size)
@@ -125,7 +127,7 @@ internal class LinkedPictureOperations(
             }
             for (item in open) if (!item.settled) {
                 val outcome = withContext(NonCancellable) { settle(item) }
-                item.result = PictureDeleteResult(files = outcome, skipped = if (outcome == 0) 1 else 0, partial = if (outcome > 0) 1 else 0)
+                item.result = if (outcome > 0) PictureDeleteResult(files = outcome, partial = 1) else item.skipped(problems.getValue(item.records.first().groupId))
             }
             then(complete)
             return items
@@ -170,29 +172,46 @@ internal class LinkedPictureOperations(
 
     private fun List<Item>.sum(): PictureDeleteResult = fold(PictureDeleteResult()) { total, item -> total + item.result }
 
-    /** 改名移不进的改为复制：几个文件同时进行，核对原文件没变后再整批删除；原文件变了或删不掉时整组回滚 */
-    private suspend fun copyAll(records: List<QuarantineEntity>, mtimes: Map<String, Long>): List<Boolean> {
-        val copied = chunks(records.size, 1, background) { page -> page.map { copyOne(records[it], mtimes[records[it].originalPath]) } }
-        val candidates = records.indices.filter { copied[it] }
-        val after = states(candidates.map { records[it].originalPath })
-        val unchanged = candidates.filterIndexed { k, i -> after[k]?.stamp == records[i].sourceStamp }
-        // 原文件变了，副本作废
-        candidates.filterIndexed { k, i -> after[k]?.stamp != records[i].sourceStamp }.forEach { runCatching { File(records[it].quarantinePath).delete() } }
-        val deleted = delete(unchanged.map { records[it].originalPath }, unchanged.map { records[it].sourceStamp!! })
-        val result = BooleanArray(records.size)
-        unchanged.forEachIndexed { k, i -> result[i] = deleted[k] }
-        return result.toList()
+    /**
+     * 改名移不进的改为复制，返回没移走的组与原因。复制要先占一份空间，所以分批进行，每批复制完就删原文件；
+     * 组里有一个没复制好，整组的原文件都不动，免得几个版本分在两处
+     */
+    private suspend fun copyAll(records: List<QuarantineEntity>, mtimes: Map<String, Long>): Map<String?, SkipReason> {
+        val problems = HashMap<String?, SkipReason>()
+        val waiting = ArrayDeque(records.groupBy { it.groupId }.values)
+        while (waiting.isNotEmpty()) {
+            val room = directory.usableSpace / 4 * 3
+            val batch = ArrayList(waiting.removeFirst())
+            var bytes = batch.sumOf { it.size }
+            if (bytes > room) {
+                problems[batch.first().groupId] = SkipReason.NO_SPACE
+                continue
+            }
+            while (waiting.isNotEmpty()) {
+                bytes += waiting.first().sumOf { it.size }
+                if (bytes > minOf(room, COPY_BATCH_BYTES)) break
+                batch += waiting.removeFirst()
+            }
+            val copied = chunks(batch.size, 1, background) { page -> page.map { copyOne(batch[it], mtimes[batch[it].originalPath]) } }
+            batch.zip(copied) { record, problem -> if (problem != null) problems[record.groupId] = problem }
+            // 复制期间原文件变了的，副本作废
+            batch.zip(states(batch.map { it.originalPath })) { record, now -> if (now?.stamp != record.sourceStamp) problems[record.groupId] = SkipReason.CHANGED }
+            val (kept, whole) = batch.partition { it.groupId in problems }
+            kept.forEach { runCatching { File(it.quarantinePath).delete() } }
+            whole.zip(delete(whole.map { it.originalPath }, whole.map { it.sourceStamp!! })) { record, gone -> if (!gone) problems[record.groupId] = SkipReason.DENIED }
+        }
+        return problems
     }
 
-    /** 复制一个文件到回收站，大小一致且修改时间没变才算成功，否则删掉副本 */
-    private suspend fun copyOne(record: QuarantineEntity, mtime: Long?): Boolean {
+    /** 复制一个文件到回收站，成功时为 null，否则删掉副本并返回原因 */
+    private suspend fun copyOne(record: QuarantineEntity, mtime: Long?): SkipReason? {
         val dest = File(record.quarantinePath)
         var created = false
         try {
-            val input = bound.callWithTimeout(onAbandoned = { it?.close() }) { it.openRead(record.originalPath) } ?: return false
+            val input = bound.callWithTimeout(onAbandoned = { it?.close() }) { it.openRead(record.originalPath) } ?: return SkipReason.DENIED
             ParcelFileDescriptor.AutoCloseInputStream(input).use { stream ->
                 // 不能把 Os.open 的描述符包成输出流：关流时不会关掉它，删掉的文件会一直占着空间
-                if (!dest.createNewFile()) return false
+                if (!dest.createNewFile()) return SkipReason.FAILED
                 created = true
                 FileOutputStream(dest).use { out ->
                     // 优先在内核里复制，不支持时接着普通读写
@@ -210,15 +229,15 @@ internal class LinkedPictureOperations(
                     out.fd.sync()
                 }
             }
-            if (dest.length() != record.size) return false
+            if (dest.length() != record.size) return SkipReason.CHANGED
             mtime?.let { dest.setLastModified(it) }
             created = false
-            return true
+            return null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.w(e, "Trash copy failed: %s", record.originalPath)
-            return false
+            return if ((e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC) SkipReason.NO_SPACE else SkipReason.FAILED
         } finally {
             if (created) runCatching { dest.delete() }
         }
@@ -461,8 +480,8 @@ internal class LinkedPictureOperations(
         records.forEach { it.thumbnailPath?.let { path -> runCatching { File(path).delete() } } }
     }
 
-    /** 把组里还没入库的文件登记入库，返回各组的图片行；有文件认不出格式的组为空 */
-    private suspend fun register(groups: List<PictureFileGroup>): List<List<ImageEntity>> {
+    /** 把组里还没入库的文件登记入库；读不了或认不出格式的留在原处 */
+    private suspend fun register(groups: List<PictureFileGroup>): List<Item> {
         val newAssets = groups.flatMap { group -> group.assets.filter { it.id == null } }
         val types = HashMap<String, MagicBytesDetector.ImageType>()
         for (page in newAssets.chunked(200)) {
@@ -470,7 +489,7 @@ internal class LinkedPictureOperations(
             val headers = HeaderBatchCodec.unpack(packed, page.size)
             for (i in page.indices) headers[i]?.let { h -> MagicBytesDetector.detect(h)?.let { types[page[i].path] = it } }
         }
-        val usable = groups.filter { group -> group.assets.all { it.id != null || it.path in types } }
+        val usable = groups.map { group -> group.copy(assets = group.assets.filter { it.id != null || it.path in types }) }
         return db.withTransaction {
         val now = System.currentTimeMillis()
         val drafts = usable.flatMap { group -> group.assets.filter { it.id == null } }.map { asset ->
@@ -481,8 +500,7 @@ internal class LinkedPictureOperations(
         }
         for (page in drafts.chunked(200)) images.insertAll(page)
         val rows = usable.flatMap { group -> group.assets.map { it.path } }.chunked(200).flatMap { images.getAnyByPaths(it) }.associateBy { it.path }
-        val included = usable.mapTo(HashSet()) { it.key }
-        groups.map { group -> if (group.key in included) group.assets.mapNotNull { rows[it.path] } else emptyList() }
+        usable.map { group -> Item(group, group.assets.mapNotNull { rows[it.path] }) }
         }
     }
 
@@ -529,6 +547,8 @@ internal class LinkedPictureOperations(
         /** 一批里至少这么多个文件都改名失败，才认定改名移不进来 */
         const val RENAME_PROBE = 10
         const val COPY_BUFFER = 256 * 1024
+        /** 复制一批的大小上限，存储快满时按剩余空间更小 */
+        const val COPY_BATCH_BYTES = 64L * 1024 * 1024
 
         /** 缩略图与复制用的低优先级线程，删除期间浏览图片优先 */
         val background: CoroutineDispatcher by lazy {

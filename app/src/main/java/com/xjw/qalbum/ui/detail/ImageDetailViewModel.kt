@@ -177,18 +177,18 @@ class ImageDetailViewModel(
         val whole = archiveOnly || (stacked && image.id == pageId)
         val trashed = quarantineManager.quarantinePictures(
             listOf(image.id), PictureDeleteOptions(linkedVersions = whole, includeShared = true, includeArchived = archiveOnly), "保存后移入回收站",
-        ).selectedProcessed > 0
-        _toast.value = if (trashed) "已保存并移入回收站" else "已保存，移入回收站失败"
+        )
+        _toast.value = if (trashed.selectedProcessed > 0) "已保存并移入回收站" else "已保存，${trashed.message()}"
     }
 
     fun moveCurrentToTrash(options: PictureDeleteOptions = PictureDeleteOptions(), onExhausted: () -> Unit = {}) = operate(onExhausted) { image, _ ->
         _toast.value = quarantineManager
-            .quarantinePictures(listOf(image.id), options.copy(includeArchived = archiveOnly), "用户手动删除", from = "detail").message()
+            .quarantinePictures(listOf(image.id), options.copy(includeArchived = archiveOnly), "用户手动删除", from = "detail").message(withFiles = true)
     }
 
     fun deleteCurrentPermanently(options: PictureDeleteOptions = PictureDeleteOptions(), onExhausted: () -> Unit = {}) = operate(onExhausted) { image, _ ->
         _toast.value = quarantineManager
-            .deletePicturesPermanently(listOf(image.id), options.copy(includeArchived = archiveOnly), from = "detail").message(permanent = true)
+            .deletePicturesPermanently(listOf(image.id), options.copy(includeArchived = archiveOnly), from = "detail").message(permanent = true, withFiles = true)
     }
 
     fun compress() {

@@ -80,7 +80,6 @@ import com.xjw.qalbum.ui.anim.aboveSharedImages
 import com.xjw.qalbum.ui.anim.sharedContainer
 import com.xjw.qalbum.ui.anim.untilScrolled
 import com.xjw.qalbum.ui.cleanup.PurgeProgressDialog
-import com.xjw.qalbum.ui.common.deleteResultText
 import com.xjw.qalbum.ui.components.BackButton
 import com.xjw.qalbum.ui.components.ConnectedChoiceRow
 import com.xjw.qalbum.ui.components.DeleteImagesDialog
@@ -325,11 +324,11 @@ private fun SelectionDialogs(
             onDismiss = onClose,
             onTrash = { options ->
                 onClose()
-                viewModel.moveImagesToTrash(ids, options) { finish(deleteResultText("已移入回收站", it, ids.size)) }
+                viewModel.moveImagesToTrash(ids, options) { finish(it.message()) }
             },
             onPermanent = { options ->
                 onClose()
-                viewModel.deleteImagesPermanently(ids, options) { finish(deleteResultText("已永久删除", it, ids.size)) }
+                viewModel.deleteImagesPermanently(ids, options) { finish(it.message(permanent = true)) }
             },
         )
         SelectionDialog.SAVE -> SaveToAlbumSheet(

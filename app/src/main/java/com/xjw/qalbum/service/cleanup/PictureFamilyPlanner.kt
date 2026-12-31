@@ -24,17 +24,21 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
         consume: suspend (List<PictureFileGroup>) -> Unit,
     ) {
         val seen = HashSet<String>()
+        val planned = HashSet<Long>()
         val selected = ids.toHashSet()
         val visible = if (options.includeArchived) setOf("active", "thumbnail_trash", "archived") else setOf("active", "thumbnail_trash")
         for (chunk in ids.distinct().chunked(CHUNK)) {
             currentCoroutineContext().ensureActive()
             val started = SystemClock.elapsedRealtime()
-            val seeds = db.imageDao().getAnyByIds(chunk).filter { it.status in visible }
-            if (seeds.isEmpty()) continue
+            val (seeds, hidden) = db.imageDao().getAnyByIds(chunk).partition { it.status in visible }
+            // 排队期间归档或移走了的；前一批里连同处理了的不算
+            val gone = hidden.filter { it.id !in planned }
+                .map { PictureFileGroup(it.path, setOf(it.id), emptyList(), if (it.isArchived) SkipReason.ARCHIVED else SkipReason.CHANGED) }
             val batch = Batch(bound, seeds)
             if (options.linkedVersions) batch.expand(options.sameMessage) else batch.single()
             batch.completeFiles()
-            val groups = batch.groups(selected, seen, visible, options, scope)
+            val groups = gone + batch.groups(selected, seen, visible, options, scope)
+            groups.forEach { planned += it.selectedIds }
             timer.add("plan", SystemClock.elapsedRealtime() - started)
             timer.add("plan.files", batch.owner.size.toLong())
             consume(groups)
@@ -49,8 +53,6 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
         /** 磁盘状态，格式同 statFiles */
         private val states = HashMap<String, String>()
         private val families = HashSet<Long>()
-        /** 目录读不出的家族，所在的组不可用 */
-        private val unreadable = HashSet<Long>()
         /** 列过的目录与前缀：符合却没列到的文件就是不在 */
         private val listed = HashMap<String, MutableSet<String>>()
         private val seedPaths = seeds.mapTo(HashSet()) { it.path }
@@ -144,10 +146,8 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                     val name = line.substring(first + 1, second)
                     val state = line.substring(second + 1)
                     if (name.isEmpty()) {
-                        if (state != "M") {
-                            unreadable += family
-                            failed += line.substring(0, first).toInt()
-                        }
+                        // 读不了的目录里就算有别的版本也动不了，留在原处
+                        if (state != "M") failed += line.substring(0, first).toInt()
                         continue
                     }
                     val path = "$dir/$name"
@@ -235,7 +235,6 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
         ): List<PictureFileGroup> {
             val components = owner.keys.groupBy { find(owner.getValue(it)) }.values
                 .filter { paths -> paths.any { rows[it]?.id in selected } }
-            val blocked = unreadable.mapTo(HashSet()) { find("f$it") }
             val shared = if (options.includeShared || uncertain) emptySet() else timer.measure("plan.contexts") { shared(components, scope) }
             val groups = ArrayList<PictureFileGroup>()
             for (paths in components) {
@@ -244,29 +243,30 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                 if (!seen.add(key)) continue
                 val records = paths.mapNotNull { rows[it] }
                 val protected = records.any { it.isArchived && !options.includeArchived }
-                var unavailable = uncertain || records.any { it.status !in visible && it.status != "missing" } ||
-                    find(owner.getValue(paths.first())) in blocked
+                var problem = SkipReason.CHANGED.takeIf { uncertain || records.any { it.status !in visible && it.status != "missing" } }
                 val assets = ArrayList<PictureAsset>()
-                if (!unavailable) for (path in paths) {
+                if (problem == null) for (path in paths) {
                     val parts = states[path].orEmpty().split('|')
                     if (parts.firstOrNull() == "M") continue
-                    if (parts.size != 4 || parts[0] != "S") { unavailable = true; continue }
-                    val size = parts[1].toLongOrNull()
-                    val mtime = parts[2].toLongOrNull()
-                    if (size == null || mtime == null) { unavailable = true; continue }
                     val old = rows[path]
+                    if (parts.size != 4 || parts[0] != "S") {
+                        // 没选中的版本读不了时留在原处
+                        if (old?.id in chosen) problem = SkipReason.DENIED
+                        continue
+                    }
+                    val size = parts[1].toLong()
+                    val mtime = parts[2].toLong()
                     // 扫描不收空文件
                     if (old == null && size == 0L) continue
-                    if (old != null && (!old.isSameFile(size, mtime) || old.status == "missing")) { unavailable = true; continue }
+                    if (old != null && (!old.isSameFile(size, mtime) || old.status == "missing")) { problem = problem ?: SkipReason.CHANGED; continue }
                     assets += PictureAsset(old?.id, path, old?.sourceType ?: cacheType(path) ?: "unknown", size, old?.mtime ?: mtime, parts[3])
                 }
-                val block = when {
-                    protected -> PictureFileGroup.Block.PROTECTED
-                    paths.first() in shared -> PictureFileGroup.Block.SHARED
-                    unavailable || assets.isEmpty() -> PictureFileGroup.Block.UNAVAILABLE
-                    else -> null
+                val blocked = when {
+                    protected -> SkipReason.ARCHIVED
+                    paths.first() in shared -> SkipReason.SHARED
+                    else -> problem ?: SkipReason.CHANGED.takeIf { assets.isEmpty() }
                 }
-                groups += PictureFileGroup(key, chosen, assets, block)
+                groups += PictureFileGroup(key, chosen, assets, blocked)
             }
             return groups
         }

@@ -501,8 +501,8 @@ fun QqSourceBrowseScreen(
                     )
                 }
                 confirmDeleteFor?.let { pending ->
-                    fun removed(count: Int, action: String) {
-                        Toast.makeText(context, removalMessage(action, count, 1), Toast.LENGTH_SHORT).show()
+                    fun removed(message: String) {
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         scope.launch { refreshPreview(listOf(pending.id)) }
                     }
                     DeleteImagesDialog(
@@ -513,11 +513,11 @@ fun QqSourceBrowseScreen(
                         onDismiss = { confirmDeleteFor = null },
                         onTrash = { options ->
                             confirmDeleteFor = null
-                            viewModel.moveToTrash(listOf(pending.id), notify = false, options = options) { removed(it, "已移入回收站") }
+                            viewModel.moveToTrash(listOf(pending.id), notify = false, options = options) { removed(it.message()) }
                         },
                         onPermanent = { options ->
                             confirmDeleteFor = null
-                            viewModel.deletePermanently(listOf(pending.id), notify = false, options = options) { removed(it, "已永久删除") }
+                            viewModel.deletePermanently(listOf(pending.id), notify = false, options = options) { removed(it.message(permanent = true)) }
                         },
                     )
                 }

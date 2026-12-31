@@ -1,11 +1,13 @@
 package com.xjw.qalbum.service.cleanup
 
 import android.content.Context
+import android.database.sqlite.SQLiteFullException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import androidx.room.withTransaction
 import com.xjw.qalbum.access.AccessManager
 import com.xjw.qalbum.access.FileAccessProvider
@@ -147,7 +149,7 @@ class QuarantineManager(
 
     private fun track(from: String?, permanent: Boolean, count: Int, result: PictureDeleteResult, started: Long) {
         if (from == null || count == 0) return
-        analytics?.deleted(from, permanent, count, result.selectedProcessed, result.skipped, result.partial, result.bytes, elapsedMs(started))
+        analytics?.deleted(from, permanent, count, result.selectedProcessed, result.skippedCount, result.partial, result.bytes, elapsedMs(started))
     }
 
     /** 按规划器的分块整批处理 */
@@ -158,9 +160,9 @@ class QuarantineManager(
         withContext(Dispatchers.IO) {
             val started = System.currentTimeMillis()
             val provider = accessManager.current()
-            if (!provider.isAvailable()) return@withContext PictureDeleteResult(skipped = ids.size)
             val mode = provider.getAccessMode()
-            val bound = fileOpsClient.bind(mode) ?: return@withContext PictureDeleteResult(skipped = ids.size)
+            val bound = (if (provider.isAvailable()) fileOpsClient.bind(mode) else null)
+                ?: return@withContext PictureDeleteResult.skipped(SkipReason.DISCONNECTED, ids.size)
             var result = PictureDeleteResult()
             val total = ids.size
             var done = 0
@@ -179,20 +181,29 @@ class QuarantineManager(
                 val expiry = computeExpiry()
                 PictureFamilyPlanner(db, settings.chatpicPath.first(), timer).batches(ids, options, bound, scope) { groups ->
                     val open = groups.filter { it.blocked == null }
-                    result += PictureDeleteResult(skipped = groups.size - open.size)
+                    for (group in groups) group.blocked?.let { result += PictureDeleteResult.skipped(it, group.selectedIds.size) }
                     if (open.isNotEmpty()) result += if (permanent) operations.permanentlyDeleteAll(open, options.includeArchived)
                         else operations.quarantineAll(open, reason, expiry, options.includeArchived)
                     done += groups.sumOf { it.selectedIds.size }
                     onProgress(done.coerceAtMost(total), total)
                 }
                 result
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { Timber.w(e, "Picture delete stopped");result.copy(partial = result.partial + 1) } finally {
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                Timber.w(e, "Picture delete stopped")
+                val reason = when (e) {
+                    is RemoteException -> SkipReason.DISCONNECTED
+                    is SQLiteFullException -> SkipReason.NO_SPACE
+                    else -> SkipReason.FAILED
+                }
+                result += PictureDeleteResult.skipped(reason, total - done)
+                result
+            } finally {
                 bound.close()
                 // 放回原处的归档图按设置重新隐藏
                 if (options.includeArchived) runCatching { archive.sync() }
                 onProgress(total, total)
-                Timber.i("Pictures %s: %d selected, %d files in %d ms (%s)", if (permanent) "deleted" else "trashed", total, result.files,
-                    System.currentTimeMillis() - started, timer)
+                Timber.i("Pictures %s: %d selected, %d files, skipped %s in %d ms (%s)", if (permanent) "deleted" else "trashed", total, result.files,
+                    result.skipped, System.currentTimeMillis() - started, timer)
             }
         }
     }

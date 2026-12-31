@@ -31,10 +31,13 @@ class ScheduledCleanupTest {
 
     private data class Call(val ids: List<Long>, val title: String, val linkedVersions: Boolean)
 
-    private fun cleanup(accessError: String? = null) = ScheduledCleanup(
+    private fun cleanup(accessError: String? = null, denied: Int = 0) = ScheduledCleanup(
         settings, db,
         accessError = { accessError },
-        trash = { ids, title, linked -> calls += Call(ids, title, linked); ids.size },
+        trash = { ids, title, linked ->
+            calls += Call(ids, title, linked)
+            PictureDeleteResult(selectedProcessed = ids.size - denied) + PictureDeleteResult.skipped(SkipReason.DENIED, denied)
+        },
     )
 
     @Test
@@ -82,6 +85,18 @@ class ScheduledCleanupTest {
         assertEquals("文件访问未授权", skipped.skipped)
         assertTrue(calls.isEmpty())
         assertTrue(settings.scheduledCleanupLast.first()!!.endsWith("未执行：文件访问未授权"))
+    }
+
+    /** 有符合条件的图但没移走，要说明原因，不能说没有符合条件的图片 */
+    @Test
+    fun tellsWhyMatchingPicturesWereNotMoved() = runBlocking {
+        settings.setScheduledCleanupRule(CleanupRule.Thumbnails.id, true)
+        assertEquals("没有符合条件的图片", cleanup().run(now).text)
+        repeat(3) { insert(family()[2], "chatthumb", "thumbnail_trash", 20_000, age = 40) }
+        assertTrue(cleanup(denied = 3).run(now).text.endsWith("失败：${SkipReason.DENIED.text}"))
+        val some = cleanup(denied = 1).run(now)
+        assertEquals(2, some.moved)
+        assertTrue(some.text.endsWith("QQ 缩略图 2 张；1 张未处理：${SkipReason.DENIED.text}"))
     }
 
     private fun family(): List<String> = familyPaths(md5(++families))

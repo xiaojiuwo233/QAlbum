@@ -20,6 +20,7 @@ import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.ui.cleanup.PurgeProgress
 import com.xjw.qalbum.ui.common.saveResultText
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
+import com.xjw.qalbum.service.cleanup.PictureDeleteResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -150,7 +151,7 @@ class GalleryViewModel(
                 // 不合并显示时只处理选中的文件
                 val whole = includeArchived || settings.galleryStackVariants.first()
                 val options = PictureDeleteOptions(linkedVersions = whole, includeShared = true, includeArchived = includeArchived)
-                refreshGate.hold { quarantineManager.quarantinePictures(saved, options, "保存后移入回收站") }.selectedProcessed
+                refreshGate.hold { quarantineManager.quarantinePictures(saved, options, "保存后移入回收站") }
             } else {
                 null
             }
@@ -174,23 +175,23 @@ class GalleryViewModel(
     private val _deleteProgress = MutableStateFlow<PurgeProgress?>(null)
     val deleteProgress: StateFlow<PurgeProgress?> = _deleteProgress.asStateFlow()
 
-    fun moveImagesToTrash(ids: Set<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
+    fun moveImagesToTrash(ids: Set<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (PictureDeleteResult) -> Unit = {}) {
         if (demo.blocks()) return
         appScope.launch {
-            val count = tasks.withProgress("移入回收站", ids.size, refreshGate, _deleteProgress) { progress ->
+            val result = tasks.withProgress("移入回收站", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantineManager.quarantinePictures(ids, options, "用户批量删除", onProgress = progress, from = deleteSource(options))
-            }.selectedProcessed
-            withContext(Dispatchers.Main) { onDone(count) }
+            }
+            withContext(Dispatchers.Main) { onDone(result) }
         }
     }
 
-    fun deleteImagesPermanently(ids: Set<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (Int) -> Unit = {}) {
+    fun deleteImagesPermanently(ids: Set<Long>, options: PictureDeleteOptions = PictureDeleteOptions(), onDone: (PictureDeleteResult) -> Unit = {}) {
         if (demo.blocks()) return
         appScope.launch {
-            val count = tasks.withProgress("永久删除", ids.size, refreshGate, _deleteProgress) { progress ->
+            val result = tasks.withProgress("永久删除", ids.size, refreshGate, _deleteProgress) { progress ->
                 quarantineManager.deletePicturesPermanently(ids, options, onProgress = progress, from = deleteSource(options))
-            }.selectedProcessed
-            withContext(Dispatchers.Main) { onDone(count) }
+            }
+            withContext(Dispatchers.Main) { onDone(result) }
         }
     }
 

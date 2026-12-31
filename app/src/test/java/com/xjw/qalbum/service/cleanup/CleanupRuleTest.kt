@@ -12,7 +12,7 @@ import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 
-/** 清理规则的参数与条件，以及删除原因的分类 */
+/** 清理规则的参数与条件，删除原因的分类与删除结果 */
 class CleanupRuleTest {
 
     private val now = 1_760_000_000_000L
@@ -80,5 +80,15 @@ class CleanupRuleTest {
         assertEquals("按时间清理", trashReasonLabel("2024 年 3 月"))
         assertEquals("QQ 缩略图", trashReasonLabel("QQ 缩略图"))
         assertEquals("其他", trashReasonLabel(""))
+    }
+
+    @Test
+    fun `删除结果按原因合计 全都没处理时只说原因`() {
+        val denied = PictureDeleteResult.skipped(SkipReason.DENIED, 2)
+        assertEquals("移入回收站失败：无权访问", denied.message())
+        assertEquals("已移入回收站 3 张；2 张未处理：无权访问", (denied + PictureDeleteResult(selectedProcessed = 3)).message())
+        val mixed = denied + PictureDeleteResult.skipped(SkipReason.ARCHIVED, 1) + PictureDeleteResult.skipped(SkipReason.DENIED, 4)
+        assertEquals("永久删除失败：已归档 1 张、无权访问 6 张", mixed.message(permanent = true))
+        assertEquals("已移入回收站 0 张", PictureDeleteResult.skipped(SkipReason.CHANGED, 0).message())
     }
 }

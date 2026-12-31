@@ -82,8 +82,8 @@ class PictureBatchDeleteTest {
         // 归档（照常显示）后整组受保护
         db.imageDao().archive(listOf(jpgId), hidden = false)
         planner.batches(ids, PictureDeleteOptions(), bound) { groups ->
-            assertEquals(PictureFileGroup.Block.PROTECTED, groups.single().blocked)
-            assertEquals(PictureDeleteResult(skipped = 1), ops.permanentlyDeleteAll(groups))
+            assertEquals(SkipReason.ARCHIVED, groups.single().blocked)
+            assertEquals(PictureDeleteResult.skipped(SkipReason.ARCHIVED, 1), ops.permanentlyDeleteAll(groups))
         }
         assertTrue(files.all { it.isFile })
         db.imageDao().unarchive(listOf(jpgId))
@@ -229,8 +229,9 @@ class PictureBatchDeleteTest {
         var result = PictureDeleteResult()
         // 其他入口：归档的图不在可删除的范围里
         planner.batches(ids, PictureDeleteOptions(), bound) { groups -> result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE) }
-        assertEquals(PictureDeleteResult(), result)
+        assertEquals(PictureDeleteResult.skipped(SkipReason.ARCHIVED, 3), result)
         assertTrue(families.all { family -> family.files.all { it.isFile } })
+        result = PictureDeleteResult()
         // 归档页删除：连同还没入库的高清缩略图一起移入回收站，归档标记保留
         planner.batches(ids, PictureDeleteOptions(includeArchived = true), bound) { groups ->
             result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE, archived = true)
@@ -449,6 +450,38 @@ class PictureBatchDeleteTest {
         assertTrue(records.none { File(it[2]!!).exists() })
     }
 
+    /** 没入库的版本认不出格式或读不了时留在原处，其余照常移走 */
+    @Test
+    fun unindexedVersionsThatCannotBeIdentifiedStay() = runBlocking {
+        val (families, ids) = seed(2)
+        val broken = families.first()
+        broken.hd.writeBytes(ByteArray(500))
+        broken.hd.setLastModified(1_700_000_000_000L)
+        var result = PictureDeleteResult()
+        val ops = operations(manager())
+        PictureFamilyPlanner(db, root.path).batches(ids, PictureDeleteOptions(), bound) { groups -> result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE) }
+        assertEquals(listOf(2, 7, emptyMap<SkipReason, Int>()), listOf(result.pictures, result.files, result.skipped))
+        assertEquals(listOf(broken.hd), families.flatMap { it.files }.filter { it.exists() })
+    }
+
+    /** 只能复制时有一个版本没复制好：这张图原样不动，其他图照常移走 */
+    @Test
+    fun aVersionThatCannotBeCopiedKeepsThePictureWhole() = runBlocking {
+        val (families, ids) = seed(3)
+        val stuck = families[1]
+        val files = BoundFileOps(object : IFileOps by InProcessFileOps(renames = false) {
+            override fun openRead(path: String) = if (path == stuck.raw.path) null else FileOpsImpl.openRead(path)
+        }) {}
+        var result = PictureDeleteResult()
+        val ops = operations(manager(), files)
+        PictureFamilyPlanner(db, root.path).batches(ids, PictureDeleteOptions(), files) { groups -> result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE) }
+        assertEquals(listOf(2, 0, mapOf(SkipReason.DENIED to 1)), listOf(result.pictures, result.partial, result.skipped))
+        assertEquals(stuck.files, families.flatMap { it.files }.filter { it.exists() })
+        assertEquals(8, trash.listFiles()!!.count { it.isFile })
+        assertEquals(0, db.int("SELECT COUNT(*) FROM quarantine WHERE state <> 'ready'"))
+        assertEquals("active", db.imageDao().getById(ids[1])!!.status)
+    }
+
     @Test
     fun fileChangedMidBatchRollsBackOnlyItsGroup() = runBlocking {
         val (families, ids) = seed(10)
@@ -461,7 +494,7 @@ class PictureBatchDeleteTest {
             changed.raw.appendBytes(byteArrayOf(1))
             result += ops.quarantineAll(groups, "测试", Long.MAX_VALUE)
         }
-        assertEquals(PictureDeleteResult(pictures = 9, files = 36, selectedProcessed = 9, skipped = 1, bytes = bytes), result)
+        assertEquals(PictureDeleteResult(pictures = 9, files = 36, selectedProcessed = 9, skipped = mapOf(SkipReason.CHANGED to 1), bytes = bytes), result)
         assertTrue(changed.files.all { it.isFile })
         assertEquals(0, families.filter { it !== changed }.sumOf { family -> family.files.count { it.exists() } })
         assertEquals(36, db.int("SELECT COUNT(*) FROM quarantine WHERE state = 'ready'"))

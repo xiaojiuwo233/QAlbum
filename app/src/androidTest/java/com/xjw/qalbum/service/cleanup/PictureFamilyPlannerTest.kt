@@ -1,5 +1,6 @@
 package com.xjw.qalbum.service.cleanup
 
+import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
@@ -26,7 +27,9 @@ import java.io.File
 class PictureFamilyPlannerTest {
     @get:Rule val database = TestDatabase()
     private val db get() = database.db
-    private val root = File(appContext.getExternalFilesDir(null), "planner-test/chatpic")
+
+    /** 放在内部存储，chmod 才有效 */
+    private val root = File(appContext.filesDir, "planner-test/chatpic")
     private val bound = inProcessFiles()
     private var origins = 0
 
@@ -133,6 +136,29 @@ class PictureFamilyPlannerTest {
         assertEquals(setOf(img.name), group.files())
     }
 
+    /** 像 Shizuku 那样进不了其中一个目录：里面的版本留在原处，其余照常处理；选中的在里面才不处理 */
+    @Test
+    fun versionsInDeniedFoldersAreLeftOut() = runBlocking {
+        val (img, raw, thumb) = paths(md5(14))
+        val imgId = file(img)!!
+        val rawId = file(raw)!!
+        file(thumb)
+        // 目录进得去时一起处理
+        assertEquals(setOf(img.name, raw.name, thumb.name), plan(listOf(imgId)).single().files())
+        Os.chmod(raw.parent!!, 0)
+        try {
+            val group = plan(listOf(imgId)).single()
+            assertNull(group.blocked)
+            assertEquals(setOf(img.name, thumb.name), group.files())
+            assertEquals(SkipReason.DENIED, plan(listOf(rawId)).single().blocked)
+            // 不在里面的文件变过，仍要重新扫描
+            thumb.appendBytes(byteArrayOf(1))
+            assertEquals(SkipReason.CHANGED, plan(listOf(imgId)).single().blocked)
+        } finally {
+            Os.chmod(raw.parent!!, 0x1C0)
+        }
+    }
+
     @Test
     fun sharedPicturesFollowConversationsAndSenders() = runBlocking {
         val shared = file(paths(md5(6))[0])!!
@@ -147,13 +173,13 @@ class PictureFamilyPlannerTest {
         origin(md5(9), "other", "bob")
 
         val blocks = plan(listOf(shared, own, linked)).associate { group -> group.selectedIds.single() to group.blocked }
-        assertEquals(mapOf(shared to PictureFileGroup.Block.SHARED, own to null, linked to PictureFileGroup.Block.SHARED), blocks)
+        assertEquals(mapOf(shared to SkipReason.SHARED, own to null, linked to SkipReason.SHARED), blocks)
         assertEquals(setOf(null), plan(listOf(shared, own, linked), PictureDeleteOptions(includeShared = true)).map { it.blocked }.toSet())
         // 限定来源：范围之外也有才算共用
         val sources = db.qqSourceDao()
         val group = QqScopeIds(conversationId = sources.facetId(0, "group"))
         val inGroup = plan(listOf(shared, own), scope = group).associate { it.selectedIds.single() to it.blocked }
-        assertEquals(mapOf(shared to PictureFileGroup.Block.SHARED, own to null), inGroup)
+        assertEquals(mapOf(shared to SkipReason.SHARED, own to null), inGroup)
         val bySender = plan(listOf(own), scope = group.copy(senderId = sources.facetId(1, "alice"))).single()
         assertNull(bySender.blocked)
     }

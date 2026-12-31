@@ -8,6 +8,7 @@ import com.xjw.qalbum.data.db.StatsCache
 import com.xjw.qalbum.data.db.StatsCache.Companion.holding
 import com.xjw.qalbum.service.cleanup.OriginalCompressor
 import com.xjw.qalbum.service.cleanup.PictureDeleteOptions
+import com.xjw.qalbum.service.cleanup.PictureDeleteResult
 import com.xjw.qalbum.service.cleanup.QuarantineManager
 import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.ui.common.formatBytes
@@ -59,7 +60,7 @@ class CleanupRunner(
     fun trash(ids: Collection<Long>, title: String, linkedVersions: Boolean, ruleId: String? = null): Job? {
         val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
         return enqueue(ruleId, "清理：$title", RuleAction.TRASH, ids.toList(), { totals, result, ms ->
-            analytics?.deleted("rule", false, ids.size, totals.done, totals.skipped, totals.failed, totals.bytes, ms, ruleId, result)
+            analytics?.deleted("rule", false, ids.size, totals.done, totals.skipped, totals.failed, totals.trash.bytes, ms, ruleId, result)
         }) { page, _ -> trashStep(page, options, title) }
     }
 
@@ -75,17 +76,17 @@ class CleanupRunner(
 
     private suspend fun trashStep(page: List<Long>, options: PictureDeleteOptions, title: String): Step {
         val result = quarantine.quarantinePictures(page, options, title)
-        return Step(done = result.selectedProcessed, skipped = result.skipped, failed = result.partial, bytes = result.bytes)
+        return Step(done = result.selectedProcessed, skipped = result.skippedCount, failed = result.partial, trash = result)
     }
 
-    /** 定时清理用：排在前面的任务之后执行，返回移入的张数 */
-    suspend fun trashNow(ids: List<Long>, title: String, linkedVersions: Boolean): Int {
-        if (ids.isEmpty()) return 0
+    /** 定时清理用：排在前面的任务之后执行 */
+    suspend fun trashNow(ids: List<Long>, title: String, linkedVersions: Boolean): PictureDeleteResult {
+        if (ids.isEmpty()) return PictureDeleteResult()
         val options = PictureDeleteOptions(linkedVersions = linkedVersions, includeShared = true, sameMessage = false)
         return queue.withLock {
             current = currentCoroutineContext()[Job]
             try {
-                run(null, "定时清理：$title", RuleAction.TRASH, ids, announce = false) { page, _ -> trashStep(page, options, title) }
+                run(null, "定时清理：$title", RuleAction.TRASH, ids, announce = false) { page, _ -> trashStep(page, options, title) }.trash
             } finally {
                 current = null
             }
@@ -97,8 +98,10 @@ class CleanupRunner(
         current?.cancel()
     }
 
-    /** 一批的结果 */
-    private class Step(val done: Int, val saved: Long = 0, val skipped: Int = 0, val failed: Int = 0, val bytes: Long = 0)
+    /** 一批的结果，[trash] 是移入回收站的明细 */
+    private class Step(
+        val done: Int, val saved: Long = 0, val skipped: Int = 0, val failed: Int = 0, val trash: PictureDeleteResult = PictureDeleteResult(),
+    )
 
     /** 整个任务的累计 */
     private class Totals {
@@ -106,14 +109,14 @@ class CleanupRunner(
         var saved = 0L
         var skipped = 0
         var failed = 0
-        var bytes = 0L
+        var trash = PictureDeleteResult()
 
         fun add(step: Step) {
             done += step.done
             saved += step.saved
             skipped += step.skipped
             failed += step.failed
-            bytes += step.bytes
+            trash += step.trash
         }
     }
 
@@ -141,7 +144,7 @@ class CleanupRunner(
         }
     }
 
-    /** 执行一个任务，返回处理的张数；[announce] 为假时不提示结果 */
+    /** 执行一个任务；[announce] 为假时不提示结果 */
     private suspend fun run(
         ruleId: String?,
         title: String,
@@ -150,7 +153,7 @@ class CleanupRunner(
         announce: Boolean = true,
         finished: ((Totals, String, Long) -> Unit)? = null,
         process: suspend (page: List<Long>, progress: (Int) -> Unit) -> Step,
-    ): Int = statsCache.holding { tasks.track(title) { handle ->
+    ): Totals = statsCache.holding { tasks.track(title) { handle ->
         val total = ids.size
         var processed = 0
         val totals = Totals()
@@ -168,7 +171,7 @@ class CleanupRunner(
                 quarantine.fileAccessError()?.let { error ->
                     if (announce) _results.tryEmit(if (processed == 0) error else resultText(action, totals, processed, stopped = true) + "；$error")
                     result = "no_access"
-                    return@track totals.done
+                    return@track totals
                 }
                 val base = processed
                 // 停止时先做完手上这批，已处理的都算进结果
@@ -190,7 +193,7 @@ class CleanupRunner(
             _running.value = null
             finished?.invoke(totals, result, elapsedMs(started))
         }
-        totals.done
+        totals
     } }
 
     private fun progressText(action: RuleAction, done: Int, total: Int): String {
@@ -201,7 +204,7 @@ class CleanupRunner(
     private fun resultText(action: RuleAction, totals: Totals, processed: Int, stopped: Boolean): String {
         val left = processed - totals.done
         return (if (stopped) "已停止，" else "") + when (action) {
-            RuleAction.TRASH -> "已移入回收站 ${totals.done} 张" + if (left > 0) "；$left 张因归档或文件变化未处理" else ""
+            RuleAction.TRASH -> totals.trash.message()
             RuleAction.COMPRESS -> "已压缩 ${totals.done} 张，节省 ${formatBytes(totals.saved)}" + if (left > 0) "；$left 张无需压缩或处理失败" else ""
         }
     }
