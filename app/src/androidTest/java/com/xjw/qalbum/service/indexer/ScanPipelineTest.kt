@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 import timber.log.Timber
 import java.io.File
 
-/** 扫描：读不了的目录跳过，连接断开时重连，取消不算失败 */
+/** 扫描：读不了的图不显示，连接断开时重连，取消不算失败 */
 @RunWith(AndroidJUnit4::class)
 class ScanPipelineTest {
     @get:Rule val database = TestDatabase()
@@ -63,11 +63,11 @@ class ScanPipelineTest {
     private fun picture(relative: String): File =
         File(root, relative).apply { parentFile!!.mkdirs(); writeBytes(solidJpeg(8, 8)) }
 
-    /** 像 Shizuku 那样读不了这个目录 */
+    /** 像 Shizuku 那样读不了这个目录或文件 */
     private fun deny(relative: String) {
-        val dir = File(root, relative)
-        Os.chmod(dir.path, 0)
-        denied += dir
+        val file = File(root, relative)
+        Os.chmod(file.path, 0)
+        denied += file
     }
 
     private fun allowAll() {
@@ -80,33 +80,78 @@ class ScanPipelineTest {
 
     private fun aidl(): ScanTransport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
 
-    private fun scan(pipeline: ScanPipeline = pipeline(), root: File = this.root): ScanProgress {
+    private fun scan(pipeline: ScanPipeline = pipeline(), root: File = this.root, mode: ScanMode = ScanMode.FULL): ScanProgress {
         // 与上一次扫描不能在同一毫秒
         Thread.sleep(2)
-        return runBlocking { pipeline.scan(root.path, ScanMode.FULL).last() }
+        return runBlocking { pipeline.scan(root.path, mode).last() }
     }
 
     private fun active(file: File): Int = db.int("SELECT COUNT(*) FROM images WHERE path = ? AND status = 'active'", file.path)
 
+    /** 读不了的图看不了也删不掉，先不显示；能读了，下一次增量扫描就恢复 */
     @Test
-    fun unreadableDirectoriesAreSkippedAndTheirPicturesStayIndexed() {
+    fun picturesThatCannotBeReadAreHiddenUntilTheyCan() {
         val a = picture("chatimg/abc/Cache_a")
         val b = picture("chatimg/def/Cache_b")
         val c = picture("chatraw/xyz/Cache_c")
-        assertEquals(ScanProgress.Done(3), scan())
+        val d = picture("chatimg/abc/Cache_d")
+        assertEquals(ScanProgress.Done(4), scan())
+        db.exec("UPDATE images SET first_seen = 1000")
 
-        // 读不了的目录里的图，不能标成已消失
         deny("chatimg/def")
         deny("chatraw")
-        val d = picture("chatimg/abc/Cache_d")
-        assertEquals(ScanProgress.Done(1, skipped = 2), scan())
-        for (file in listOf(a, b, c, d)) assertEquals(file.name, 1, active(file))
+        // QQ 重写过、不再让读的文件
+        d.appendBytes(byteArrayOf(1))
+        deny("chatimg/abc/Cache_d")
+        repeat(2) {
+            assertEquals(ScanProgress.Done(0, skipped = 2, unreadable = 1), scan())
+            assertEquals(listOf(1, 0, 0, 0), listOf(a, b, c, d).map(::active))
+        }
 
-        // 能读了就照常扫到新图
         allowAll()
         val e = picture("chatraw/xyz/Cache_e")
-        assertEquals(ScanProgress.Done(1), scan())
-        for (file in listOf(a, b, c, d, e)) assertEquals(file.name, 1, active(file))
+        assertEquals(ScanProgress.Done(2), scan(mode = ScanMode.INCREMENTAL))
+        assertEquals(listOf(1, 1, 1, 1, 1), listOf(a, b, c, d, e).map(::active))
+        // 没变过的只是恢复显示，不算重新下载
+        assertEquals(3, db.int("SELECT COUNT(*) FROM images WHERE first_seen = 1000"))
+    }
+
+    /** 大小与时间没变、只是不让读了的，由深度校验发现，之后的扫描不会又显示出来 */
+    @Test
+    fun deepVerifyHidesUnchangedPicturesThatCannotBeRead() {
+        val a = picture("chatimg/abc/Cache_a")
+        val b = picture("chatimg/abc/Cache_b")
+        scan()
+        deny("chatimg/abc/Cache_a")
+        // 内容坏了、已经不是图片的也一样
+        b.writeBytes(ByteArray(b.length().toInt()) { 7 })
+        assertEquals(ScanProgress.Done(0, unreadable = 1), scan(mode = ScanMode.DEEP_VERIFY))
+        assertEquals(listOf(0, 0), listOf(a, b).map(::active))
+        assertEquals(ScanProgress.Done(0, unreadable = 1), scan())
+        assertEquals(listOf(0, 0), listOf(a, b).map(::active))
+        allowAll()
+        scan(mode = ScanMode.INCREMENTAL)
+        assertEquals(listOf(1, 0), listOf(a, b).map(::active))
+    }
+
+    @Test
+    fun aFolderWithUnreadablePicturesIsMissedWhenItDisappears() {
+        val a = picture("chatimg/abc/Cache_a")
+        picture("chatimg/abc/Cache_b")
+        val c = picture("chatimg/def/Cache_c")
+        val d = picture("chatimg/fed/Cache_d")
+        deny("chatimg/abc/Cache_b")
+        assertEquals(ScanProgress.Done(3, unreadable = 1), scan())
+        allowAll()
+        File(root, "chatimg/abc").deleteRecursively()
+        assertEquals(ScanProgress.Done(0), scan(mode = ScanMode.INCREMENTAL))
+        assertEquals(listOf(0, 1, 1), listOf(a, c, d).map(::active))
+
+        // 旧版本没给这样的目录记快照，全量扫描时也要发现
+        db.exec("DELETE FROM dir_snapshots WHERE dir_path = ?", c.parent!!)
+        c.parentFile!!.deleteRecursively()
+        scan()
+        assertEquals(listOf(0, 0, 1), listOf(a, c, d).map(::active))
     }
 
     @Test

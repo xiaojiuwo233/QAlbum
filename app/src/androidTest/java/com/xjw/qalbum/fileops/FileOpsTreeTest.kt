@@ -7,6 +7,7 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.xjw.qalbum.access.ReadProbe
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.domain.model.FileInfo
@@ -53,6 +54,29 @@ class FileOpsTreeTest {
         File(root, relative).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes)) }
 
     private val transport = AidlScanTransport(inProcessFiles(), AccessMode.SHIZUKU)
+
+    /** 外层目录进得去、缩略图读得到，都不算能读图片 */
+    @Test
+    fun readAccessNeedsAPictureThatOpens() {
+        fun readable() = ReadProbe().canRead(InProcessFileOps(), root.path)
+        write("chatthumb/abc/Cache_t", 8)
+        File(root, "chatimg").mkdirs()
+        assertTrue(readable())
+
+        val picture = write("chatimg/abc/Cache_a", 8)
+        assertTrue(readable())
+        // QQ 以 0600 创建的文件、以 0700 创建的各级目录
+        for (locked in listOf(picture, picture.parentFile!!, File(root, "chatimg"))) {
+            Os.chmod(locked.path, 0)
+            assertFalse(locked.name, readable())
+            // 还有一张读得了就行
+            val other = write("chatraw/def/Cache_b", 8)
+            assertTrue(readable())
+            other.parentFile!!.deleteRecursively()
+            Os.chmod(locked.path, 0x1C0)
+        }
+        assertTrue(readable())
+    }
 
     /** 服务连上时，Shizuku 会通知登记过的所有连接，没连上的旧连接也在内 */
     @Test

@@ -13,6 +13,7 @@ import com.xjw.qalbum.data.db.DatabaseSlimmer
 import com.xjw.qalbum.data.db.StatsCache
 import com.xjw.qalbum.data.preferences.LastRuleStats
 import com.xjw.qalbum.data.preferences.SettingsRepository
+import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.service.cleanup.ArchiveManager
 import com.xjw.qalbum.service.cleanup.CompressDemo
 import com.xjw.qalbum.service.cleanup.CompressionCoordinator
@@ -92,7 +93,7 @@ val appModule = module {
 
     // ---- 文件访问 ----
 
-    single { ShizukuFileAccess() }
+    single { ShizukuFileAccess { get<FileOpsClient>().bind(AccessMode.SHIZUKU) } }
     single { RootFileAccess() }
     single { DirectFileAccess(context = get(), settings = get()) { operation, error -> get<Analytics>().directFailed(operation, error) } }
     single { AccessManager(get(), get<ShizukuFileAccess>(), get<RootFileAccess>(), get()) }

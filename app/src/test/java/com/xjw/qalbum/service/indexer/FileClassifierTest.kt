@@ -43,7 +43,7 @@ class FileClassifierTest {
         val rows = listOf(row("Cache_a", 1, status = "archived"), row("Cache_b", 2, status = "archived"))
         val r = FileClassifier.classify(listOf(file("Cache_b")), rows)
         assertEquals(listOf(1L), r.missingIds)
-        assertTrue(r.newFiles.isEmpty() && r.changedFiles.isEmpty() && r.reviveIds.isEmpty())
+        assertTrue(r.newFiles.isEmpty() && r.changedFiles.isEmpty() && r.revivedFiles.isEmpty())
     }
 
     @Test
@@ -75,8 +75,8 @@ class FileClassifierTest {
             file("Cache_c", mtime = 1_600_000),
         )
         val r = FileClassifier.classify(fs, rows)
-        assertEquals(listOf(1L), r.reviveIds)
-        assertEquals(listOf("Cache_b", "Cache_c"), r.changedFiles.map { it.name })
+        assertEquals(listOf(1L), r.revivedFiles.map { it.second.id })
+        assertEquals(listOf("Cache_b", "Cache_c"), r.changedFiles.map { it.first.name })
     }
 
     @Test
@@ -84,7 +84,7 @@ class FileClassifierTest {
         val r = FileClassifier.classify(listOf(file("Cache_a")), listOf(row("Cache_a", 1)))
         assertTrue(r.newFiles.isEmpty())
         assertTrue(r.changedFiles.isEmpty())
-        assertTrue(r.reviveIds.isEmpty())
+        assertTrue(r.revivedFiles.isEmpty())
         assertTrue(r.missingIds.isEmpty())
         assertTrue(r.unchangedPairs.isEmpty())
     }
@@ -95,7 +95,7 @@ class FileClassifierTest {
             listOf(file("Cache_a")),
             listOf(row("Cache_a", 7, status = "missing")),
         )
-        assertEquals(listOf(7L), r.reviveIds)
+        assertEquals(listOf(7L), r.revivedFiles.map { it.second.id })
         assertTrue(r.changedFiles.isEmpty())
     }
 

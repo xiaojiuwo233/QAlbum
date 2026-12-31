@@ -5,6 +5,7 @@ import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.dao.QqScopeIds
 import com.xjw.qalbum.data.db.entity.ImageEntity
 import com.xjw.qalbum.fileops.BoundFileOps
+import com.xjw.qalbum.fileops.HeaderBatchCodec
 import com.xjw.qalbum.qq.QqCachePaths
 import com.xjw.qalbum.qq.opaqueKey
 import kotlinx.coroutines.currentCoroutineContext
@@ -228,6 +229,18 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                     page.indices.forEach { states[page[it]] = result[it] }
                 }
             }
+            // QQ 重写过的文件可能不再让读，重新扫描也没用，按读不了处理
+            val changed = rows.values.filter { it.path in owner && it.changed() }
+            for (page in changed.chunked(STAT_CHUNK)) {
+                val headers = HeaderBatchCodec.unpack(bound.callWithTimeout { ops -> ops.readHeaders(page.map { it.path }.toTypedArray(), 1) }, page.size)
+                page.zip(headers) { row, header -> if (header == null) states[row.path] = "E" }
+            }
+        }
+
+        /** 磁盘上的文件不是库里记的那个；空文件另算 */
+        private fun ImageEntity.changed(): Boolean {
+            val parts = states[path].orEmpty().split('|')
+            return parts.size == 4 && parts[1] != "0" && (status == "missing" || !isSameFile(parts[1].toLong(), parts[2].toLong()))
         }
 
         suspend fun groups(
@@ -255,11 +268,10 @@ internal class PictureFamilyPlanner(private val db: AppDatabase, private val roo
                         continue
                     }
                     val size = parts[1].toLong()
-                    val mtime = parts[2].toLong()
-                    // 扫描不收空文件
-                    if (old == null && size == 0L) continue
-                    if (old != null && (!old.isSameFile(size, mtime) || old.status == "missing")) { problem = problem ?: SkipReason.CHANGED; continue }
-                    assets += PictureAsset(old?.id, path, old?.sourceType ?: cacheType(path) ?: "unknown", size, old?.mtime ?: mtime, parts[3])
+                    // 扫描不收空文件，QQ 清空的版本也留在原处
+                    if (size == 0L && old?.id !in chosen) continue
+                    if (size == 0L || old?.changed() == true) { problem = problem ?: SkipReason.CHANGED; continue }
+                    assets += PictureAsset(old?.id, path, old?.sourceType ?: cacheType(path) ?: "unknown", size, old?.mtime ?: parts[2].toLong(), parts[3])
                 }
                 val blocked = when {
                     protected -> SkipReason.ARCHIVED

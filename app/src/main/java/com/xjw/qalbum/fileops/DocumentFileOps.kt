@@ -30,9 +30,10 @@ internal class DocumentFileOps(
 
     override fun listDirs(dirs: Array<String>, directories: Boolean, output: ParcelFileDescriptor) {
         val listings = parallel(dirs.size) { i ->
-            list(dirs[i])?.let { entries ->
+            var errno = OsConstants.EACCES
+            list(dirs[i]) { if (it !is SecurityException) errno = OsConstants.EIO }?.let { entries ->
                 DirListingCodec.Listing(0, entries.filter { it.directory == directories }.map { DirListingCodec.Entry(it.name, it.size, it.mtimeMs) })
-            } ?: DirListingCodec.Listing(OsConstants.EACCES)
+            } ?: DirListingCodec.Listing(errno)
         }
         FileOpsImpl.writeListings(output, listings.asSequence())
     }
@@ -81,8 +82,8 @@ internal class DocumentFileOps(
     /** 与按路径读写时一致，只精确到秒 */
     private val DocumentTree.Entry.mtimeMs: Long get() = modified / 1000 * 1000
 
-    /** 目录内容，不存在时为空，没有授权或读不了时为 null */
-    private fun list(dir: String): List<DocumentTree.Entry>? {
+    /** 目录内容，不存在时为空，没有授权或读不了时为 null，[onError] 得到原因 */
+    private fun list(dir: String, onError: (Exception) -> Unit = {}): List<DocumentTree.Entry>? {
         if (!tree.covers(dir)) return null
         return try {
             tree.list(dir)
@@ -90,6 +91,7 @@ internal class DocumentFileOps(
             emptyList()
         } catch (e: Exception) {
             onFailure("list", e)
+            onError(e)
             null
         }
     }

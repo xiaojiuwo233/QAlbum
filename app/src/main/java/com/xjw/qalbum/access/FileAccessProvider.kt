@@ -14,8 +14,8 @@ interface FileAccessProvider {
 
     suspend fun exists(path: String): Boolean
 
-    /** 能不能列出目录内容；目录存在不代表有权限 */
-    suspend fun canReadDir(dir: String): Boolean
+    /** 能不能读到图片目录 [root] 里的图片；目录存在不代表有权限 */
+    suspend fun canReadPictures(root: String): Boolean
 
     /** 由调用方关闭 */
     suspend fun readFile(path: String): InputStream

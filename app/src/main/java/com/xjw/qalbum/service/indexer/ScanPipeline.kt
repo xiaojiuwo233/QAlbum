@@ -1,7 +1,6 @@
 package com.xjw.qalbum.service.indexer
 
 import android.os.RemoteException
-import android.system.OsConstants
 import androidx.room.withTransaction
 import com.xjw.qalbum.data.db.AppDatabase
 import com.xjw.qalbum.data.db.dao.DirSnapshotDao
@@ -45,7 +44,8 @@ enum class ScanMode {
 
 /**
  * 扫描：列出目录并与上次的快照比对，再分批列文件、认图、写库。
- * 图片与目录快照在同一个事务里提交，中断后没提交的目录下次重扫。读不了的目录跳过，索引不动，全都读不了才算失败
+ * 图片与目录快照在同一个事务里提交，中断后没提交的目录下次重扫。
+ * 读不了的图先从图库隐藏（标为 missing），能读了再恢复；全都没有权限时算失败，索引不动
  */
 class ScanPipeline(
     private val db: AppDatabase,
@@ -126,8 +126,14 @@ class ScanPipeline(
             val rootPrefix = "$root/"
             // 跳过的目录不参与比对，不能算消失
             val deniedPrefixes = deniedSources.keys.map { "$it/" }
+            val recorded = dirSnapshotDao.listAll()
+            // 旧版本没给有图读不了的目录记快照，这样的目录消失后由全量扫描发现
+            val unrecorded = if (mode == ScanMode.INCREMENTAL) emptyList() else {
+                val paths = recorded.mapTo(HashSet()) { it.dirPath }
+                SOURCE_DIRS.flatMap { indexedDirs("$root/$it") }.filter { it !in paths }.map { DirSnapshotEntity(it, RESCAN, 0) }
+            }
             // 换过图片目录时，旧目录里的图不再属于图库
-            val (known, elsewhere) = dirSnapshotDao.listAll().partition { it.dirPath.startsWith(rootPrefix) }
+            val (known, elsewhere) = (recorded + unrecorded).partition { it.dirPath.startsWith(rootPrefix) }
             val snapshots = known.filter { snapshot -> deniedPrefixes.none { snapshot.dirPath.startsWith(it) } }
 
             // 一个目录也没列到，可能是存储没挂载或路径填错，不能当成全部消失
@@ -155,7 +161,10 @@ class ScanPipeline(
             val toScan = if (mode == ScanMode.INCREMENTAL) dirDiff.toScan else fsDirs
 
             // ---- 消失的目录：里面的图标成已消失 ----
-            val goneDirs = dirDiff.deletedDirPaths + elsewhere.map { it.dirPath }
+            // 没有权限的来源也一样，不留快照，能读了就会重扫
+            val lockedPrefixes = deniedSources.values.filter { it.denied }.map { "${it.path}/" }
+            val lockedDirs = known.map { it.dirPath }.filter { dir -> lockedPrefixes.any(dir::startsWith) }
+            val goneDirs = dirDiff.deletedDirPaths + elsewhere.map { it.dirPath } + lockedDirs
             if (goneDirs.isNotEmpty()) {
                 // 大半目录同时消失：可能是重装过 QQ，也可能是没列全，所以再列一遍。
                 // shell 分不出读不了和空目录，一律中止
@@ -186,7 +195,7 @@ class ScanPipeline(
                 }
                 // 上次完整读取的可能是另一个 QQ，重新读取后才能判断聊天记录是否已删除
                 if (elsewhere.isNotEmpty()) db.qqSourceDao().setCompleteReadAt(0)
-                Timber.i("ScanPipeline: ${goneDirs.size} dirs vanished, rows marked missing")
+                Timber.i("ScanPipeline: ${goneDirs.size} dirs vanished or locked, rows marked missing")
             }
 
             // ---- 分批扫描，前后相邻的批同时进行 ----
@@ -194,6 +203,7 @@ class ScanPipeline(
             var updatedFiles = 0
             var missingFiles = 0
             val deniedDirs = ArrayList<String>()
+            var unreadable = 0
             if (toScan.isNotEmpty()) {
                 send(ScanProgress.Indexing(0, toScan.size))
                 toScan.chunked(DIR_BATCH).asFlow()
@@ -206,6 +216,7 @@ class ScanPipeline(
                         updatedFiles += batch.newImages.size + batch.changedImages.size + batch.mimeFixes.size
                         missingFiles += batch.missingIds.size
                         deniedDirs += batch.denied
+                        unreadable += batch.unreadable
                         processedDirs += batch.dirs.size
                         send(ScanProgress.Indexing(processedDirs, toScan.size))
                     }
@@ -215,29 +226,28 @@ class ScanPipeline(
             val skipped = deniedSources.size + deniedDirs.size
             if (skipped > 0) {
                 Timber.w(
-                    "ScanPipeline[$mode]: $skipped dirs unreadable via $via, skipped with index kept " +
+                    "ScanPipeline[$mode]: $skipped dirs unreadable via $via, skipped " +
                         "(e.g. ${deniedSources.keys.firstOrNull() ?: deniedDirs.first()})",
                 )
             }
             Timber.i(
                 "ScanPipeline[$mode] done via $via: dirs=${fsDirs.size} " +
                     "scanned=${toScan.size} pruned=${fsDirs.size - toScan.size} " +
-                    "updated=$updatedFiles missing=$missingFiles skipped=$skipped " +
+                    "updated=$updatedFiles missing=$missingFiles skipped=$skipped unreadable=$unreadable " +
                     "in ${System.currentTimeMillis() - startedAt}ms",
             )
             runCatching { afterScan() }.onFailure { Timber.w(it, "ScanPipeline: after-scan maintenance failed") }
-            send(ScanProgress.Done(updatedFiles, skipped))
+            send(ScanProgress.Done(updatedFiles, skipped, unreadable))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: DirectoryReadException) {
             // 需要用户更换访问方式，不作为错误上报
             Timber.w(e, "ScanPipeline[$mode] directory access failed via ${connection.transport.name}")
-            val denied = e.errno == OsConstants.EACCES || e.errno == OsConstants.EPERM
             send(
                 ScanProgress.Failed(
-                    if (denied) "当前方式无权读取图片目录，请在「设置 → 文件访问」更换：${e.path}"
+                    if (e.denied) "当前方式无权读取图片目录，请在「设置 → 文件访问」更换：${e.path}"
                     else "读取图片目录失败，错误码 ${e.errno}：${e.path}",
-                    if (denied) "permission_denied" else "directory_io",
+                    if (e.denied) "permission_denied" else "directory_io",
                 ),
             )
         } catch (t: Throwable) {
@@ -257,13 +267,27 @@ class ScanPipeline(
         }
     }
 
+    /** 库里来源目录 [source] 下有图的目录，每个只查第一张 */
+    private suspend fun indexedDirs(source: String): List<String> = buildList {
+        var from = "$source/"
+        while (true) {
+            val path = imageDao.firstPathInUse(from, "${source}0") ?: break
+            val dir = path.substringBeforeLast('/')
+            // 直接放在来源里的文件不归扫描管
+            if (dir != source) add(dir)
+            from = if (dir != source) "${dir}0" else "$path/"
+        }
+    }
+
     // ---- 一批目录 ----
 
-    /** 一批目录的变更。[denied] 是读不了的目录，[unread] 里有文件没读出来 */
+    /** 一批目录的变更。[denied] 是读不了的目录，其中 [locked] 没有权限；[unread] 里有文件读不了，共 [unreadable] 张 */
     private class Batch(
         val dirs: List<DirStat>,
         val denied: List<String>,
+        val locked: List<String>,
         val unread: Set<String>,
+        val unreadable: Int,
         val newImages: List<ImageEntity>,
         val changedImages: List<ImageEntity>,
         val reviveIds: List<Long>,
@@ -277,15 +301,17 @@ class ScanPipeline(
     /** 与库里的行比对，读新增和变化的文件头；[verify] 时没变化的也核对格式 */
     private suspend fun compare(connection: Connection, dirs: List<DirStat>, listings: List<DirListing>, verify: Boolean): Batch {
         val newFiles = ArrayList<FileInfo>()
-        val changedFiles = ArrayList<FileInfo>()
+        val changed = ArrayList<Pair<FileInfo, ImageDao.ScanRow>>()
+        val revived = ArrayList<Pair<FileInfo, ImageDao.ScanRow>>()
         val unchanged = ArrayList<Pair<FileInfo, ImageDao.ScanRow>>()
-        val reviveIds = ArrayList<Long>()
         val missingIds = ArrayList<Long>()
         val denied = ArrayList<String>()
+        val locked = ArrayList<String>()
         for (listing in listings) {
             val files = listing.files
             if (files == null) {
                 denied += listing.dir
+                if (listing.denied) locked += listing.dir
                 continue
             }
             val diff = FileClassifier.classify(
@@ -295,32 +321,31 @@ class ScanPipeline(
                 collectUnchanged = verify,
             )
             newFiles += diff.newFiles
-            changedFiles += diff.changedFiles
+            changed += diff.changedFiles
+            revived += diff.revivedFiles
             unchanged += diff.unchangedPairs
-            reviveIds += diff.reviveIds
             missingIds += diff.missingIds
         }
 
-        val files = newFiles + changedFiles + unchanged.map { it.first }
+        val indexed = changed + revived + unchanged
+        val files = newFiles + indexed.map { it.first }
         val found = if (files.isEmpty()) emptyMap() else files.map { it.path }.let { paths -> paths.zip(connection.use { it.probe(paths) }).toMap() }
         val now = System.currentTimeMillis()
-        val unread = HashSet<String>()
+        val unread = files.filter { found[it.path] == null }
+        // 读不了或已经不是图片的，看不了也删不掉，先不显示
+        indexed.mapNotNullTo(missingIds) { (file, row) -> row.id.takeIf { found[file.path]?.type == null } }
         fun images(from: List<FileInfo>): List<ImageEntity> = from.mapNotNull { file ->
-            val image = found[file.path]
-            if (image == null) {
-                unread += file.path.substringBeforeLast('/')
-                null
-            } else {
-                image.type?.let { buildEntity(file, it, image.width, image.height, now) }
-            }
+            found[file.path]?.let { image -> image.type?.let { buildEntity(file, it, image.width, image.height, now) } }
         }
         return Batch(
             dirs = dirs,
             denied = denied,
+            locked = locked,
+            unread = unread.mapTo(HashSet()) { it.path.substringBeforeLast('/') },
+            unreadable = unread.size,
             newImages = images(newFiles),
-            changedImages = images(changedFiles),
-            unread = unread,
-            reviveIds = reviveIds,
+            changedImages = images(changed.map { it.first }),
+            reviveIds = revived.mapNotNull { (file, row) -> row.id.takeIf { found[file.path]?.type != null } },
             missingIds = missingIds,
             mimeFixes = unchanged.mapNotNull { (file, row) ->
                 found[file.path]?.type?.takeIf { it.mime != row.mime || it.isAnimated != row.isAnimated }?.let { MimeFix(row.id, it.mime, it.isAnimated) }
@@ -335,11 +360,13 @@ class ScanPipeline(
         batch.reviveIds.chunked(DB_VAR_LIMIT).forEach { imageDao.reviveByIds(it) }
         batch.missingIds.chunked(DB_VAR_LIMIT).forEach { imageDao.markMissingByIds(it, scanStart) }
         for (fix in batch.mimeFixes) imageDao.fixMimeType(fix.id, fix.mime, fix.isAnimated)
-        // 有没读到的目录不记快照，下次再扫
+        for (dir in batch.locked) imageDao.markMissingInPathRange("$dir/", "${dir}0", scanStart)
         if (batch.unread.isNotEmpty()) Timber.w("ScanPipeline: files unreadable in ${batch.unread.size} dirs (e.g. ${batch.unread.first()}), rescanning next time")
+        // 没读全的下次再扫。快照还是要留，否则目录消失时发现不了
         dirSnapshotDao.upsertAll(
-            batch.dirs.filter { it.path !in batch.unread && it.path !in batch.denied }
-                .map { DirSnapshotEntity(dirPath = it.path, mtime = it.mtimeMs, scannedAt = batch.at) },
+            batch.dirs.map { dir ->
+                DirSnapshotEntity(dir.path, mtime = if (dir.path in batch.unread || dir.path in batch.denied) RESCAN else dir.mtimeMs, scannedAt = batch.at)
+            },
         )
     }
 
@@ -375,6 +402,9 @@ class ScanPipeline(
         private const val BATCHES_AHEAD = 1
 
         private const val INSERT_CHUNK = 500
+
+        /** 快照里的修改时间写成这个，下次一定重扫 */
+        private const val RESCAN = -1L
 
         /** 旧版 SQLite 一条语句最多 999 个参数 */
         private const val DB_VAR_LIMIT = 900

@@ -1,7 +1,9 @@
 package com.xjw.qalbum.access
 
 import android.content.pm.PackageManager
+import android.os.RemoteException
 import com.xjw.qalbum.domain.model.AccessMode
+import com.xjw.qalbum.fileops.BoundFileOps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +17,12 @@ import java.io.IOException
 import java.io.InputStream
 
 /** Shizuku 方式的文件访问，用 shell 命令读取。扫描优先用 FileOpsUserService，只在绑定失败时用这里的命令 */
-class ShizukuFileAccess : FileAccessProvider {
+class ShizukuFileAccess(
+    /** 连接 FileOpsUserService，连不上时为 null */
+    private val bind: suspend () -> BoundFileOps?,
+) : FileAccessProvider {
+
+    private val probe = ReadProbe()
 
     override fun getAccessMode(): AccessMode = AccessMode.SHIZUKU
 
@@ -30,15 +37,25 @@ class ShizukuFileAccess : FileAccessProvider {
         }
     }
 
-    /** 上级目录不让进时看不出有没有，按存在处理，由 [canReadDir] 判断没有权限 */
+    /** 上级目录不让进时看不出有没有，按存在处理，由 [canReadPictures] 判断没有权限 */
     override suspend fun exists(path: String): Boolean {
         if (!isAvailable()) return false
         return runShell("ls -d '${path.escape()}' 2>&1").let { it.isNotBlank() && "No such file" !in it }
     }
 
-    override suspend fun canReadDir(dir: String): Boolean {
+    /** 与扫描一样经服务读取；连不上时只能看外层目录的权限 */
+    override suspend fun canReadPictures(root: String): Boolean {
         if (!isAvailable()) return false
-        val q = "'${dir.escape()}'"
+        bind()?.let { bound ->
+            try {
+                return bound.callWithTimeout { probe.canRead(it, root) }
+            } catch (e: RemoteException) {
+                Timber.w(e, "Shizuku read probe failed")
+            } finally {
+                bound.close()
+            }
+        }
+        val q = "'${root.escape()}'"
         return runShellExit("test -d $q && test -r $q && test -x $q") == 0
     }
 

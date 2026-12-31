@@ -39,7 +39,7 @@ class ImageLoadingTest {
 
     private val root = File(appContext.filesDir, "loading")
     private val slowReads = ArrayList<String>()
-    private val slow = object : FileAccessProvider by ShizukuFileAccess() {
+    private val slow = object : FileAccessProvider by ShizukuFileAccess({ null }) {
         override suspend fun readFile(path: String): InputStream = File(path).inputStream().also { slowReads += path }
     }
 

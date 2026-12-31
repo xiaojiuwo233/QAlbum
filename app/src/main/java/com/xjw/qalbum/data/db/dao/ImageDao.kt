@@ -142,6 +142,14 @@ interface ImageDao {
     @Query("UPDATE images SET status = 'missing' WHERE path >= :low AND path < :high AND +status IN ('active', 'thumbnail_trash', 'archived') AND last_seen < :scanStart")
     suspend fun markMissingInPathRange(low: String, high: String, scanStart: Long)
 
+    /** 路径在 [low, high) 里的第一张正在显示或已归档的图 */
+    @Query("""
+        SELECT path FROM images
+        WHERE path >= :low AND path < :high AND +status IN ('active', 'thumbnail_trash', 'archived')
+        ORDER BY path LIMIT 1
+    """)
+    fun firstPathInUse(low: String, high: String): String?
+
     /** 文件以相同的大小与时间重新出现：恢复 missing 的行 */
     @Query("UPDATE images SET status = CASE WHEN source_type = 'chatthumb' THEN 'thumbnail_trash' ELSE 'active' END WHERE id IN (:ids) AND status = 'missing'")
     suspend fun reviveByIds(ids: List<Long>)

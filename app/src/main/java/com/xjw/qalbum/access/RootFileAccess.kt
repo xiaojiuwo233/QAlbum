@@ -34,8 +34,9 @@ class RootFileAccess : FileAccessProvider {
         SuFile(path).exists()
     }
 
-    override suspend fun canReadDir(dir: String): Boolean = withContext(Dispatchers.IO) {
-        val q = dir.shellSingleQuote()
+    /** Root 不受里面目录的权限限制 */
+    override suspend fun canReadPictures(root: String): Boolean = withContext(Dispatchers.IO) {
+        val q = root.shellSingleQuote()
         Shell.cmd("test -d $q && test -r $q && test -x $q").exec().isSuccess
     }
 

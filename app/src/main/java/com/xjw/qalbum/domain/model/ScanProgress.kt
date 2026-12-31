@@ -8,9 +8,10 @@ sealed class ScanProgress {
     /** 正在处理图片 */
     data class Indexing(val processed: Int, val total: Int) : ScanProgress()
 
-    /** [skipped] 是读不了而跳过的目录数，它们的索引不变 */
-    data class Done(val total: Int, val skipped: Int = 0) : ScanProgress() {
-        val skippedNote: String get() = if (skipped > 0) "，跳过 $skipped 个无法读取的目录" else ""
+    /** 没有扫描进来的：[skipped] 个目录与另外 [unreadable] 张图片读不了 */
+    data class Done(val total: Int, val skipped: Int = 0, val unreadable: Int = 0) : ScanProgress() {
+        val skippedNote: String
+            get() = (if (skipped > 0) "，跳过 $skipped 个无法读取的目录" else "") + if (unreadable > 0) "，$unreadable 张图片无法读取" else ""
     }
 
     /** [code] 是统计用的原因代码，出异常时为异常类名 */

@@ -28,7 +28,7 @@ class AidlScanTransport(
     }
 
     override suspend fun listFiles(dirs: List<String>): List<DirListing> = dirs.zip(list(dirs, directories = false)) { dir, listing ->
-        DirListing(dir, listing.entries.map { FileInfo("$dir/${it.name}", it.name, it.size, it.mtimeMs) }.takeIf { listing.errno == 0 })
+        DirListing(dir, listing.entries.map { FileInfo("$dir/${it.name}", it.name, it.size, it.mtimeMs) }.takeIf { listing.errno == 0 }, isDenied(listing.errno))
     }
 
     /** 结果可能超过 binder 的上限，从管道边写边读 */

@@ -114,7 +114,7 @@ class SettingsViewModel(
         val granted = runCatching { if (mode == AccessMode.DIRECT) accessManager.direct.isGranted(path) else provider.isAvailable() }.getOrDefault(false)
         if (!granted) return AccessState(mode, shizuku = shizuku, granted = false, directIssue = directIssue.takeIf { mode == AccessMode.DIRECT })
         val folder = runCatching { provider.exists(path) }.getOrDefault(false)
-        val readable = folder && runCatching { provider.canReadDir(path) }.getOrDefault(false)
+        val readable = folder && runCatching { provider.canReadPictures(path) }.getOrDefault(false)
         return AccessState(mode, shizuku = shizuku, granted = true, folderFound = folder, folderReadable = readable)
     }
 

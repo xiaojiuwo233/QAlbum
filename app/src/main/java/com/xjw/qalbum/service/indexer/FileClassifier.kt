@@ -10,9 +10,9 @@ object FileClassifier {
     data class Result(
         val newFiles: List<FileInfo>,
         /** 大小或修改时间变了的 */
-        val changedFiles: List<FileInfo>,
-        /** 以相同大小与时间重新出现的，只恢复状态 */
-        val reviveIds: List<Long>,
+        val changedFiles: List<Pair<FileInfo, ScanRow>>,
+        /** 以相同大小与时间重新出现的，读得了就只恢复状态 */
+        val revivedFiles: List<Pair<FileInfo, ScanRow>>,
         /** 库里有、磁盘上已不存在的 */
         val missingIds: List<Long>,
         /** 没变化的，深度校验时核对格式 */
@@ -27,8 +27,8 @@ object FileClassifier {
     ): Result {
         val rowByPath = dbRows.associateBy { it.path }
         val newFiles = ArrayList<FileInfo>()
-        val changedFiles = ArrayList<FileInfo>()
-        val reviveIds = ArrayList<Long>()
+        val changedFiles = ArrayList<Pair<FileInfo, ScanRow>>()
+        val revivedFiles = ArrayList<Pair<FileInfo, ScanRow>>()
         val unchangedPairs = if (collectUnchanged) ArrayList<Pair<FileInfo, ScanRow>>() else null
 
         val seenPaths = HashSet<String>(fsFiles.size * 2)
@@ -39,11 +39,9 @@ object FileClassifier {
                 row == null -> newFiles.add(f)
                 // 正在移动的图，路径由文件操作占着，不能改写或重复插入
                 row.status == STATUS_QUARANTINE_PENDING || row.status == STATUS_RESTORE_PENDING -> Unit
-                !isSameFile(row.size, row.mtime, row.lastSeen, f.size, f.lastModified) -> changedFiles.add(f)
-                else -> {
-                    if (row.status == STATUS_MISSING) reviveIds.add(row.id)
-                    unchangedPairs?.add(f to row)
-                }
+                !isSameFile(row.size, row.mtime, row.lastSeen, f.size, f.lastModified) -> changedFiles.add(f to row)
+                row.status == STATUS_MISSING -> revivedFiles.add(f to row)
+                else -> unchangedPairs?.add(f to row)
             }
         }
 
@@ -56,7 +54,7 @@ object FileClassifier {
         return Result(
             newFiles = newFiles,
             changedFiles = changedFiles,
-            reviveIds = reviveIds,
+            revivedFiles = revivedFiles,
             missingIds = missingIds,
             unchangedPairs = unchangedPairs.orEmpty(),
         )

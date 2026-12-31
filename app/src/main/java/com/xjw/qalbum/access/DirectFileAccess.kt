@@ -45,15 +45,13 @@ class DirectFileAccess(
         }
     }
 
-    /** 上次试读成功的文件 */
-    @Volatile
-    private var sample: String? = null
+    private val probe = ReadProbe()
 
     override fun getAccessMode(): AccessMode = AccessMode.DIRECT
 
     override suspend fun isAvailable(): Boolean = isGranted(settings.chatpicPath.first())
 
-    /** 有权读写 [path] 所在的目录；能不能真正读到见 [canReadDir] */
+    /** 有权读写 [path] 所在的目录；能不能真正读到见 [canReadPictures] */
     suspend fun isGranted(path: String): Boolean = withContext(Dispatchers.IO) {
         if (BY_PATH) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
@@ -71,32 +69,7 @@ class DirectFileAccess(
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) { ops.statFiles(arrayOf(path)).single().first() in "SO" }
 
-    /** 列得出内容，也打得开其中的文件。有的系统授权后仍读不到，只看授权会误判 */
-    override suspend fun canReadDir(dir: String): Boolean = withContext(Dispatchers.IO) {
-        sample?.takeIf { it.startsWith("$dir/") && opens(it) } != null || (tryRead(dir, SAMPLE_DEPTH) ?: true)
-    }
-
-    /** 往下找几个文件，有一个打得开就行；没有文件时为 null */
-    private fun tryRead(dir: String, depth: Int): Boolean? {
-        // 序号|名字|状态，读不了时名字为空
-        val entries = ops.findFiles(arrayOf(dir), arrayOf("")).map { it.split('|', limit = 3) }
-        if (entries.any { it[1].isEmpty() }) return false
-        val files = entries.filter { it[2].startsWith("S|") }.take(SAMPLE_FILES)
-        if (files.any { opens("$dir/${it[1]}") }) return true
-        var result = if (files.isEmpty()) null else false
-        if (depth > 0) for (folder in entries.filter { it[2] == "O" }.take(SAMPLE_FOLDERS)) {
-            result = tryRead("$dir/${folder[1]}", depth - 1) ?: continue
-            if (result) return true
-        }
-        return result
-    }
-
-    private fun opens(path: String): Boolean {
-        val file = ops.openRead(path) ?: return false
-        file.close()
-        sample = path
-        return true
-    }
+    override suspend fun canReadPictures(root: String): Boolean = withContext(Dispatchers.IO) { probe.canRead(ops, root) }
 
     override suspend fun readFile(path: String): InputStream = withContext(Dispatchers.IO) {
         ParcelFileDescriptor.AutoCloseInputStream(ops.openRead(path) ?: throw AccessException("无法读取：$path"))
@@ -111,10 +84,5 @@ class DirectFileAccess(
     companion object {
         /** Android 10 及以下有存储权限就能按路径读写其他应用的 Android/data */
         val BY_PATH = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q
-
-        /** 图片在 chatpic/来源/三字符/ 里 */
-        private const val SAMPLE_DEPTH = 2
-        private const val SAMPLE_FOLDERS = 8
-        private const val SAMPLE_FILES = 3
     }
 }

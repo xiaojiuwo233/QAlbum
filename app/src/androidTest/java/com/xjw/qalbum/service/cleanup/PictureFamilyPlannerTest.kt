@@ -6,6 +6,7 @@ import com.xjw.qalbum.TestDatabase
 import com.xjw.qalbum.addOrigins
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.data.db.dao.QqScopeIds
+import com.xjw.qalbum.exec
 import com.xjw.qalbum.familyPaths
 import com.xjw.qalbum.fileops.inProcessFiles
 import com.xjw.qalbum.imageRow
@@ -127,13 +128,38 @@ class PictureFamilyPlannerTest {
 
     @Test
     fun anEmptyFileLeftByQqDoesNotBlockThePicture() = runBlocking {
-        val (img, _, thumb) = paths(md5(12))
+        val (img, raw, thumb) = paths(md5(12))
         val imgId = file(img)!!
         thumb.parentFile!!.mkdirs()
         thumb.createNewFile()
-        val group = plan(listOf(imgId)).single()
-        assertNull(group.blocked)
-        assertEquals(setOf(img.name), group.files())
+        assertEquals(setOf(img.name), plan(listOf(imgId)).single().files())
+        // 入过库、后来被 QQ 清空的版本也一样；选中的是它时才要重新扫描
+        val rawId = file(raw)!!
+        raw.writeBytes(ByteArray(0))
+        assertEquals(setOf(img.name), plan(listOf(imgId)).single().files())
+        assertEquals(SkipReason.CHANGED, plan(listOf(rawId)).single().blocked)
+    }
+
+    /** QQ 重写过、不再让读的版本：没选中的留在原处，选中的说明无权访问，而不是让人重新扫描 */
+    @Test
+    fun changedVersionsThatCannotBeReadAreLeftOut() = runBlocking {
+        val (img, raw, thumb) = paths(md5(15))
+        val imgId = file(img)!!
+        val rawId = file(raw)!!
+        file(thumb)
+        raw.appendBytes(byteArrayOf(1))
+        assertEquals(SkipReason.CHANGED, plan(listOf(imgId)).single().blocked)
+        Os.chmod(raw.path, 0)
+        suspend fun check() {
+            val group = plan(listOf(imgId)).single()
+            assertNull(group.blocked)
+            assertEquals(setOf(img.name, thumb.name), group.files())
+        }
+        check()
+        assertEquals(SkipReason.DENIED, plan(listOf(rawId)).single().blocked)
+        // 扫描把它隐藏之后也一样
+        db.exec("UPDATE images SET status = 'missing' WHERE id = ?", rawId)
+        check()
     }
 
     /** 像 Shizuku 那样进不了其中一个目录：里面的版本留在原处，其余照常处理；选中的在里面才不处理 */
