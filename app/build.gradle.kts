@@ -183,6 +183,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
+    constraints {
+        // 间接依赖，1.1.2 在菜单收起时侧滑返回会闪退
+        implementation(libs.androidx.navigationevent)
+    }
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.paging.runtime.ktx)
     implementation(libs.androidx.paging.compose)
