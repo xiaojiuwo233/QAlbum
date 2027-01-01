@@ -172,7 +172,9 @@ class ScanController(
             ScanMode.DEEP_VERIFY -> "verify"
         }
         val done = last as? ScanProgress.Done
-        scanFinished(key, automatic, result, durationMs, done?.total, reason, done?.skipped?.takeIf { it > 0 })
+        scanFinished(
+            key, automatic, result, durationMs, done?.total, reason, done?.skipped?.takeIf { it > 0 }, done?.unreadable?.takeIf { it > 0 },
+        )
     }
 
     /** 自己仍是当前任务时才写进度 */

@@ -9,12 +9,16 @@ import kotlin.math.roundToLong
 
 // ---- 扫描 ----
 
-/** [mode]：incremental / full / verify；[result]：ok / partial（有目录跳过）/ failed / cancelled；[reason] 失败原因的代码 */
-fun Analytics.scanFinished(mode: String, automatic: Boolean, result: String, durationMs: Long, updated: Int?, reason: String?, skipped: Int?) =
-    event(
-        "scan", "mode" to mode, "trigger" to trigger(automatic), "result" to result, "duration_ms" to durationMs, "count" to updated,
-        "reason" to reason, "skipped" to skipped,
-    )
+/**
+ * [mode]：incremental / full / verify；[result]：ok / partial（有目录跳过）/ failed / cancelled；[reason] 失败原因的代码；
+ * [skipped] 读不了的目录数，[unreadable] 另外读不了的图片数
+ */
+fun Analytics.scanFinished(
+    mode: String, automatic: Boolean, result: String, durationMs: Long, updated: Int?, reason: String?, skipped: Int?, unreadable: Int?,
+) = event(
+    "scan", "mode" to mode, "trigger" to trigger(automatic), "result" to result, "duration_ms" to durationMs, "count" to updated,
+    "reason" to reason, "skipped" to skipped, "unreadable" to unreadable,
+)
 
 /**
  * [mode]：full / incremental；[result]：ok / partial / failed / cancelled；[stage] 失败的步骤；
