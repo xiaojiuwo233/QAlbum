@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.IOException
@@ -33,13 +34,14 @@ sealed interface UpdateResult {
     data class Failed(val reason: String) : UpdateResult
 }
 
-/** 检查更新：读取 GitHub 上最新的 Release，比较 tag 里的版本代码。请求不带任何设备或图片信息 */
+/** 检查更新：读取 GitHub 上最新的 Release，比较 tag 里的版本代码，说明里带上中间没装过的版本。请求不带任何设备或图片信息 */
 class UpdateChecker(private val currentVersionCode: Long = BuildConfig.VERSION_CODE.toLong()) {
 
     suspend fun check(): UpdateResult = withContext(Dispatchers.IO) {
         try {
-            val release = fetchLatest() ?: return@withContext UpdateResult.Failed("暂无发布版本")
-            if (release.versionCode > currentVersionCode) UpdateResult.Available(release) else UpdateResult.UpToDate
+            val latest = fetchLatest() ?: return@withContext UpdateResult.Failed("暂无发布版本")
+            if (latest.versionCode <= currentVersionCode) return@withContext UpdateResult.UpToDate
+            UpdateResult.Available(latest.copy(notes = mergeNotes(listOf(latest.notes) + fetchSkippedNotes(latest))))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: HttpStatusException) {
@@ -53,25 +55,46 @@ class UpdateChecker(private val currentVersionCode: Long = BuildConfig.VERSION_C
     }
 
     private fun fetchLatest(): AppRelease? {
-        val connection = URL("https://api.github.com/repos/${AppInfo.GITHUB_REPO}/releases/latest").openConnection() as HttpURLConnection
+        val release = JSONObject(fetch("releases/latest") ?: return null)
+        return parseRelease(release) ?: throw IllegalStateException("版本标签不是「版本代码-版本号」")
+    }
+
+    /** 当前版本与 [latest] 之间各版本的说明，新版本在前；读不到时为空，只显示最新版本的 */
+    private fun fetchSkippedNotes(latest: AppRelease): List<String> = try {
+        val releases = JSONArray(fetch("releases") ?: "[]")
+        (0 until releases.length()).mapNotNull { parseRelease(releases.getJSONObject(it)) }
+            .filter { it.versionCode > currentVersionCode && it.versionCode < latest.versionCode }
+            .sortedByDescending { it.versionCode }
+            .map { it.notes }
+    } catch (e: Exception) {
+        Timber.w(e, "读取中间版本的更新说明失败")
+        emptyList()
+    }
+
+    /** 标签不是「版本代码-版本号」时为 null */
+    private fun parseRelease(json: JSONObject): AppRelease? {
+        val (code, name) = parseTag(json.optString("tag_name")) ?: return null
+        return AppRelease(
+            versionCode = code,
+            versionName = name,
+            notes = json.optString("body"),
+            url = json.optString("html_url").ifBlank { "${AppInfo.PROJECT_URL}/releases" },
+        )
+    }
+
+    /** 读取仓库的接口，没有内容（404）时为 null */
+    private fun fetch(path: String): String? {
+        val connection = URL("https://api.github.com/repos/${AppInfo.GITHUB_REPO}/$path").openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         connection.setRequestProperty("Accept", "application/vnd.github+json")
         connection.setRequestProperty("User-Agent", "QAlbum/${BuildConfig.VERSION_NAME}")
         try {
-            when (val code = connection.responseCode) {
-                HttpURLConnection.HTTP_OK -> Unit
-                HttpURLConnection.HTTP_NOT_FOUND -> return null
+            return when (val code = connection.responseCode) {
+                HttpURLConnection.HTTP_OK -> connection.inputStream.bufferedReader().use { it.readText() }
+                HttpURLConnection.HTTP_NOT_FOUND -> null
                 else -> throw HttpStatusException(code)
             }
-            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-            val (code, name) = parseTag(json.optString("tag_name")) ?: throw IllegalStateException("版本标签不是「版本代码-版本号」")
-            return AppRelease(
-                versionCode = code,
-                versionName = name,
-                notes = json.optString("body"),
-                url = json.optString("html_url").ifBlank { "${AppInfo.PROJECT_URL}/releases" },
-            )
         } finally {
             connection.disconnect()
         }
@@ -88,6 +111,23 @@ class UpdateChecker(private val currentVersionCode: Long = BuildConfig.VERSION_C
             val code = trimmed.substringBefore('-').toLongOrNull() ?: return null
             val name = trimmed.substringAfter('-', missingDelimiterValue = "").ifBlank { code.toString() }
             return code to name
+        }
+
+        /** 把几个版本的说明合成一份：同名小节的条目放在一起，[notes] 里在前的排在前 */
+        fun mergeNotes(notes: List<String>): String {
+            if (notes.size == 1) return notes.single()
+            // 与 release-notes.sh 一样先功能后修复；没有标题的文字放最前，其他小节放最后
+            val sections = listOf("", "## Feat", "## Bugfix").associateWithTo(LinkedHashMap()) { LinkedHashSet<String>() }
+            for (text in notes) {
+                var section = ""
+                for (line in text.lines().map { it.trimEnd() }.filter { it.isNotEmpty() }) {
+                    if (line.startsWith("#")) section = sections.keys.find { it.equals(line, ignoreCase = true) } ?: line
+                    else sections.getOrPut(section) { LinkedHashSet() } += line
+                }
+            }
+            return sections.filterValues { it.isNotEmpty() }
+                .map { (title, lines) -> (listOf(title) + lines).filter { it.isNotEmpty() }.joinToString("\n") }
+                .joinToString("\n\n")
         }
     }
 }
