@@ -77,9 +77,10 @@ fun AccessSettingsScreen(
                 Icon(Icons.Outlined.Refresh, contentDescription = "重新检测")
             }
         },
-    ) { _ ->
+    ) { notify ->
+        LaunchedEffect(Unit) { viewModel.switchScan.collect { notify("已切换访问方式，正在扫描图片") } }
         SegmentedGroup(header = "访问方式") {
-            accessModeItems(mode, viewModel::setAccessMode, rootSubtitle = "可开启高级功能，按群聊和发送人整理图片")
+            accessModeItems(mode, viewModel::switchAccessMode, rootSubtitle = "可开启高级功能，按群聊和发送人整理图片")
         }
         SegmentedGroup(header = "状态") {
             accessStatusItems(

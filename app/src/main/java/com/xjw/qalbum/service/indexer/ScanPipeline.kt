@@ -213,7 +213,7 @@ class ScanPipeline(
                     .buffer(BATCHES_AHEAD)
                     .collect { batch ->
                         commit(batch, startedAt)
-                        updatedFiles += batch.newImages.size + batch.changedImages.size + batch.mimeFixes.size
+                        updatedFiles += batch.newImages.size + batch.changedImages.size + batch.reviveIds.size + batch.mimeFixes.size
                         missingFiles += batch.missingIds.size
                         deniedDirs += batch.denied
                         unreadable += batch.unreadable

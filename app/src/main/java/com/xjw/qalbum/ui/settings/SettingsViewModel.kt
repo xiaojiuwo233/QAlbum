@@ -27,9 +27,12 @@ import com.xjw.qalbum.ui.onboarding.AGREEMENT_VERSION
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -74,6 +77,11 @@ class SettingsViewModel(
     /** 检测结果，还没检测时为 null */
     val access: StateFlow<AccessState?> = _access.asStateFlow()
 
+    private val _switchScan = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** 换了访问方式，已开始自动扫描 */
+    val switchScan: SharedFlow<Unit> = _switchScan.asSharedFlow()
+
     private var accessJob: Job? = null
 
     /**
@@ -90,8 +98,10 @@ class SettingsViewModel(
             }
             val state = withContext(Dispatchers.IO) { probeAccess(target, path ?: settings.chatpicPath.first()) }
             _access.value = state
-            // 设置没读出来时会先按默认方式检测一次，这种结果不记
-            if (target == settings.accessMode.first()) analytics?.accessChecked(target.name.lowercase(), state.resultCode())
+            // 设置没读出来时会先按默认方式检测一次，这种结果不算
+            if (target != settings.accessMode.first()) return@launch
+            analytics?.accessChecked(target.name.lowercase(), state.resultCode())
+            if (state.ready && settings.autoScan.first() && scanController.scanAfterSwitch()) _switchScan.tryEmit(Unit)
         }
     }
 
@@ -123,6 +133,12 @@ class SettingsViewModel(
         persist { settings.setAccessMode(mode) }
         // 设置还没保存，直接检测选中的方式
         checkAccess(mode)
+    }
+
+    /** 在设置里换访问方式，可用后自动扫描一次；首次引导最后会问要不要扫描，用 [setAccessMode] */
+    fun switchAccessMode(mode: AccessMode) {
+        if (mode != accessMode.value) scanController.onAccessSwitched()
+        setAccessMode(mode)
     }
 
     /** 首次引导时先选上推荐的 Root，选过的不变 */

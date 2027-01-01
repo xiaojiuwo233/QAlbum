@@ -52,11 +52,25 @@ class ScanController(
 
     private var currentJob: Job? = null
 
+    /** 换了访问方式，还没有重新扫描 */
+    private var accessSwitched = false
+
     fun startIncrementalScan() = start(ScanMode.INCREMENTAL)
 
     fun startFullScan() = start(ScanMode.FULL)
 
     fun startDeepVerify() = start(ScanMode.DEEP_VERIFY)
+
+    fun onAccessSwitched() {
+        accessSwitched = true
+    }
+
+    /** 新的访问方式可用后调用：扫描一次，显示之前读不了的图片。返回是否开始了扫描 */
+    fun scanAfterSwitch(): Boolean {
+        if (!accessSwitched || launch(ScanMode.INCREMENTAL, automatic = false) == null) return false
+        accessSwitched = false
+        return true
+    }
 
     private fun start(mode: ScanMode) {
         launch(mode, automatic = false)

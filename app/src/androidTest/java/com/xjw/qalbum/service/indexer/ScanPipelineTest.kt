@@ -5,6 +5,11 @@ import android.system.Os
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xjw.qalbum.TestDatabase
+import com.xjw.qalbum.TestSettings
+import com.xjw.qalbum.access.AccessManager
+import com.xjw.qalbum.access.ChatFeatures
+import com.xjw.qalbum.access.FileAccessProvider
+import com.xjw.qalbum.access.ShizukuFileAccess
 import com.xjw.qalbum.appContext
 import com.xjw.qalbum.domain.model.AccessMode
 import com.xjw.qalbum.domain.model.ScanProgress
@@ -16,30 +21,38 @@ import com.xjw.qalbum.service.indexer.transport.AidlScanTransport
 import com.xjw.qalbum.service.indexer.transport.DirStat
 import com.xjw.qalbum.service.indexer.transport.ImageProbe
 import com.xjw.qalbum.service.indexer.transport.ScanTransport
+import com.xjw.qalbum.service.work.BackgroundTasks
 import com.xjw.qalbum.solidJpeg
+import com.xjw.qalbum.ui.settings.SettingsViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
 import timber.log.Timber
 import java.io.File
 
-/** 扫描：读不了的图不显示，连接断开时重连，取消不算失败 */
+/** 扫描：读不了的图不显示，换访问方式后自动扫描，连接断开时重连，取消不算失败 */
 @RunWith(AndroidJUnit4::class)
 class ScanPipelineTest {
     @get:Rule val database = TestDatabase()
+    @get:Rule val testSettings = TestSettings()
     private val db get() = database.db
 
     /** 放在内部存储，chmod 才有效 */
@@ -110,10 +123,50 @@ class ScanPipelineTest {
 
         allowAll()
         val e = picture("chatraw/xyz/Cache_e")
-        assertEquals(ScanProgress.Done(2), scan(mode = ScanMode.INCREMENTAL))
+        assertEquals(ScanProgress.Done(4), scan(mode = ScanMode.INCREMENTAL))
         assertEquals(listOf(1, 1, 1, 1, 1), listOf(a, b, c, d, e).map(::active))
         // 没变过的只是恢复显示，不算重新下载
         assertEquals(3, db.int("SELECT COUNT(*) FROM images WHERE first_seen = 1000"))
+    }
+
+    /** 在设置里换了访问方式，能读取后扫描一次；关闭自动扫描时不扫描 */
+    @Test
+    fun switchingTheAccessModeScansOnceItCanRead() = runBlocking {
+        val a = picture("chatimg/abc/Cache_a")
+        val settings = testSettings.repository
+        settings.setChatpicPath(root.path)
+        var granted = false
+        val access = object : FileAccessProvider by ShizukuFileAccess({ null }) {
+            override suspend fun isAvailable() = granted
+            override suspend fun exists(path: String) = true
+            override suspend fun canReadPictures(root: String) = true
+        }
+        val tasks = BackgroundTasks(appContext)
+        val scans = ScanController(settings, pipeline(), tasks, ImageSizeBackfill(db.imageDao(), { null }, tasks, testSettings.scope))
+        val koin = GlobalContext.get()
+        val model = SettingsViewModel(
+            appContext, settings, AccessManager(settings, access, access, koin.get()), scans, testSettings.scope, koin.get(),
+            ChatFeatures(settings, db.qqSourceDao()), koin.get(),
+        )
+        suspend fun check(ready: Boolean, step: SettingsViewModel.() -> Unit) = withTimeout(10_000) {
+            withContext(Dispatchers.Main) { model.step() }
+            settings.accessMode.first { it == AccessMode.ROOT }
+            withContext(Dispatchers.Main) { model.checkAccess(showProgress = true) }
+            model.access.first { it?.checking == false && it.mode == AccessMode.ROOT && it.ready == ready }
+            delay(300)
+        }
+
+        settings.setAutoScan(false)
+        check(ready = false) { switchAccessMode(AccessMode.ROOT) }
+        granted = true
+        check(ready = true) {}
+        assertNull(scans.progress.value)
+        settings.setAutoScan(true)
+        check(ready = true) {}
+        assertEquals(ScanProgress.Done(1), withTimeout(10_000) { scans.progress.first { it is ScanProgress.Done } })
+        assertEquals(1, active(a))
+        check(ready = true) {}
+        assertEquals(1, opened)
     }
 
     /** 大小与时间没变、只是不让读了的，由深度校验发现，之后的扫描不会又显示出来 */
